@@ -183,7 +183,11 @@ export async function beginAuthorization(
       issuer: server.issuer,
       issRequired: server.authorization_response_iss_parameter_supported === true,
       tokenEndpoint: server.token_endpoint,
-      revocationEndpoint: server.revocation_endpoint ?? null,
+      revocationEndpoint:
+        server.revocation_endpoint &&
+        secureUrl(server.revocation_endpoint).origin === issuerUrl.origin
+          ? server.revocation_endpoint
+          : null,
       clientId: client.data.client_id,
       verifier,
       redirectUri,
@@ -231,7 +235,8 @@ async function requestToken(
       resource: client.resource,
     }).toString(),
   })
-  if (status === 429 || status >= 500) throw new ConnectorError('server_error')
+  if (status === 429) throw new ConnectorError('rate_limited', Date.now() + 60_000)
+  if (status >= 500) throw new ConnectorError('server_error')
   if (status >= 400) throw new ConnectorError('unauthorized')
   const token = tokenResponse.safeParse(body)
   if (!token.success || token.data.token_type.toLowerCase() !== 'bearer') {

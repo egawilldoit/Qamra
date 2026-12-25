@@ -151,7 +151,7 @@ readRoutes.get('/overview', async (c) => {
   const view = await loadView(c.env.DB)
   const [attention, running, plan, counts, fresh, connections] = await Promise.all([
     listItems(view, { view: 'attention', limit: 5 }),
-    listItems(view, { view: 'running', limit: 5 }),
+    listItems(view, { view: 'running', state: 'running', limit: 5 }),
     readPlan(view, view.planningToday),
     unitCounts(view),
     freshRunning(view),
@@ -330,7 +330,7 @@ readRoutes.get('/activity', async (c) => {
       limit: query.limit + 1,
     }),
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS total FROM events e
+      `SELECT COUNT(*) AS total FROM events e JOIN items i ON i.id = e.item_id AND i.digest <> ''
        JOIN connections c ON c.id = e.connection_id AND c.auth_state = 'connected'
        WHERE e.seq > ?1${projectSql}`,
     )

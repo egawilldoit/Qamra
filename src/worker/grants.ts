@@ -61,19 +61,31 @@ export async function accessToken(env: Env, provider: Provider, rejected?: strin
     return grant.accessToken
   }
 
+  const leaseUntil = now + REFRESH_LEASE_MS
   const lease = await env.DB.prepare(
     `UPDATE grants SET refresh_lease_until = ?1
      WHERE connection_id = ?2 AND revision = ?3 AND refresh_lease_until < ?4`,
   )
-    .bind(now + REFRESH_LEASE_MS, provider, row.revision, now)
+    .bind(leaseUntil, provider, row.revision, now)
     .run()
   if (lease.meta.changes === 0) {
     if (!refused && !expired) return grant.accessToken
     throw new ConnectorError('grant_busy')
   }
 
-  const renewed = await sealAndStore(env, provider, row.revision, await refreshGrant(grant))
-  return renewed.accessToken
+  let issued: IssuedGrant
+  try {
+    issued = await refreshGrant(grant)
+  } catch (error) {
+    // Let the next pass retry at once, unless another caller holds the lease now.
+    await env.DB.prepare(
+      'UPDATE grants SET refresh_lease_until = 0 WHERE connection_id = ? AND refresh_lease_until = ?',
+    )
+      .bind(provider, leaseUntil)
+      .run()
+    throw error
+  }
+  return (await sealAndStore(env, provider, row.revision, issued)).accessToken
 }
 
 async function sealAndStore(env: Env, provider: Provider, revision: number, issued: IssuedGrant) {

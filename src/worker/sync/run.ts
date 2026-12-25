@@ -13,7 +13,6 @@ import { CONTRACT_INTERVAL_MS, CONTRACT_SCOPE, scopeId } from './scopes'
 /** Per-pass ceilings. The free plan allows 50 outbound requests and 10 ms CPU. */
 const LIMITS = {
   scopes: 5,
-  concurrency: 2,
   calls: 24,
   bytes: 4_000_000,
   wallMs: 40_000,
@@ -116,14 +115,15 @@ export async function runPass(env: Env, only?: Provider): Promise<void> {
   const titlesAllowed = (await readSettings(env.DB)).title_policy === 'titles'
   const budget = newBudget()
   const pool = new ClientPool(env, budget)
-  const queue = [...scopes]
-  const worker = async () => {
-    for (let scope = queue.shift(); scope; scope = queue.shift()) {
-      await runScope(env, pool, scope, titlesAllowed)
-    }
-  }
+  // Scopes of one source can hold the same item, so they commit one after another.
+  // Sources run side by side, so a slow one does not hold up the rest.
+  const lanes = Map.groupBy(scopes, (scope) => scope.connection_id)
   try {
-    await Promise.all(Array.from({ length: LIMITS.concurrency }, worker))
+    await Promise.all(
+      [...lanes.values()].map(async (lane) => {
+        for (const scope of lane) await runScope(env, pool, scope, titlesAllowed)
+      }),
+    )
   } finally {
     await pool.close()
   }

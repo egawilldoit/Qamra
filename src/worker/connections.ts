@@ -14,6 +14,7 @@ import { open, seal, sha256 } from './crypto'
 import { type Env, endpointFor } from './env'
 import { ApiError } from './errors'
 import { loadGrant, sealGrant } from './grants'
+import { guardedBatch } from './sync/commit'
 import { checkContract } from './sync/contract-check'
 import { contractStatements, createClient, newBudget } from './sync/run'
 import { fixedScopeStatements } from './sync/scopes'
@@ -116,7 +117,10 @@ export async function completeCallback(
   ])
 }
 
-/** The contract must hold before anything is stored or any sync is scheduled. */
+/**
+ * Nothing is stored until the source proves at least one reviewed operation.
+ * Each operation is then judged alone: a missing one stops only its own scopes.
+ */
 async function activate(env: Env, provider: Provider, token: string, grantWrites: D1PreparedStatement[]) {
   const budget: Budget = newBudget()
   const client = createClient(env, provider, token, budget)
@@ -183,8 +187,16 @@ export async function purge(env: Env, provider: Provider): Promise<number> {
     'items',
     'project_links',
     'sync_scopes',
+    'grants',
+    'oauth_sessions',
   ]
-  await env.DB.batch([
+  await guardedBatch(env.DB, [
+    // Aborts the whole deletion if a connect finished in the meantime.
+    env.DB.prepare(
+      `INSERT INTO lease_guard (id, ok) VALUES (1,
+         (SELECT 1 FROM connections WHERE id = ? AND auth_state <> 'connected'))
+       ON CONFLICT (id) DO UPDATE SET ok = excluded.ok`,
+    ).bind(provider),
     env.DB.prepare('UPDATE connections SET epoch = epoch + 1 WHERE id = ?').bind(provider),
     env.DB.prepare(
       'DELETE FROM sync_runs WHERE scope_id IN (SELECT id FROM sync_scopes WHERE connection_id = ?)',

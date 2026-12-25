@@ -89,7 +89,7 @@ function nextItem(
     parent_key: keep(observation.parentKey, previous?.parent_key),
     container_key: containerKey,
     project_id: projectId,
-    title: titlesAllowed ? keep(observation.title, previous?.title) : null,
+    title: titlesAllowed ? (keep(observation.title, previous?.title)?.slice(0, 300) ?? null) : null,
     native_state: observation.nativeState,
     state: observation.state,
     delivery: observation.delivery,
@@ -170,23 +170,26 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
       previous?.id ??
       `i_${(await sha256(`${provider}|${observation.kind}|${observation.nativeKey}`)).slice(0, 22)}`
     seen.add(id)
-    const containerKey =
+    // Null means the source says there is none. Only undefined keeps what is stored.
+    const reported =
       observation.containerKey ??
-      (observation.containerSlug ? bySlug.get(observation.containerSlug) : undefined) ??
-      previous?.container_key ??
-      null
+      (observation.containerSlug ? bySlug.get(observation.containerSlug) : undefined)
+    const containerKey =
+      reported ?? (observation.containerKey === null ? null : (previous?.container_key ?? null))
     const projectId = resolveProject(links, {
       kind: observation.kind,
       nativeKey: observation.nativeKey,
-      parentKey: observation.parentKey ?? previous?.parent_key ?? null,
+      parentKey:
+        observation.parentKey === undefined ? (previous?.parent_key ?? null) : observation.parentKey,
       containerKey,
     })
     const next = nextItem(observation, previous, id, containerKey, projectId, input)
     const changed = previous?.digest !== next.digest
 
     // A complete scope proves freshness for unchanged members without a write.
+    // Cleanup relies on touches to see what a history scope still lists.
     const touch =
-      !complete &&
+      (!complete || !definition.authoritative) &&
       previous !== undefined &&
       (next.attention_rank !== null ||
         isInFlightState(next.state) ||
@@ -247,7 +250,10 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
            SELECT json_extract(value, '$.key'), ?1, json_extract(value, '$.item_id'),
              json_extract(value, '$.project_id'), json_extract(value, '$.before'),
              json_extract(value, '$.after'), json_extract(value, '$.occurred_at'), ?2
-           FROM json_each(?3)`,
+           FROM json_each(?3)
+           -- Only if this read won: a newer one may have been stored since.
+           WHERE EXISTS (SELECT 1 FROM items i
+             WHERE i.id = json_extract(value, '$.item_id') AND i.observed_at = ?2)`,
         )
         .bind(provider, observedAt, JSON.stringify(transitions)),
     )
@@ -266,8 +272,9 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
            ON CONFLICT (item_id, execution_key) DO UPDATE SET
              state = excluded.state, delivery = excluded.delivery,
              completed_at = excluded.completed_at, observed_at = excluded.observed_at
-           WHERE outcomes.state IS NOT excluded.state OR outcomes.delivery IS NOT excluded.delivery
-             OR outcomes.completed_at IS NOT excluded.completed_at`,
+           WHERE excluded.observed_at >= outcomes.observed_at
+             AND (outcomes.state IS NOT excluded.state OR outcomes.delivery IS NOT excluded.delivery
+               OR outcomes.completed_at IS NOT excluded.completed_at)`,
         )
         .bind(provider, observedAt, JSON.stringify(outcomes)),
     )
@@ -453,6 +460,16 @@ export async function dropScopeAccess(db: D1Database, scope: ScopeRow, now: numb
       )
       .bind(now, scope.id),
     db.prepare('DELETE FROM memberships WHERE scope_id = ?').bind(scope.id),
+    ...(scope.scope === 'projects' || scope.scope === 'bots'
+      ? [
+          db
+            .prepare(
+              `UPDATE project_links SET label = NULL, slug = NULL
+               WHERE connection_id = ?1 AND identity_type IN ('ega_project', 't3_project', 'hermes_bot')`,
+            )
+            .bind(scope.connection_id),
+        ]
+      : []),
     ...(scope.scope === 'today'
       ? [
           db.prepare('DELETE FROM plan_entries WHERE connection_id = ?').bind(scope.connection_id),

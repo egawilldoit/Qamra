@@ -91,6 +91,8 @@ def build_app(host: str, port: int):
         streamable_http_path="/mcp",
         json_response=True,
         stateless_http=True,
+        # Also covers chunked bodies, which carry no length for the guard to check.
+        max_request_body_size=MAX_BODY_BYTES,
         host="127.0.0.1",
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,

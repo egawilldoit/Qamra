@@ -59,6 +59,13 @@ function freshnessOf(at: number | null, staleMs: number, now: number): Freshness
   return now - at <= staleMs ? 'fresh' : 'stale'
 }
 
+/** Stays the same when bots come and go, and does not show part of the name. */
+function botAlias(target: string): string {
+  let hash = 0x811c9dc5
+  for (const character of target) hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193)
+  return `bot ${(hash >>> 0).toString(36).slice(-4).toUpperCase()}`
+}
+
 export function coverageOf(view: View, filter: { source?: Provider; scopes?: string[] } = {}): CoverageDto[] {
   const state = new Map(view.connections.map((row) => [row.id, row.auth_state]))
   return view.scopes.flatMap((scope) => {
@@ -74,7 +81,7 @@ export function coverageOf(view: View, filter: { source?: Provider; scopes?: str
     }
     const target =
       scope.target && view.settings.title_policy === 'alias'
-        ? `bot ${view.scopes.filter((other) => other.target).indexOf(scope) + 1}`
+        ? botAlias(scope.target)
         : scope.target
     return [
       {
@@ -113,7 +120,9 @@ export function isExact(view: View, scopeNames: string[]): boolean {
   const covered = new Set(coverage.map((row) => row.scopeId.split(':').slice(0, 2).join(':')))
   return (
     scopeNames.every((name) => covered.has(name)) &&
-    coverage.every((row) => row.freshness === 'fresh' && row.extent === 'complete')
+    coverage.every(
+      (row) => row.freshness === 'fresh' && row.extent === 'complete' && row.errorCode === null,
+    )
   )
 }
 
@@ -134,9 +143,10 @@ const OVERDUE = `(${OPEN_TASK} AND i.due_date < ?1)`
 const EFFECTIVE_RANK = `COALESCE(i.attention_rank, CASE WHEN ${OVERDUE} THEN 4 END)`
 const EFFECTIVE_SINCE = `COALESCE(i.attention_since, CASE WHEN ${OVERDUE} THEN (unixepoch(i.due_date) + 86400) * 1000 END, 0)`
 
+/** A blank digest marks a row whose source has denied access to it. */
+const VISIBLE = "c.auth_state = 'connected' AND i.digest <> ''"
 /** ?1 is always the planning day. Disconnected sources never pass the join. */
-const FROM_ITEMS = `FROM items i
-  JOIN connections c ON c.id = i.connection_id AND c.auth_state = 'connected'`
+const FROM_ITEMS = `FROM items i JOIN connections c ON c.id = i.connection_id AND ${VISIBLE}`
 const SELECT_ITEMS = `SELECT i.*, p.name AS project_name, parent.id AS parent_id,
     (SELECT COUNT(*) FROM items k WHERE k.connection_id = i.connection_id AND k.parent_key = i.native_key
        AND k.retired_at IS NULL) AS child_count,
@@ -325,7 +335,7 @@ export async function missingPins(view: View): Promise<ItemDto[]> {
   const rows = await all<{ item_id: string; connection_id: Provider; kind: ItemKind; pinned_at: number }>(
     view.db.prepare(
       `SELECT * FROM pins WHERE item_id NOT IN (
-         SELECT i.id FROM items i JOIN connections c ON c.id = i.connection_id AND c.auth_state = 'connected')
+         SELECT i.id ${FROM_ITEMS})
        ORDER BY pinned_at DESC LIMIT 100`,
     ),
   )
@@ -510,7 +520,7 @@ export async function listEvents(
         `SELECT e.seq, e.before, e.after, e.occurred_at, e.observed_at, e.item_id, e.connection_id,
            e.project_id, i.kind, i.title, p.name AS project_name
          FROM events e JOIN items i ON i.id = e.item_id
-         JOIN connections c ON c.id = e.connection_id AND c.auth_state = 'connected'
+         JOIN connections c ON c.id = e.connection_id AND ${VISIBLE}
          LEFT JOIN projects p ON p.id = e.project_id
          ${parts.length > 0 ? `WHERE ${parts.join(' AND ')}` : ''}
          ORDER BY e.seq DESC LIMIT ?`,
@@ -575,7 +585,7 @@ export async function listOutcomes(
         `SELECT o.id, o.item_id, o.connection_id, o.project_id, o.state, o.delivery, o.completed_at,
            o.observed_at, o.sort_at, i.kind, i.title, p.name AS project_name
          FROM outcomes o JOIN items i ON i.id = o.item_id
-         JOIN connections c ON c.id = o.connection_id AND c.auth_state = 'connected'
+         JOIN connections c ON c.id = o.connection_id AND ${VISIBLE}
          LEFT JOIN projects p ON p.id = o.project_id
          WHERE ${parts.join(' AND ')} ORDER BY o.sort_at DESC, o.id LIMIT ?`,
       )

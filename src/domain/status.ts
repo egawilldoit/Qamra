@@ -130,7 +130,8 @@ export function t3ThreadVerdict(input: {
   if (input.waitingForInput === true) {
     reasons.push('input_requested')
     if (!failed) state = 'waiting'
-  } else if (input.waitingForInput === false) {
+  } else if (input.waitingForInput === false || (known && state !== 'waiting' && status !== 'idle')) {
+    // A run that moved on is not waiting, even if the source leaves the flag out.
     cleared.push('input_requested')
   }
 

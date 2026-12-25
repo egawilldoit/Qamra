@@ -69,7 +69,8 @@ export function readQuery<T>(context: Context<AppEnv>, schema: z.ZodType<T>): T 
 }
 
 export async function readBody<T>(context: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> {
-  if (Number(context.req.header('content-length') ?? 0) > 10_000) throw invalid('That request is too large.')
+  // Browsers always send a length. Without one the size cannot be bounded.
+  if (!(Number(context.req.header('content-length')) <= 10_000)) throw invalid('That request is too large.')
   let body: unknown
   try {
     body = await context.req.json()

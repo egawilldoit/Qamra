@@ -77,6 +77,7 @@ async function readThreads(client: McpClient, statuses: string[], maxPages: numb
   let rowsSeen = 0
   let complete = true
   let cursor: number | null = 0
+  let anchor: string | null = null
   for (let page = 0; cursor !== null; page += 1) {
     if (page === maxPages) {
       complete = false
@@ -95,7 +96,10 @@ async function readThreads(client: McpClient, statuses: string[], maxPages: numb
     const parsed = parseRows(threadRow, result.threads)
     rowsSeen += result.threads.length
     if (parsed.dropped > 0) complete = false
-    for (const row of parsed.rows) {
+    // Each page repeats the last row before it. If that row moved, others may be missing.
+    if (anchor !== null && parsed.rows[0]?.threadId !== anchor) complete = false
+    for (const [index, row] of parsed.rows.entries()) {
+      if (anchor !== null && index === 0 && row.threadId === anchor) continue
       if (byId.has(row.threadId)) complete = false
       if (row.movedTo || row.archivedAt) {
         retiredKeys.push(row.threadId)
@@ -103,11 +107,12 @@ async function readThreads(client: McpClient, statuses: string[], maxPages: numb
       }
       byId.set(row.threadId, toObservation(row))
     }
-    if (result.nextCursor !== null && result.nextCursor <= cursor) {
+    if (result.nextCursor !== null && result.nextCursor <= cursor + 1) {
       complete = false
       break
     }
-    cursor = result.nextCursor
+    anchor = parsed.rows.at(-1)?.threadId ?? null
+    cursor = result.nextCursor === null ? null : result.nextCursor - 1
   }
   return {
     observations: [...byId.values()],

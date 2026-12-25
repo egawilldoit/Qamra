@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { toFailure } from '../../connectors/errors'
+import { ConnectorError, toFailure } from '../../connectors/errors'
 import {
   type ItemRow,
   type ProjectLinkRow,
@@ -10,6 +10,7 @@ import {
 } from '../../db/rows'
 import { connect, connectError, disconnect, purge, requestRefresh } from '../connections'
 import { ApiError, conflict, notFound } from '../errors'
+import { guardedBatch } from '../sync/commit'
 import { runPass } from '../sync/run'
 import {
   type AppEnv,
@@ -236,6 +237,13 @@ writeRoutes.patch('/settings', async (c) => {
   if (current.revision !== input.revision) throw conflict()
   const policyChanged = input.titlePolicy !== undefined && input.titlePolicy !== current.title_policy
   const statements = [
+    // A lost race aborts every statement, so titles are never removed by a failed save.
+    db
+      .prepare(
+        `INSERT INTO lease_guard (id, ok) VALUES (1, (SELECT 1 FROM settings WHERE id = 1 AND revision = ?))
+         ON CONFLICT (id) DO UPDATE SET ok = excluded.ok`,
+      )
+      .bind(input.revision),
     db
       .prepare(
         `UPDATE settings SET owner_zone = COALESCE(?1, owner_zone), planning_zone = COALESCE(?2, planning_zone),
@@ -270,7 +278,10 @@ writeRoutes.patch('/settings', async (c) => {
           ]),
     )
   }
-  const [updated] = await db.batch(statements)
-  if (!updated?.meta.changes) throw conflict()
+  try {
+    await guardedBatch(db, statements)
+  } catch (error) {
+    throw error instanceof ConnectorError && error.code === 'lease_lost' ? conflict() : error
+  }
   return c.json(settingsDto({ settings: await readSettings(db) }))
 })
