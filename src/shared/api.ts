@@ -1,0 +1,247 @@
+import type {
+  DeliveryState,
+  Evidence,
+  Extent,
+  Freshness,
+  IdentityType,
+  ItemKind,
+  ItemState,
+  PlanBlock,
+  Provider,
+  Reason,
+} from '../domain/types'
+
+/** All instants are UTC epoch milliseconds. Plan days are YYYY-MM-DD. */
+
+export type ItemDto = {
+  id: string
+  source: Provider
+  kind: ItemKind
+  projectId: string | null
+  projectName: string | null
+  /** Source title if the owner allows titles, otherwise a stable alias. */
+  title: string
+  titleIsAlias: boolean
+  state: ItemState
+  /** Exact status string reported by the source. */
+  nativeState: string
+  delivery: DeliveryState | null
+  /** Ordered by priority. Empty when nothing needs the owner. */
+  reasons: Reason[]
+  evidence: Evidence
+  dueDate: string | null
+  parentId: string | null
+  childCount: number
+  pinned: boolean
+  /** 'stale' active rows must be shown as last known. */
+  freshness: Freshness
+  observedAt: number
+  sourceUpdatedAt: number | null
+  completedAt: number | null
+  attentionSince: number | null
+  openUrl: string | null
+  retired: boolean
+}
+
+export type CoverageDto = {
+  connectionId: Provider
+  scopeId: string
+  /** Human description of exactly what the scope covers. */
+  label: string
+  freshness: Freshness
+  extent: Extent
+  lastSuccessAt: number | null
+  errorCode: string | null
+}
+
+export type CountDto = {
+  value: number
+  /** False means at least one contributing scope is stale or partial. */
+  exact: boolean
+  units: Partial<Record<ItemKind, number>>
+}
+
+export type TimerDto = {
+  itemId: string | null
+  title: string | null
+  startedAt: number | null
+  observedAt: number
+  freshness: Freshness
+  trackedSeconds: number | null
+} | null
+
+export type ListDto<T> = {
+  revision: number
+  data: T[]
+  coverage: CoverageDto[]
+  nextCursor: string | null
+}
+
+export type PlanRowDto = { block: PlanBlock; position: number; item: ItemDto }
+export type TodayDto = {
+  revision: number
+  date: string
+  planningZone: string
+  ownerZone: string
+  selections: PlanRowDto[]
+  suggestions: ItemDto[]
+  timer: TimerDto
+  coverage: CoverageDto[]
+  /** False when no plan has ever been observed for this date. */
+  observed: boolean
+}
+
+export type OverviewDto = {
+  revision: number
+  now: number
+  date: string
+  ownerZone: string
+  attention: { count: CountDto; items: ItemDto[] }
+  running: { count: CountDto; items: ItemDto[] }
+  today: { count: CountDto; items: PlanRowDto[] }
+  timer: TimerDto
+  connections: ConnectionDto[]
+  coverage: CoverageDto[]
+}
+
+export type ConnectionState = 'disconnected' | 'connected' | 'expired' | 'revoked'
+export type ConnectionDto = {
+  id: Provider
+  label: string
+  state: ConnectionState
+  /** False when the deployment has no endpoint for this source yet. */
+  configured: boolean
+  /** 'oauth' opens a consent page; 'private' connects over the private binding. */
+  method: 'oauth' | 'private'
+  freshness: Freshness
+  lastSuccessAt: number | null
+  nextAttemptAt: number | null
+  consecutiveFailures: number
+  errorCode: string | null
+  expiresAt: number | null
+  contractCheckedAt: number | null
+  cachedItems: number
+  capabilities: { name: string; label: string; status: 'ok' | 'missing' | 'incompatible' | 'unchecked' }[]
+  coverage: CoverageDto[]
+  /** Known limits of this source, in plain words. */
+  limits: string[]
+}
+
+export type ProjectDto = {
+  id: string
+  name: string
+  archived: boolean
+  sortOrder: number
+  revision: number
+  units: Partial<Record<ItemKind, number>>
+  attention: number
+  running: number
+}
+export type ProjectsDto = {
+  revision: number
+  data: ProjectDto[]
+  unmapped: { units: Partial<Record<ItemKind, number>>; attention: number; running: number }
+  coverage: CoverageDto[]
+}
+export type ProjectDetailDto = {
+  revision: number
+  project: ProjectDto
+  attention: ItemDto[]
+  running: ItemDto[]
+  today: PlanRowDto[]
+  outcomes: OutcomeDto[]
+  coverage: CoverageDto[]
+}
+
+export type OutcomeDto = {
+  id: string
+  itemId: string
+  source: Provider
+  kind: ItemKind
+  title: string
+  projectId: string | null
+  projectName: string | null
+  state: ItemState
+  delivery: DeliveryState | null
+  completedAt: number | null
+  observedAt: number
+}
+
+export type EventDto = {
+  seq: number
+  itemId: string
+  source: Provider
+  kind: ItemKind
+  title: string
+  projectId: string | null
+  projectName: string | null
+  before: { state: ItemState; delivery: DeliveryState | null; reasons: Reason[] } | null
+  after: { state: ItemState; delivery: DeliveryState | null; reasons: Reason[] }
+  occurredAt: number | null
+  observedAt: number
+}
+export type ActivityDto = ListDto<EventDto> & {
+  /** Feed key: 'all' or 'project:<id>'. */
+  feed: string
+  readSeq: number
+  unread: number
+}
+
+export type ProjectLinkDto = {
+  id: string
+  connectionId: Provider
+  type: Exclude<IdentityType, 'item'>
+  label: string
+  labelIsAlias: boolean
+  projectId: string | null
+  /** Project whose name matches. A suggestion only; the owner confirms. */
+  suggestedProjectId: string | null
+  revision: number
+}
+
+export type SettingsDto = {
+  ownerZone: string
+  planningZone: string
+  theme: 'system' | 'light' | 'dark'
+  titlePolicy: 'alias' | 'titles'
+  revision: number
+}
+
+export type ErrorDto = {
+  error: { code: string; message: string; requestId: string; retryAt?: number }
+}
+
+/**
+ * Routes
+ * GET    /api/revision                     { revision }
+ * GET    /api/overview                     OverviewDto
+ * GET    /api/items?view=&project=&source=&kind=&state=&cursor=&limit=   ListDto<ItemDto>
+ *          view: attention | running | pinned | all.  project: id | 'unmapped'
+ * GET    /api/items/:id                    { item: ItemDto; children: ItemDto[]; parent: ItemDto | null; projectOverride: boolean; history: EventDto[] }
+ * PUT    /api/items/:id/project            { projectId: string | null, inherit?: boolean }
+ * GET    /api/today?date=YYYY-MM-DD        TodayDto
+ * GET    /api/projects                     ProjectsDto
+ * GET    /api/projects/:id                 ProjectDetailDto
+ * POST   /api/projects                     { name } -> ProjectDto
+ * PUT    /api/projects/:id                 { name?, sortOrder?, archived?, revision } -> ProjectDto
+ * GET    /api/project-links                { data: ProjectLinkDto[] }
+ * PUT    /api/project-links/:id            { projectId: string | null, revision } -> ProjectLinkDto
+ * GET    /api/outcomes?project=&source=&state=&delivery=&date=&cursor=&limit=  ListDto<OutcomeDto>
+ * GET    /api/activity?project=&cursor=&limit=   ActivityDto
+ * PUT    /api/read-position                { feed, seq }
+ * PUT    /api/pins/:id   DELETE /api/pins/:id     (item id)
+ * GET    /api/connections                  { data: ConnectionDto[] }
+ * POST   /api/connections/:id/connect      { authorizeUrl: string | null }
+ * POST   /api/connections/:id/refresh      202 { nextEligibleAt }
+ * POST   /api/connections/:id/disconnect
+ * DELETE /api/connections/:id/cache        { remaining: number, backupNote: string }
+ * GET    /api/settings   PATCH /api/settings   { ...changed, revision } -> SettingsDto
+ * Every write sends the header  X-Qamra-Request: 1
+ */
+export type ItemDetailDto = {
+  item: ItemDto
+  parent: ItemDto | null
+  children: ItemDto[]
+  projectOverride: boolean
+  history: EventDto[]
+}
