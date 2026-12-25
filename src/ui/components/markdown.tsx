@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, type ReactNode, memo } from 'react'
 
 /**
  * The small part of Markdown that agents use. It builds React elements only,
@@ -44,7 +44,7 @@ const Pre = ({ children }: { children: ReactNode }) => (
   <pre className="overflow-x-auto rounded-control border border-line bg-ground p-3 font-mono text-xs">{children}</pre>
 )
 
-export function Markdown({ text }: { text: string }) {
+function render({ text }: { text: string }) {
   const lines = text.replaceAll('\r\n', '\n').split('\n')
   const blocks: ReactNode[] = []
   let paragraph: string[] = []
@@ -111,3 +111,6 @@ export function Markdown({ text }: { text: string }) {
   flush()
   return <div className="space-y-2 break-words text-base">{blocks}</div>
 }
+
+/** Text that did not change is not read again while an answer grows below it. */
+export const Markdown = memo(render)

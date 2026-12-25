@@ -68,6 +68,7 @@ function isErrorDto(value: unknown): value is ErrorDto {
 
 export type ApiInit = {
   method?: string
+  /** A blob goes as it is, everything else as JSON. */
   body?: unknown
   signal?: AbortSignal
 }
@@ -81,14 +82,15 @@ async function request(path: string, init: ApiInit, accept: string): Promise<{ r
   const headers = new Headers()
   headers.set('Accept', accept)
   if (isWrite) headers.set('X-Qamra-Request', '1')
-  if (init.body !== undefined) headers.set('Content-Type', 'application/json')
+  const raw = init.body instanceof Blob ? init.body : null
+  if (init.body !== undefined) headers.set('Content-Type', raw ? 'application/octet-stream' : 'application/json')
 
   let response: Response
   try {
     response = await fetch(path, {
       method,
       headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
       signal: init.signal,
       credentials: 'same-origin',
       redirect: 'manual',

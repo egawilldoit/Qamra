@@ -6,8 +6,10 @@ import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../d
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
 import { ItemActions } from '../components/actions'
 import { IconButton, Select } from '../components/button'
-import { BotChat, ChatMenu, SideChat } from '../components/bot-chat'
+import { BotChat, ChatMenu, SideChat, useOpenChat } from '../components/bot-chat'
 import { Chat } from '../components/chat'
+import { ChatBar, useBotJobs } from '../components/chat-jobs'
+import { ChatSearch } from '../components/chat-search'
 import { Face, botName, moodOf } from '../components/face'
 import { Markdown } from '../components/markdown'
 import { EventRow } from '../components/history'
@@ -19,7 +21,7 @@ import { useWideLayout } from '../detail-panel'
 import { ApiRequestError } from '../lib/api'
 import { splitKey } from '../lib/bot-chat'
 import { formatInstant, formatPlanDate } from '../lib/format'
-import { useAssignItemProject, useContent, useItem, useItems, usePin, useProjects, useSettings } from '../lib/queries'
+import { useAssignItemProject, useContent, useItem, usePin, useProjects, useSettings } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -191,10 +193,8 @@ function Facts({ detail, zone }: { detail: ItemDetailDto; zone: string }) {
   )
 }
 
-/** Jobs name their bot only by the key Qamra files them under. */
 function BotJobs({ bot }: { bot: ItemDto }) {
-  const jobs = useItems({ view: 'all', source: 'hermes', kind: 'job' }).data?.pages.flatMap((page) => page.data) ?? []
-  const own = jobs.filter((job) => job.botName === bot.title)
+  const own = useBotJobs(bot)
   if (own.length === 0) return null
   return (
     <section>
@@ -240,6 +240,7 @@ function BotDetail({ detail }: { detail: ItemDetailDto }) {
   const zone = useSettings().data?.ownerZone ?? 'UTC'
   const wide = useWideLayout()
   const search = useAppSearch()
+  const openChat = useOpenChat(item.id)
   const action = actions.find((entry) => entry.input)
   const open = search.chat ? splitKey(search.chat) : null
   const inPanel = search.item === item.id
@@ -257,6 +258,7 @@ function BotDetail({ detail }: { detail: ItemDetailDto }) {
           <ChatMenu item={item} side={side} zone={zone} />
         </div>
         <div className="flex justify-end gap-1">
+          <ChatSearch item={item} zone={zone} onOpen={openChat} />
           <Popover.Root>
             <Popover.Trigger asChild>
               <IconButton label="Jobs and details" className="chat-float rounded-full!">
@@ -279,6 +281,7 @@ function BotDetail({ detail }: { detail: ItemDetailDto }) {
           </Popover.Root>
           <PinButton item={item} className="chat-float rounded-full!" />
         </div>
+        <ChatBar item={item} zone={zone} />
       </header>
       <BotChat
         key={item.id}

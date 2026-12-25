@@ -1,31 +1,69 @@
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowDown, ArrowLeft, CalendarClock, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, MessagesSquare, SquarePen, X } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowLeft,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  Ellipsis,
+  FileText,
+  LoaderCircle,
+  MessagesSquare,
+  Pencil,
+  Pin,
+  SquarePen,
+  X,
+} from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ActionDto, ChatAsk, ChatMessage, ChatStep, ChatSummary, ItemDto, LiveTurn } from '../../shared/api'
+import {
+  type DragEvent,
+  type FormEvent,
+  Fragment,
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import type { ActionDto, ChatAsk, ChatChange, ChatMessage, ChatStep, ChatSummary, ItemDto, LiveTurn } from '../../shared/api'
 import {
   type BotChatState,
   type Pending,
   answerBot,
   chatKey,
   dropPending,
+  endJump,
+  filesPath,
+  imagePath,
   loadOlder,
+  manageChat,
   newChatId,
   reconnect,
   sameText,
   sendToBot,
+  setShow,
   stopBot,
   useBotBusy,
   useBotChat,
   useChatBusy,
   watchChat,
 } from '../lib/bot-chat'
+import { type DraftFile, addFiles, fillDraft } from '../lib/drafts'
 import { formatClock, formatDay, formatElapsed, formatInstant, useNow } from '../lib/format'
 import { markChatSeen, useUnread } from '../lib/queries'
 import { type Search, useAppSearch } from '../lib/search'
 import { Button, IconButton, TextArea } from './button'
-import { Composer } from './chat'
+import { Composer, splitReport } from './chat'
+import { Queue } from './chat-queue'
 import { Face, MOOD_LABEL, botName, moodOf } from './face'
 import { useAnnounce } from './live-region'
 import { Markdown } from './markdown'
@@ -220,12 +258,62 @@ function Tools({ text, at, zone }: { text: string; at: number; zone: string }) {
   )
 }
 
-const Mine = ({ text, place, tools }: { text: string; place?: Place; tools?: ReactNode }) => (
-  <Bubble mine place={place} tools={tools}>
-    <span className="sr-only">You: </span>
-    <p className="whitespace-pre-wrap break-words text-base">{text}</p>
-  </Bubble>
-)
+/** The height is fixed, so nothing moves when an image arrives. */
+function Images({ id, message, count }: { id: string; message: string; count: number }) {
+  const [gone, setGone] = useState<number[]>([])
+  return (
+    <ul className="mb-1.5 mt-1 flex flex-wrap gap-1.5">
+      {Array.from({ length: Math.min(count, 20) }, (_, n) => (
+        <li key={n} className="min-w-0">
+          {gone.includes(n) ? (
+            <span className="text-sm text-ink-soft">Hermes no longer has this image.</span>
+          ) : (
+            <a href={imagePath(id, message, n)} target="_blank" rel="noreferrer" className="block">
+              <img
+                src={imagePath(id, message, n)}
+                alt={count === 1 ? 'Image in this message' : `Image ${n + 1} of ${count} in this message`}
+                loading="lazy"
+                decoding="async"
+                onError={() => setGone((all) => [...all, n])}
+                className={`${count === 1 ? 'h-56' : 'h-28'} min-w-16 max-w-full rounded-control bg-line/35 object-cover`}
+              />
+            </a>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const LONG_REPORT = 900
+
+function Mine({ text, files = [], images, place, tools }: {
+  text: string
+  files?: string[]
+  images?: ReactNode
+  place?: Place
+  tools?: ReactNode
+}) {
+  const { text: own, report } = splitReport(text)
+  const names = [...(report ? [report] : []), ...files]
+  return (
+    <Bubble mine place={place} tools={tools}>
+      <span className="sr-only">You: </span>
+      {images}
+      {names.map((name, index) => (
+        <p key={index} className="mb-1 flex min-w-0 items-center gap-1.5 text-xs font-medium text-ink-soft">
+          {report && index === 0 ? (
+            <CalendarClock aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.9} />
+          ) : (
+            <FileText aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.9} />
+          )}
+          <span className="truncate">{name}</span>
+        </p>
+      ))}
+      {own ? <p className="whitespace-pre-wrap break-words text-base">{own}</p> : null}
+    </Bubble>
+  )
+}
 
 /** More than this and the older words stay under the steps. */
 const NOTES = 4
@@ -233,19 +321,23 @@ const NOTES = 4
 const notesOf = (parts: ChatStep[]) =>
   parts.flatMap((part) => (part.kind === 'note' && part.text.trim() ? [part.text.trim()] : [])).slice(-NOTES)
 
-const LONG_REPORT = 900
-
-function Answer({ item, message, place, newest, zone }: {
+function Answer({ id, item, message, place, newest, lit, canAsk, zone }: {
+  id: string
   item: ItemDto
   message: ChatMessage
   place: Place
   newest: boolean
+  lit: boolean
+  canAsk: boolean
   zone: string
 }) {
   // An older job report shows its beginning, so the talk around it stays in reach.
   const long = message.job !== null && !newest && message.text.length > LONG_REPORT
   const [open, setOpen] = useState(false)
+  // The words that were searched for may be in the hidden part.
+  if (lit && !open) setOpen(true)
   const body = useId()
+  const images = message.images ?? 0
   const notes = notesOf(message.steps)
   // Work without an answer carries its last words as text too.
   const before = notes.at(-1) === message.text.trim() ? notes.slice(0, -1) : notes
@@ -272,24 +364,69 @@ function Answer({ item, message, place, newest, zone }: {
           </p>
         ) : null}
         <div id={body} className={long && !open ? 'chat-clamp' : undefined}>
-          {message.text ? <Markdown text={message.text} /> : <p className="text-sm text-ink-soft">No final answer.</p>}
+          {images > 0 ? <Images id={id} message={message.id} count={images} /> : null}
+          {message.text ? (
+            <Markdown text={message.text} />
+          ) : images > 0 ? null : (
+            <p className="text-sm text-ink-soft">No final answer.</p>
+          )}
         </div>
-        {long ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={body}
-            onClick={() => setOpen(!open)}
-            className="mt-1 min-h-8 text-sm font-medium text-accent hover:underline"
-          >
-            {open ? 'Show less' : 'Show all'}
-          </button>
+        {long || (message.job !== null && canAsk) ? (
+          <p className="mt-1 flex flex-wrap gap-x-4">
+            {long ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={body}
+                onClick={() => setOpen(!open)}
+                className="min-h-8 text-sm font-medium text-accent hover:underline"
+              >
+                {open ? 'Show less' : 'Show all'}
+              </button>
+            ) : null}
+            {message.job !== null && canAsk ? (
+              <button
+                type="button"
+                onClick={() => fillDraft(id, { about: { job: message.job ?? '', at: message.at, text: message.text } })}
+                className="min-h-8 text-sm font-medium text-accent hover:underline"
+              >
+                Ask about this
+              </button>
+            ) : null}
+          </p>
         ) : null}
         {message.cut && (!long || open) ? <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in Hermes.</p> : null}
       </Bubble>
     </div>
   )
 }
+
+/** Drawn again only when it changes, however fast an answer grows below it. */
+const Row = memo(function Row({ id, item, message, first, last, newest, lit, canAsk, zone }: {
+  id: string
+  item: ItemDto
+  message: ChatMessage
+  first: boolean
+  last: boolean
+  newest: boolean
+  lit: boolean
+  canAsk: boolean
+  zone: string
+}) {
+  const place = { first, last }
+  if (!message.mine) {
+    return <Answer id={id} item={item} message={message} place={place} newest={newest} lit={lit} canAsk={canAsk} zone={zone} />
+  }
+  return (
+    <Mine
+      text={message.text}
+      files={message.files}
+      images={message.images ? <Images id={id} message={message.id} count={message.images} /> : null}
+      place={place}
+      tools={<Tools text={splitReport(message.text).text} at={message.at} zone={zone} />}
+    />
+  )
+})
 
 function Progress({ turn, stopping }: { turn: LiveTurn; stopping: boolean }) {
   const now = useNow(1_000)
@@ -352,12 +489,26 @@ function Running({ id, item, turn, stopping }: { id: string; item: ItemDto; turn
 function Waiting({ id, entry }: { id: string; entry: Pending }) {
   return (
     <>
-      <Mine text={entry.text} />
+      <Mine
+        text={entry.text}
+        files={entry.files.filter((file) => !file.preview).map((file) => file.name)}
+        images={
+          entry.files.some((file) => file.preview) ? (
+            <span className="mb-1.5 mt-1 flex flex-wrap gap-1.5">
+              {entry.files.map((file) =>
+                file.preview ? (
+                  <img key={file.key} src={file.preview} alt={file.name} className="h-28 min-w-16 max-w-full rounded-control object-cover" />
+                ) : null,
+              )}
+            </span>
+          ) : null
+        }
+      />
       {entry.error ? (
         <div role="alert" className="mt-2 flex flex-wrap items-center justify-end gap-2 text-sm text-danger">
           {describeError(entry.error)}
           {/* The same key again, so Hermes does not run it twice if it did arrive. */}
-          <Button variant="quiet" size="sm" onClick={() => void sendToBot(id, entry.text, entry.key)}>
+          <Button variant="quiet" size="sm" onClick={() => sendToBot(id, entry.text, entry.files, entry.key)}>
             Try again
           </Button>
           <Button variant="quiet" size="sm" onClick={() => dropPending(id, entry.key)}>
@@ -380,7 +531,7 @@ const nameOf = (chat: ChatSummary) => (chat.main ? '' : chat.id)
 const RECENT_MS = 86_400_000
 /** One question that nobody came back to, often from a script. A recent one may still become a talk. */
 const isSingle = (chat: ChatSummary) =>
-  !chat.main && chat.asked <= 1 && !chat.id.startsWith('qamra-') && chat.at < Date.now() - RECENT_MS
+  !chat.main && !chat.pinned && !chat.archived && chat.asked <= 1 && !chat.id.startsWith('qamra-') && chat.at < Date.now() - RECENT_MS
 
 const MENU_ROW =
   'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm outline-none data-[highlighted]:bg-line/45'
@@ -417,6 +568,12 @@ function ChatRow({ itemId, chat, shown, fresh, zone, onOpen }: {
       <Check aria-hidden="true" className={`size-4 shrink-0 ${shown ? 'text-accent' : 'invisible'}`} />
       <span className={`min-w-0 flex-1 truncate ${fresh ? 'font-semibold' : ''}`}>{chatTitle(chat)}</span>
       {shown ? <span className="sr-only">Open</span> : null}
+      {chat.pinned ? (
+        <>
+          <span className="sr-only">Pinned</span>
+          <Pin aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
+        </>
+      ) : null}
       {fresh ? (
         <>
           <span className="sr-only">New messages</span>
@@ -427,6 +584,44 @@ function ChatRow({ itemId, chat, shown, fresh, zone, onOpen }: {
         {busy ? 'Answering' : formatDay(chat.at, zone, Date.now())}
       </span>
     </DropdownMenu.Item>
+  )
+}
+
+/** Chats that are seldom looked for, behind one row. */
+function Fold({ label, count, fresh, open, onToggle, children }: {
+  label: string
+  count: number
+  fresh: boolean
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <>
+      <DropdownMenu.Separator className="my-1.5 h-px bg-line" />
+      <DropdownMenu.Item
+        className={`${MENU_ROW} text-ink-soft`}
+        aria-expanded={open}
+        onSelect={(event) => {
+          event.preventDefault()
+          onToggle()
+        }}
+      >
+        <ChevronDown
+          aria-hidden="true"
+          className={`size-4 shrink-0 transition-transform duration-[160ms] ease-out ${open ? '' : '-rotate-90'}`}
+        />
+        <span className="flex-1">{label}</span>
+        {!open && fresh ? (
+          <>
+            <span className="sr-only">New messages</span>
+            <NewDot />
+          </>
+        ) : null}
+        <span className="text-xs tabular-nums">{count}</span>
+      </DropdownMenu.Item>
+      {open ? children : null}
+    </>
   )
 }
 
@@ -446,13 +641,13 @@ function ChatList({ item, chats, shown, zone, align, children }: {
     open(conversation)
   }
   const singles = chats.filter(isSingle)
-  const others = chats.filter((chat) => !chat.main && !isSingle(chat))
+  const archived = chats.filter((chat) => chat.archived)
+  const others = chats.filter((chat) => !chat.main && !chat.archived && !isSingle(chat))
   const main = chats.filter((chat) => chat.main)
   const isShown = (chat: ChatSummary) => shown.includes(nameOf(chat))
-  const isNew = (chat: ChatSummary) => !isShown(chat) && unread(nameOf(chat), chat.spoke)
-  const [opened, setOpened] = useState(false)
+  const isNew = (chat: ChatSummary) => !isShown(chat) && !chat.archived && unread(nameOf(chat), chat.spoke)
+  const [opened, setOpened] = useState<{ singles?: boolean; archived?: boolean }>({})
   const chose = useRef(false)
-  const showSingles = opened || singles.some(isShown)
   const row = (chat: ChatSummary) => (
     <ChatRow
       key={chat.id}
@@ -465,7 +660,7 @@ function ChatList({ item, chats, shown, zone, align, children }: {
     />
   )
   return (
-    <DropdownMenu.Root modal={false} onOpenChange={(next) => (next ? undefined : setOpened(false))}>
+    <DropdownMenu.Root modal={false} onOpenChange={(next) => (next ? undefined : setOpened({}))}>
       <DropdownMenu.Trigger asChild>{children}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -492,31 +687,26 @@ function ChatList({ item, chats, shown, zone, align, children }: {
             </DropdownMenu.Group>
           ) : null}
           {singles.length > 0 ? (
-            <>
-              <DropdownMenu.Separator className="my-1.5 h-px bg-line" />
-              <DropdownMenu.Item
-                className={`${MENU_ROW} text-ink-soft`}
-                aria-expanded={showSingles}
-                onSelect={(event) => {
-                  event.preventDefault()
-                  setOpened(!opened)
-                }}
-              >
-                <ChevronDown
-                  aria-hidden="true"
-                  className={`size-4 shrink-0 transition-transform duration-[160ms] ease-out ${showSingles ? '' : '-rotate-90'}`}
-                />
-                <span className="flex-1">Single requests</span>
-                {!showSingles && singles.some(isNew) ? (
-                  <>
-                    <span className="sr-only">New messages</span>
-                    <NewDot />
-                  </>
-                ) : null}
-                <span className="text-xs tabular-nums">{singles.length}</span>
-              </DropdownMenu.Item>
-              {showSingles ? singles.map(row) : null}
-            </>
+            <Fold
+              label="Single requests"
+              count={singles.length}
+              fresh={singles.some(isNew)}
+              open={opened.singles ?? singles.some(isShown)}
+              onToggle={() => setOpened({ ...opened, singles: !(opened.singles ?? singles.some(isShown)) })}
+            >
+              {singles.map(row)}
+            </Fold>
+          ) : null}
+          {archived.length > 0 ? (
+            <Fold
+              label="Archived"
+              count={archived.length}
+              fresh={false}
+              open={opened.archived ?? archived.some(isShown)}
+              onToggle={() => setOpened({ ...opened, archived: !(opened.archived ?? archived.some(isShown)) })}
+            >
+              {archived.map(row)}
+            </Fold>
           ) : null}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -532,7 +722,8 @@ export function ChatMenu({ item, side, zone }: { item: ItemDto; side: string | n
   const chats = page?.chats ?? []
   const mood = moodOf(item)
   const shown = side ? ['', side] : ['']
-  const fresh = chats.some((chat) => !shown.includes(nameOf(chat)) && unread(nameOf(chat), chat.spoke))
+  const count = chats.filter((chat) => !chat.archived).length
+  const fresh = chats.some((chat) => !chat.archived && !shown.includes(nameOf(chat)) && unread(nameOf(chat), chat.spoke))
   const under = link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : side ? 'Main chat' : null
   return (
     <ChatList item={item} chats={chats} shown={shown} zone={zone} align="center">
@@ -553,7 +744,7 @@ export function ChatMenu({ item, side, zone }: { item: ItemDto; side: string | n
         <span className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full bg-line/50 px-2.5 text-xs font-medium">
           <MessagesSquare aria-hidden="true" className="size-3.5" strokeWidth={1.9} />
           <span className="chat-word">Chats</span>
-          {chats.length > 0 ? <span className="tabular-nums">{chats.length}</span> : null}
+          {count > 0 ? <span className="tabular-nums">{count}</span> : null}
           {fresh ? (
             <>
               <span className="sr-only">New messages in another chat</span>
@@ -570,6 +761,106 @@ export function ChatMenu({ item, side, zone }: { item: ItemDto; side: string | n
 const summaryOf = (state: BotChatState, conversation: string) =>
   state.page?.chats.find((chat) => (conversation ? chat.id === conversation : chat.main))
 
+function Rename({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
+  const [text, setText] = useState(title)
+  const save = useMutation({ mutationFn: () => manageChat(id, { title: text.trim() }), onSuccess: onDone })
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!text.trim() || text.trim() === title) onDone()
+    else save.mutate()
+  }
+  return (
+    <form
+      onSubmit={submit}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        // Escape also closes the chat, and here it only ends the change.
+        event.preventDefault()
+        onDone()
+      }}
+      className="min-w-0 flex-1 py-0.5"
+    >
+      <div className="flex items-center gap-1">
+        <input
+          autoFocus
+          value={text}
+          maxLength={100}
+          aria-label="Name of this chat"
+          aria-invalid={save.isError || undefined}
+          disabled={save.isPending}
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => setText(event.target.value)}
+          className="min-h-11 min-w-0 flex-1 rounded-control border border-line bg-transparent px-2.5 text-sm outline-none focus:border-accent"
+        />
+        <IconButton label="Save the name" type="submit" pending={save.isPending}>
+          <Check aria-hidden="true" className="size-4" />
+        </IconButton>
+      </div>
+      {save.isError ? (
+        <p role="alert" className="px-1 pt-1 text-xs text-danger">
+          {describeError(save.error)}
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
+/** Rename, pin and archive. The main chat has none of these, because Hermes finds it by its name. */
+function ChatOptions({ id, chat, onRename }: { id: string; chat: ChatSummary; onRename: () => void }) {
+  const change = useMutation({ mutationFn: (next: ChatChange) => manageChat(id, next) })
+  const renaming = useRef(false)
+  return (
+    <>
+      <DropdownMenu.Root modal={false}>
+        <DropdownMenu.Trigger asChild>
+          <IconButton label="Chat options" pending={change.isPending}>
+            <Ellipsis aria-hidden="true" className="size-[18px]" />
+          </IconButton>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="end"
+            sideOffset={6}
+            collisionPadding={12}
+            onCloseAutoFocus={(event) => {
+              // The name field has the focus now.
+              if (renaming.current) event.preventDefault()
+              renaming.current = false
+            }}
+            className="z-40 min-w-44 rounded-panel border border-line bg-surface p-1.5 text-ink shadow-overlay"
+          >
+            <DropdownMenu.Item
+              className={MENU_ROW}
+              onSelect={() => {
+                renaming.current = true
+                onRename()
+              }}
+            >
+              <Pencil aria-hidden="true" className="size-4" />
+              Rename
+            </DropdownMenu.Item>
+            {chat.archived ? null : (
+              <DropdownMenu.Item className={MENU_ROW} onSelect={() => change.mutate({ pinned: !chat.pinned })}>
+                <Pin aria-hidden="true" className={`size-4 ${chat.pinned ? 'fill-current' : ''}`} />
+                {chat.pinned ? 'Unpin' : 'Pin'}
+              </DropdownMenu.Item>
+            )}
+            <DropdownMenu.Item className={MENU_ROW} onSelect={() => change.mutate({ archived: !chat.archived })}>
+              {chat.archived ? <ArchiveRestore aria-hidden="true" className="size-4" /> : <Archive aria-hidden="true" className="size-4" />}
+              {chat.archived ? 'Restore' : 'Archive'}
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+      {change.isError ? (
+        <p role="alert" className="order-last w-full px-2 pb-1 text-xs text-danger">
+          {describeError(change.error)}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
 /** Another chat of the bot: beside the main one where there is room, else in its place. */
 export function SideChat({ item, conversation, beside, action, zone }: {
   item: ItemDto
@@ -582,6 +873,7 @@ export function SideChat({ item, conversation, beside, action, zone }: {
   const busy = useChatBusy(chatKey(item.id, conversation))
   const open = useOpenChat(item.id)
   const chat = summaryOf(state, conversation)
+  const [renaming, setRenaming] = useState(false)
   const title = chat ? chatTitle(chat) : 'New chat'
   const under =
     state.link === 'lost'
@@ -593,33 +885,40 @@ export function SideChat({ item, conversation, beside, action, zone }: {
           : botName(item.title)
   const body = (
     <>
-      <header className="side-head z-10 flex items-center gap-1 border-b border-line py-1.5">
+      <header className="side-head z-10 flex flex-wrap items-center gap-1 border-b border-line py-1.5">
         {beside ? null : (
           <IconButton label="Back to the main chat" onClick={() => open('')}>
             <ArrowLeft aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
           </IconButton>
         )}
         <h2 className="sr-only">{title}</h2>
-        <ChatList
-          item={item}
-          chats={state.page?.chats ?? []}
-          shown={beside ? ['', conversation] : [conversation]}
-          zone={zone}
-          align="start"
-        >
-          <button
-            type="button"
-            title={title}
-            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left hover:bg-line/35"
+        {renaming && chat ? (
+          <Rename id={chatKey(item.id, conversation)} title={chatTitle(chat)} onDone={() => setRenaming(false)} />
+        ) : (
+          <ChatList
+            item={item}
+            chats={state.page?.chats ?? []}
+            shown={beside ? ['', conversation] : [conversation]}
+            zone={zone}
+            align="start"
           >
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">{title}</span>
-              <span className={`block truncate text-xs ${busy ? 'text-accent' : 'text-ink-soft'}`}>{under}</span>
-            </span>
-            <span className="sr-only">Choose another chat</span>
-            <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
-          </button>
-        </ChatList>
+            <button
+              type="button"
+              title={title}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left hover:bg-line/35"
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold">{title}</span>
+                <span className={`block truncate text-xs ${busy ? 'text-accent' : 'text-ink-soft'}`}>{under}</span>
+              </span>
+              <span className="sr-only">Choose another chat</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
+            </button>
+          </ChatList>
+        )}
+        {chat && !chat.main && !renaming ? (
+          <ChatOptions id={chatKey(item.id, conversation)} chat={chat} onRename={() => setRenaming(true)} />
+        ) : null}
         {beside ? (
           <IconButton label="Close this chat" onClick={() => open('')}>
             <X aria-hidden="true" className="size-4" strokeWidth={1.8} />
@@ -690,7 +989,7 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
   const state = useBotChat(id)
   const chat = summaryOf(state, name)
   const target = name ? (chat ? chatTitle(chat) : 'New chat') : 'Main chat'
-  const { page, turn, pending, ended } = state
+  const { page, turn, pending, ended, show, jump } = state
   const now = useNow(60_000)
   const announce = useAnnounce()
   useEffect(() => watchChat(id), [id])
@@ -703,10 +1002,16 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
     wasRunning.current = running
   }, [running, announce, item.title, target])
 
-  // While an answer is live, the stored copy of the same exchange stays out.
+  // While an answer is live, its unfinished stored copy stays out.
   const stored = page?.messages ?? []
-  const asked = turn?.text ? stored.findLastIndex((message) => sameText(message, turn)) : -1
-  const messages = turn ? stored.filter((message, index) => !message.open && index !== asked) : stored
+  const talks = show !== 'reports'
+  const messages = stored.filter(
+    (message) => !(turn && message.open) && (show === 'all' || (message.job !== null) === (show === 'reports')),
+  )
+  // The question stands above its answer until the stored one is there, which also has the images.
+  const asks =
+    turn !== null && (turn.text !== '' || turn.files.length > 0) &&
+    !stored.some((message) => sameText(message, turn) && (turn.text !== '' || message.at >= turn.at - 60_000))
 
   const list = useRef<HTMLOListElement | null>(null)
   const end = useRef<HTMLDivElement | null>(null)
@@ -740,7 +1045,7 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
     observer.observe(list.current)
     return () => observer.disconnect()
   }, [])
-  const conversation = page ? (page.conversation ?? 'none') : null
+  const conversation = page ? `${page.conversation ?? 'none'} ${show}` : null
   const shown = useRef<{ conversation: string | null; first: string | undefined; height: number }>({
     conversation: null,
     first: undefined,
@@ -758,20 +1063,64 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
     shown.current = { conversation, first, height: box.scrollHeight }
   }, [conversation, first, messages.length, turn, pending, ended])
 
-  const send = (text: string) => {
+  // After the effect above, so a found message wins over the end of the chat.
+  const [lit, setLit] = useState<string | null>(null)
+  const found = jump?.ready ? jump.id : null
+  useLayoutEffect(() => {
+    if (!found || !list.current) return
+    const row = list.current.querySelector(`[data-id="${CSS.escape(found)}"]`)
+    if (row) {
+      stick.current = false
+      row.scrollIntoView({ block: 'center' })
+      setLit(found)
+      announce('Message found')
+    }
+    endJump(id)
+  }, [found, id, announce])
+  useEffect(() => {
+    if (!lit) return
+    const timer = setTimeout(() => setLit(null), 3_000)
+    return () => clearTimeout(timer)
+  }, [lit])
+
+  const send = (text: string, files: DraftFile[]) => {
     stick.current = true
-    void sendToBot(id, text)
+    setShow(id, 'all')
+    sendToBot(id, text, files)
+  }
+  const [over, setOver] = useState(false)
+  const writes = page?.open === true && action?.input !== undefined
+  const drop = {
+    onDragOver: (event: DragEvent) => {
+      if (!writes || !event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      setOver(true)
+    },
+    onDragLeave: (event: DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false)
+    },
+    onDrop: (event: DragEvent) => {
+      setOver(false)
+      if (!writes || event.dataTransfer.files.length === 0) return
+      event.preventDefault()
+      addFiles(id, filesPath(id), [...event.dataTransfer.files])
+    },
   }
   const openChat = useOpenChat(item.id)
-  const waiting = pending.some((entry) => !entry.error)
+  const restore = useMutation({ mutationFn: () => manageChat(id, { archived: false }) })
+  // What was sent while the bot was busy stands with the messages that wait.
+  const arriving = pending.filter((entry) => entry.late && !entry.error)
+  const sent = pending.filter((entry) => !arriving.includes(entry))
   const empty = messages.length === 0 && !turn && pending.length === 0
 
   return (
-    <section aria-label={target} className="flex flex-1 flex-col">
+    <section aria-label={target} className="flex flex-1 flex-col" {...drop}>
       <div className="flex flex-1 flex-col justify-end pb-5 pt-2">
         {!page && !state.error ? <SkeletonRows rows={4} /> : null}
         {state.error ? <ErrorState error={state.error} onRetry={() => reconnect(id)} /> : null}
-        {page && empty ? (
+        {page && empty && show === 'reports' ? (
+          <p className="my-auto py-10 text-center text-sm text-ink-soft">No job reports yet.</p>
+        ) : page && empty ? (
           <div className="my-auto flex flex-col items-center gap-3 py-10 text-center text-sm text-ink-soft">
             <Face name={item.title} mood={moodOf(item)} size={72} />
             <p className="max-w-[40ch]">
@@ -779,7 +1128,7 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
             </p>
           </div>
         ) : null}
-        {page?.more ? (
+        {page?.more && talks ? (
           <div className="flex justify-center pb-4">
             <Button variant="quiet" size="sm" pending={state.loadingOlder === 'messages'} onClick={() => void loadOlder(id)}>
               Earlier messages
@@ -814,27 +1163,36 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
                     {day} <span className="tabular-nums">{formatClock(message.at, zone)}</span>
                   </li>
                 ) : null}
-                <li className={pause ? '' : place.first ? 'mt-4' : 'mt-1'}>
-                  {message.mine ? (
-                    <Mine text={message.text} place={place} tools={<Tools text={message.text} at={message.at} zone={zone} />} />
-                  ) : (
-                    <Answer item={item} message={message} place={place} newest={index === messages.length - 1} zone={zone} />
-                  )}
+                <li
+                  data-id={message.id}
+                  className={`${pause ? '' : place.first ? 'mt-4' : 'mt-1'} ${lit === message.id ? 'chat-lit' : ''}`}
+                >
+                  <Row
+                    id={id}
+                    item={item}
+                    message={message}
+                    first={place.first}
+                    last={place.last}
+                    newest={index === messages.length - 1}
+                    lit={lit === message.id}
+                    canAsk={writes}
+                    zone={zone}
+                  />
                 </li>
               </Fragment>
             )
           })}
-          {turn?.text ? (
+          {turn && asks && talks ? (
             <li className="mt-4">
-              <Mine text={turn.text} />
+              <Mine text={turn.text} files={turn.files} />
             </li>
           ) : null}
-          {turn ? (
+          {turn && talks ? (
             <li className="mt-4">
               <Running id={id} item={item} turn={turn} stopping={state.stopping} />
             </li>
           ) : null}
-          {pending.map((entry) => (
+          {sent.map((entry) => (
             <li key={entry.key} className="mt-4">
               <Waiting id={id} entry={entry} />
             </li>
@@ -852,7 +1210,14 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
         ) : null}
         {notice ? <div className="pt-5">{notice}</div> : null}
       </div>
-      {page && !page.open ? (
+      {page && chat?.archived ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm text-ink-soft">
+          {restore.isError ? describeError(restore.error) : 'This chat is archived.'}
+          <Button variant="quiet" size="sm" pending={restore.isPending} onClick={() => restore.mutate()}>
+            Restore
+          </Button>
+        </div>
+      ) : page && !page.open ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm text-ink-soft">
           This chat belongs to another app, so it can only be read here.
           <Button variant="quiet" size="sm" onClick={() => openChat('')}>
@@ -875,12 +1240,20 @@ export function BotChat({ item, conversation: name = '', action, zone, focus = f
               To <span className="truncate font-medium text-ink">{target}</span>
             </p>
           ) : null}
+          {over ? (
+            <p className="chat-drop absolute inset-x-0 bottom-3 z-10 flex min-h-14 items-center justify-center rounded-[29px] text-sm font-medium">
+              Drop to add to {target}
+            </p>
+          ) : null}
+          <Queue id={id} state={state} arriving={arriving} />
           <Composer
             draft={id}
             focus={focus}
             input={{ ...action.input, label: `Message to ${target}` }}
             placeholder={`Message ${botName(item.title)}`}
-            busy={running || waiting || !page}
+            busy={!page}
+            files={filesPath(id)}
+            zone={zone}
             stop={running ? { pending: state.stopping, run: () => void stopBot(id) } : null}
             onSend={send}
           />

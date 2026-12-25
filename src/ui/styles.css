@@ -239,6 +239,10 @@ aside .chat-page {
   pointer-events: auto;
 }
 
+.chat-bar {
+  grid-column: 1 / -1;
+}
+
 .chat-word {
   display: none;
 }
@@ -251,11 +255,15 @@ aside .chat-page {
   .chat-head {
     position: sticky;
     top: calc(45px + env(safe-area-inset-top));
-    grid-template-columns: 5.75rem minmax(0, 1fr) 5.75rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   }
 
   .chat-name {
     grid-column: 2;
+    justify-content: center;
+  }
+
+  .chat-bar {
     justify-content: center;
   }
 
@@ -317,6 +325,34 @@ button.chat-float:hover {
 
 .chat-bubble a:hover {
   text-decoration-color: currentColor;
+}
+
+/* A message that was searched for shows itself for a moment. */
+.chat-lit .chat-row > :first-child {
+  animation: chat-lit 3s ease-out;
+}
+
+@keyframes chat-lit {
+  0%,
+  60% {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+.chat-drop {
+  border: 2px dashed var(--accent);
+  background-color: var(--bubble);
+  pointer-events: none;
+}
+
+/* Small to look at, and still easy to hit. */
+.chat-remove::after {
+  position: absolute;
+  inset: -8px;
+  content: '';
 }
 
 .chat-clamp {

@@ -1,14 +1,18 @@
 import { useSyncExternalStore } from 'react'
 import type {
   ChatAnswerDto,
+  ChatChange,
   ChatEvent,
+  ChatHit,
   ChatMessage,
+  ChatQueue,
   ChatSentDto,
   ChatSummary,
   LiveTurn,
   OlderMessagesDto,
   TurnEnd,
 } from '../../shared/api'
+import { type DraftFile, release } from './drafts'
 import { ApiRequestError, SESSION_EXPIRED_CODE, api, openStream, subscribeSessionExpired } from './api'
 
 /**
@@ -25,9 +29,16 @@ export type Pending = {
   key: string
   submission: string | null
   text: string
+  files: DraftFile[]
   at: number
+  /** Sent while the bot was busy, so it belongs to the messages that wait. */
+  late: boolean
   error: unknown
 }
+
+export type Show = 'all' | 'chat' | 'reports'
+/** A message to bring on screen. It is ready once it is loaded. */
+export type Jump = Pick<ChatHit, 'id' | 'at' | 'job'> & { ready: boolean; tried: boolean }
 
 /** The bot's item ID and the conversation. An empty conversation is the main chat. */
 export const chatKey = (itemId: string, conversation = '') => `${itemId}~${conversation}`
@@ -44,6 +55,12 @@ export type BotChatState = {
   turn: LiveTurn | null
   ended: TurnEnd | null
   pending: Pending[]
+  /** Messages that Hermes keeps until the bot is free. */
+  queue: ChatQueue
+  /** Waiting messages with an action on its way. */
+  moving: string[]
+  show: Show
+  jump: Jump | null
   stopping: boolean
   /** An action on the running answer that did not work. */
   problem: unknown
@@ -57,6 +74,10 @@ const FIRST: BotChatState = {
   turn: null,
   ended: null,
   pending: [],
+  queue: { held: false, items: [] },
+  moving: [],
+  show: 'all',
+  jump: null,
   stopping: false,
   problem: null,
   loadingOlder: null,
@@ -93,7 +114,8 @@ function change(id: string, next: Partial<BotChatState>) {
 
 export const useBotChat = (id: string): BotChatState => useSyncExternalStore(subscribe, () => get(id))
 
-const answering = (state: BotChatState) => state.turn !== null || state.pending.some((entry) => !entry.error)
+const answering = (state: BotChatState) =>
+  state.turn !== null || state.pending.some((entry) => !entry.error) || (state.queue.items.length > 0 && !state.queue.held)
 export const useChatBusy = (id: string): boolean => useSyncExternalStore(subscribe, () => answering(get(id)))
 /** Whether the bot answers in any of its open chats. */
 export const useBotBusy = (itemId: string): boolean =>
@@ -237,14 +259,24 @@ function merge(old: ChatMessage[], fresh: ChatMessage[]): ChatMessage[] {
 const LEEWAY_MS = 120_000
 export const sameText = (message: ChatMessage, sent: { text: string; at: number }) =>
   message.mine && message.text.trim() === sent.text.trim() && message.at > sent.at - LEEWAY_MS
+/** Without words only the images tell two messages apart. */
+const sameFiles = (message: ChatMessage, entry: Pending) =>
+  entry.text !== '' || (message.images ?? 0) === entry.files.filter((file) => file.image).length
 
-function stillPending(pending: Pending[], turn: LiveTurn | null, messages: ChatMessage[]): Pending[] {
+function stillPending(pending: Pending[], turn: LiveTurn | null, messages: ChatMessage[], queue: ChatQueue): Pending[] {
   if (pending.length === 0) return pending
-  return pending.filter(
+  const isOf = (entry: Pending, submission: string | null) =>
+    submission !== null && (submission === entry.key || submission === entry.submission)
+  const kept = pending.filter(
     (entry) =>
-      !(turn && (turn.submission === entry.key || (turn.submission !== null && turn.submission === entry.submission) || turn.text.trim() === entry.text)) &&
-      !messages.some((message) => sameText(message, entry)),
+      !(turn && (isOf(entry, turn.submission) || (entry.text !== '' && turn.text.trim() === entry.text))) &&
+      !queue.items.some((item) => isOf(entry, item.submission)) &&
+      !messages.some((message) => sameText(message, entry) && sameFiles(message, entry)),
   )
+  const gone = pending.filter((entry) => !kept.includes(entry) && entry.files.length > 0)
+  // The preview may still be on screen until the next draw.
+  if (gone.length > 0) setTimeout(() => release(gone.flatMap((entry) => entry.files)), 5_000)
+  return kept
 }
 
 function apply(id: string, event: ChatEvent) {
@@ -261,7 +293,7 @@ function apply(id: string, event: ChatEvent) {
       const keptTalk = keep(false)
       const keptReports = keep(true)
       const messages = merge([...keptTalk, ...keptReports], event.messages)
-      return change(id, {
+      change(id, {
         link: 'live',
         error: null,
         page: {
@@ -274,9 +306,11 @@ function apply(id: string, event: ChatEvent) {
         },
         turn: event.turn,
         ended: event.ended ?? (event.turn ? null : state.ended),
-        pending: stillPending(state.pending, event.turn, messages),
+        queue: event.queue,
+        pending: stillPending(state.pending, event.turn, messages, event.queue),
         ...(event.turn ? {} : { stopping: false, problem: null }),
       })
+      return void reach(id)
     }
     case 'add': {
       if (!state.page) return
@@ -286,7 +320,7 @@ function apply(id: string, event: ChatEvent) {
         page: { ...state.page, chats: event.conversations, messages },
         turn,
         ended: event.ended ?? state.ended,
-        pending: stillPending(state.pending, turn, messages),
+        pending: stillPending(state.pending, turn, messages, state.queue),
         ...(event.ended ? { stopping: false, problem: null } : {}),
       })
     }
@@ -296,7 +330,13 @@ function apply(id: string, event: ChatEvent) {
         ended: null,
         stopping: false,
         problem: null,
-        pending: stillPending(state.pending, event.turn, state.page?.messages ?? []),
+        pending: stillPending(state.pending, event.turn, state.page?.messages ?? [], state.queue),
+      })
+    case 'queue':
+      return change(id, {
+        queue: event.queue,
+        moving: state.moving.filter((moving) => event.queue.items.some((item) => item.id === moving)),
+        pending: stillPending(state.pending, state.turn, state.page?.messages ?? [], event.queue),
       })
     case 'text':
       return state.turn ? change(id, { turn: { ...state.turn, reply: state.turn.reply + event.text } }) : undefined
@@ -309,28 +349,42 @@ function apply(id: string, event: ChatEvent) {
 
 // ---------------------------------------------------------------- the actions
 
-export async function sendToBot(id: string, text: string, key: string = crypto.randomUUID()) {
-  const { conversation } = splitKey(id)
+/** One after another, so messages arrive in the order they were written. */
+const sending = new Map<string, Promise<void>>()
+
+export function sendToBot(id: string, text: string, files: DraftFile[] = [], key: string = crypto.randomUUID()) {
   const { pending } = get(id)
-  const entry: Pending = { key, submission: null, text, at: Date.now(), error: null }
+  const entry: Pending = { key, submission: null, text, files, at: Date.now(), late: answering(get(id)), error: null }
   change(id, { pending: [...pending.filter((other) => other.key !== key), entry], ended: null })
+  const before = sending.get(id)
+  const work = (async () => {
+    await before
+    await deliver(id, entry)
+  })()
+  sending.set(id, work)
+  void work.then(() => (sending.get(id) === work ? sending.delete(id) : undefined))
+}
+
+async function deliver(id: string, { key, text, files }: Pending) {
+  const { conversation } = splitKey(id)
   const update = (next: Partial<Pending>) => {
     change(id, { pending: get(id).pending.map((other) => (other.key === key ? { ...other, ...next } : other)) })
   }
   try {
     const { submission } = await api<ChatSentDto>(path(id), {
       method: 'POST',
-      body: { conversation, text, requestId: key },
+      body: { conversation, text, files: files.flatMap((file) => file.id ?? []), requestId: key },
     })
     update({ submission })
     const state = get(id)
-    change(id, { pending: stillPending(state.pending, state.turn, state.page?.messages ?? []) })
+    change(id, { pending: stillPending(state.pending, state.turn, state.page?.messages ?? [], state.queue) })
   } catch (error) {
     update({ error })
   }
 }
 
 export function dropPending(id: string, key: string) {
+  release(get(id).pending.filter((entry) => entry.key === key).flatMap((entry) => entry.files))
   change(id, { pending: get(id).pending.filter((entry) => entry.key !== key) })
 }
 
@@ -345,17 +399,66 @@ export async function stopBot(id: string) {
   }
 }
 
+/** Changes a waiting message. True once Hermes agreed. */
+export async function arrangeQueue(id: string, action: 'remove' | 'join' | 'resume', item?: string): Promise<boolean> {
+  change(id, { problem: null, ...(item ? { moving: [...get(id).moving, item] } : {}) })
+  try {
+    await api(path(id, '/queue'), { method: 'POST', body: { conversation: splitKey(id).conversation, action, ...(item ? { id: item } : {}) } })
+    return true
+  } catch (problem) {
+    change(id, { problem, moving: get(id).moving.filter((moving) => moving !== item) })
+    return false
+  }
+}
+
+export const manageChat = (id: string, next: ChatChange) =>
+  api(path(id, '/manage'), { method: 'POST', body: { conversation: splitKey(id).conversation, ...next } })
+
+export const filesPath = (id: string) => path(id, '/files')
+export const imagePath = (id: string, message: string, n: number) =>
+  path(id, `/image?${new URLSearchParams({ conversation: splitKey(id).conversation, message, n: String(n) })}`)
+export const searchPath = (itemId: string, q: string) => path(chatKey(itemId), `/search?q=${encodeURIComponent(q)}`)
+
+export const setShow = (id: string, show: Show) => change(id, { show })
+
+/** Brings a found message on screen. Everything between it and what is loaded comes along. */
+export function jumpTo(id: string, { id: message, at, job }: ChatHit) {
+  change(id, { jump: { id: message, at, job, ready: false, tried: false }, show: 'all', problem: null })
+  void reach(id)
+}
+export const endJump = (id: string) => change(id, { jump: null })
+
+async function reach(id: string) {
+  const { page, jump, loadingOlder } = get(id)
+  // A load in progress comes back here when it is done.
+  if (!page || !jump || jump.ready || loadingOlder) return
+  const found =
+    page.messages.find((entry) => entry.id === jump.id) ??
+    page.messages.find((entry) => entry.at === jump.at && (entry.job !== null) === (jump.job !== null))
+  if (found) return change(id, { jump: { ...jump, id: found.id, ready: true } })
+  if (jump.tried) {
+    return change(id, { jump: null, problem: new ApiRequestError(404, 'chat_gone', 'This message is no longer in the chat.') })
+  }
+  change(id, { jump: { ...jump, tried: true } })
+  await loadOlder(id, jump.job === null ? 'messages' : 'reports', jump.at)
+}
+
 export const answerBot = (id: string, body: ChatAnswerDto) =>
   api(path(id, '/respond'), { method: 'POST', body: { conversation: splitKey(id).conversation, ...body } })
 
-export async function loadOlder(id: string, kind: 'messages' | 'reports' = 'messages') {
+export async function loadOlder(id: string, kind: 'messages' | 'reports' = 'messages', since?: number) {
   const reports = kind === 'reports'
   const { page, loadingOlder } = get(id)
   const first = page?.messages.find((entry) => (entry.job !== null) === reports)
-  if (!(reports ? page?.moreReports : page?.more) || !first || loadingOlder) return
+  if (!page || loadingOlder || (since === undefined && (!first || !(reports ? page.moreReports : page.more)))) return
   change(id, { loadingOlder: kind, problem: null })
   try {
-    const query = new URLSearchParams({ conversation: splitKey(id).conversation, before: String(first.at), ...(reports ? { reports: '1' } : {}) })
+    const query = new URLSearchParams({
+      conversation: splitKey(id).conversation,
+      before: String(first?.at ?? Date.now() + LEEWAY_MS),
+      ...(since === undefined ? {} : { since: String(since) }),
+      ...(reports ? { reports: '1' } : {}),
+    })
     const older = await api<OlderMessagesDto>(path(id, `?${query}`))
     const state = get(id)
     if (!state.page) return change(id, { loadingOlder: null })
@@ -369,7 +472,8 @@ export async function loadOlder(id: string, kind: 'messages' | 'reports' = 'mess
         [reports ? 'moreReports' : 'more']: older.more && added.length > 0,
       },
     })
+    void reach(id)
   } catch (problem) {
-    change(id, { loadingOlder: null, problem })
+    change(id, { loadingOlder: null, problem, jump: null })
   }
 }

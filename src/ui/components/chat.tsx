@@ -1,15 +1,13 @@
-import { ArrowUp, ExternalLink, Square } from 'lucide-react'
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUp, CalendarClock, ExternalLink, FileText, LoaderCircle, Plus, Square, X } from 'lucide-react'
+import { type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { SOURCE_LABEL } from '../../domain/labels'
 import type { ActionDto, ContentDto, ItemDto } from '../../shared/api'
+import { type DraftFile, MAX_FILES, type Quote, addFiles, changeDraft, removeFile, useDraft } from '../lib/drafts'
 import { formatAge, formatInstant, useNow } from '../lib/format'
 import { type ChatEntry, useChat, useChatSend, useContent } from '../lib/queries'
 import { Button, IconButton } from './button'
 import { Markdown } from './markdown'
 import { ErrorState, SkeletonRows, describeError } from './states'
-
-/** Unsent text survives a look at another item. It stays in memory only. */
-const drafts = new Map<string, string>()
 
 export function Bubble({ mine, from, at, zone, children }: {
   mine: boolean
@@ -61,29 +59,79 @@ function Entry({ item, entry, zone, onRetry }: { item: ItemDto; entry: ChatEntry
   )
 }
 
-export function Composer({ draft, input, placeholder, busy, stop, focus = false, onSend }: {
-  /** What the unsent text belongs to. */
+function FileChip({ file, onRemove }: { file: DraftFile; onRemove: () => void }) {
+  const working = !file.id && !file.error
+  return (
+    <li
+      className={`relative flex h-14 items-center overflow-hidden rounded-control border bg-ground ${file.error ? 'border-danger' : 'border-line'} ${file.preview ? 'w-14' : 'max-w-56 gap-2 pl-3 pr-9'}`}
+      title={file.name}
+    >
+      {file.preview ? (
+        <img src={file.preview} alt={file.name} className={`size-full object-cover ${working ? 'opacity-55' : ''}`} />
+      ) : (
+        <>
+          <FileText aria-hidden="true" className="size-4 shrink-0 text-ink-soft" />
+          <span className="min-w-0 truncate text-sm">{file.name}</span>
+        </>
+      )}
+      {working ? (
+        <span role="status" className="absolute inset-0 flex items-center justify-center">
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin text-accent" />
+          <span className="sr-only">Adding {file.name}</span>
+        </span>
+      ) : null}
+      <button
+        type="button"
+        aria-label={`Remove ${file.name}`}
+        onClick={onRemove}
+        className="chat-remove absolute right-0.5 top-0.5 inline-flex size-6 items-center justify-center rounded-full bg-surface text-ink"
+      >
+        <X aria-hidden="true" className="size-3.5" />
+      </button>
+    </li>
+  )
+}
+
+/** A report goes with the question, because Hermes keeps it in a chat of its own. */
+const REPORT_LINE = /\n\n--- Report: ([^\n]+) ---\n[\s\S]*$/
+function withReport(text: string, about: Quote, zone: string, limit: number): string {
+  const head = `${text}\n\n--- Report: ${about.job.replaceAll('\n', ' ').slice(0, 120)}, ${formatInstant(about.at, zone)} ---\n`
+  return `${head}${about.text.slice(0, Math.max(0, limit - head.length))}`.trim()
+}
+export function splitReport(text: string): { text: string; report: string | null } {
+  const found = REPORT_LINE.exec(text)
+  return found ? { text: text.slice(0, found.index), report: found[1] ?? null } : { text, report: null }
+}
+
+export function Composer({ draft: key, input, placeholder, busy, stop, focus = false, files: filesAt, zone, onSend }: {
+  /** What the unsent message belongs to. */
   draft: string
   input: NonNullable<ActionDto['input']>
   placeholder: string
+  /** Nothing can be sent now. */
   busy: boolean
-  /** Replaces Send while an answer can be stopped. */
+  /** Shown while an answer can be stopped. */
   stop?: { pending: boolean; run: () => void } | null
   /** Ready to type at once, except where that would open a touch keyboard. */
   focus?: boolean
-  onSend: (text: string) => void
+  /** Where files go. Without it the chat takes words only. */
+  files?: string
+  zone: string
+  onSend: (text: string, files: DraftFile[]) => void
 }) {
   const id = useId()
-  const [text, setText] = useState(() => drafts.get(draft) ?? '')
+  const { text, files, about, filled } = useDraft(key)
   const field = useRef<HTMLTextAreaElement | null>(null)
-  const change = (next: string) => {
-    setText(next)
-    if (next) drafts.set(draft, next)
-    else drafts.delete(draft)
-  }
+  const picker = useRef<HTMLInputElement | null>(null)
   useEffect(() => {
     if (focus && !window.matchMedia('(pointer: coarse)').matches) field.current?.focus({ preventScroll: true })
   }, [focus])
+  const seenFill = useRef(filled)
+  useEffect(() => {
+    if (seenFill.current === filled) return
+    seenFill.current = filled
+    field.current?.focus({ preventScroll: true })
+  }, [filled])
   useLayoutEffect(() => {
     const box = field.current
     if (!box) return
@@ -92,51 +140,121 @@ export function Composer({ draft, input, placeholder, busy, stop, focus = false,
     // Rounding alone must not bring up a scroll bar.
     box.style.overflowY = box.scrollHeight > 220 ? 'auto' : 'hidden'
   }, [text])
+  const wanted = text.trim()
+  const ready = files.every((file) => file.id !== null)
+  const sendable = !busy && ready && (about ? wanted !== '' : wanted !== '' || files.length > 0)
   const send = () => {
-    const wanted = text.trim()
-    if (!wanted || busy) return
-    onSend(wanted)
-    change('')
+    if (!sendable) return
+    onSend(about ? withReport(wanted, about, zone, input.maxLength) : wanted, files)
+    changeDraft(key, { text: '', files: [], about: null })
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
     send()
   }
-  const key = (event: KeyboardEvent) => {
+  const press = (event: KeyboardEvent) => {
     // A touch keyboard has no Shift+Enter, so Enter stays a new line there.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
     if (window.matchMedia('(pointer: coarse)').matches) return
     event.preventDefault()
     send()
   }
+  const paste = (event: ClipboardEvent) => {
+    const pasted = [...event.clipboardData.files]
+    // Text copied from a document brings a picture of itself along. The words are what is meant.
+    if (!filesAt || pasted.length === 0 || event.clipboardData.types.includes('text/plain')) return
+    event.preventDefault()
+    addFiles(key, filesAt, pasted)
+  }
+  const failed = files.find((file) => file.error)
   return (
     <form
       onSubmit={submit}
-      className="flex items-end gap-2 rounded-[29px] border border-line bg-bubble p-1.5 transition-colors duration-[160ms] ease-out focus-within:border-accent"
+      className="rounded-[29px] border border-line bg-bubble p-1.5 transition-colors duration-[160ms] ease-out focus-within:border-accent"
     >
-      <label htmlFor={id} className="sr-only">
-        {input.label}
-      </label>
-      <textarea
-        ref={field}
-        id={id}
-        rows={1}
-        value={text}
-        maxLength={input.maxLength}
-        placeholder={placeholder}
-        onChange={(event) => change(event.target.value)}
-        onKeyDown={key}
-        className="min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3.5 py-2.5 text-base text-ink outline-none placeholder:text-ink-soft"
-      />
-      {stop ? (
-        <IconButton label="Stop" variant="danger" className="rounded-full!" pending={stop.pending} onClick={stop.run}>
-          <Square aria-hidden="true" className="size-4 fill-current" />
-        </IconButton>
-      ) : (
-        <IconButton label="Send" type="submit" variant="primary" className="rounded-full!" pending={busy} disabled={!text.trim()}>
-          <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2} />
-        </IconButton>
-      )}
+      {about ? (
+        <p className="mx-1.5 mb-1 mt-1 flex min-w-0 items-center gap-2 rounded-control bg-line/35 pl-3 text-sm">
+          <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.9} />
+          <span className="min-w-0 flex-1 truncate">About {about.job}</span>
+          <button
+            type="button"
+            aria-label="Remove the report"
+            onClick={() => changeDraft(key, { about: null })}
+            className="inline-flex size-11 shrink-0 items-center justify-center text-ink-soft hover:text-ink"
+          >
+            <X aria-hidden="true" className="size-4" />
+          </button>
+        </p>
+      ) : null}
+      {files.length > 0 ? (
+        <ul aria-label="Files to send" className="flex flex-wrap gap-2 px-2 pb-1.5 pt-1.5">
+          {files.map((file) => (
+            <FileChip key={file.key} file={file} onRemove={() => removeFile(key, file.key)} />
+          ))}
+        </ul>
+      ) : null}
+      {failed ? (
+        <p role="alert" className="px-3 pb-1 text-sm text-danger">
+          {failed.name}: {describeError(failed.error)}
+        </p>
+      ) : null}
+      <div className="flex items-end gap-1">
+        {filesAt ? (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => {
+                addFiles(key, filesAt, [...(event.target.files ?? [])])
+                event.target.value = ''
+              }}
+            />
+            <IconButton
+              label="Add images or files"
+              className="rounded-full!"
+              disabled={files.length >= MAX_FILES}
+              onClick={() => picker.current?.click()}
+            >
+              <Plus aria-hidden="true" className="size-5" strokeWidth={1.9} />
+            </IconButton>
+          </>
+        ) : null}
+        <label htmlFor={id} className="sr-only">
+          {input.label}
+        </label>
+        <textarea
+          ref={field}
+          id={id}
+          rows={1}
+          value={text}
+          maxLength={input.maxLength}
+          placeholder={placeholder}
+          onChange={(event) => changeDraft(key, { text: event.target.value })}
+          onKeyDown={press}
+          onPaste={paste}
+          className={`min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 pr-2 text-base text-ink outline-none placeholder:text-ink-soft ${filesAt ? 'pl-1' : 'pl-3.5'}`}
+        />
+        {stop ? (
+          <IconButton label="Stop" variant="danger" className="rounded-full!" pending={stop.pending} onClick={stop.run}>
+            <Square aria-hidden="true" className="size-4 fill-current" />
+          </IconButton>
+        ) : null}
+        {/* While the bot works, Send comes back as soon as there is something to send. */}
+        {!stop || wanted || files.length > 0 ? (
+          <IconButton
+            label={stop ? 'Send after this answer' : 'Send'}
+            type="submit"
+            variant="primary"
+            className="rounded-full!"
+            pending={busy && !stop}
+            disabled={!sendable}
+          >
+            <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2} />
+          </IconButton>
+        ) : null}
+      </div>
     </form>
   )
 }
@@ -219,6 +337,7 @@ export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto 
             input={action.input}
             placeholder="Message the agent"
             busy={entries.some((entry) => entry.status === 'sending')}
+            zone={zone}
             onSend={(text) => submit(text)}
           />
         </div>
