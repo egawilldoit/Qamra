@@ -442,13 +442,13 @@ function targetStatements(
   ]
 }
 
-/** Access to one collection ended: hide what only it could show, at once. */
+/** Access to one collection ended: hide and strip what only it could show, at once. */
 export async function dropScopeAccess(db: D1Database, scope: ScopeRow, now: number): Promise<void> {
   await db.batch([
     db
       .prepare(
-        `UPDATE items SET retired_at = ?1 WHERE retired_at IS NULL
-           AND id IN (SELECT item_id FROM memberships WHERE scope_id = ?2)
+        `UPDATE items SET retired_at = ?1, title = NULL, url = NULL, evidence = '{}', digest = ''
+         WHERE id IN (SELECT item_id FROM memberships WHERE scope_id = ?2)
            AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.item_id = items.id AND m.scope_id <> ?2)`,
       )
       .bind(now, scope.id),

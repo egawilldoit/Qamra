@@ -12,7 +12,7 @@ import { CONTRACT_INTERVAL_MS, CONTRACT_SCOPE, scopeId } from './scopes'
 
 /** Per-pass ceilings. The free plan allows 50 outbound requests and 10 ms CPU. */
 const LIMITS = {
-  scopes: 3,
+  scopes: 5,
   concurrency: 2,
   calls: 24,
   bytes: 4_000_000,
