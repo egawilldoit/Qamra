@@ -231,7 +231,8 @@ export function Shell({ children }: { children: ReactNode }) {
     overview.data?.date ?? (ownerZone ? localDate(now, ownerZone) : null)
   const dateText = dateValue ? formatPlanDate(dateValue) : null
   const timer = overview.data?.timer ?? null
-  const countText = overview.data
+  // Without a connected source there is nothing to count, not even a lower bound.
+  const countText = overview.data?.connections.some((row) => row.state === 'connected')
     ? formatCount(overview.data.attention.count)
     : null
 
