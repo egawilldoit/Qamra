@@ -44,5 +44,5 @@ const ALIAS_NOUN: Record<string, string> = {
 
 /** Stable, meaningless name shown while source titles stay private. */
 export function aliasFor(kind: string, localId: string): string {
-  return `${ALIAS_NOUN[kind] ?? 'Item'} ${localId.slice(-4).toUpperCase()}`
+  return `${ALIAS_NOUN[kind] ?? 'Item'} ${localId.replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase()}`
 }

@@ -273,32 +273,31 @@ const LAST_CHANGE = 'COALESCE(i.source_updated_at, i.observed_at)'
 const SINGLE_GROUP = '(i.id IS NULL)'
 
 const VIEWS = {
-  attention: { where: NEEDS_OWNER, first: EFFECTIVE_RANK, second: EFFECTIVE_SINCE, direction: 'ASC' },
-  running: { where: IN_FLIGHT, first: RUNNING_ORDER, second: LAST_CHANGE, direction: 'DESC' },
-  pinned: { where: 'i.id IN (SELECT item_id FROM pins)', first: SINGLE_GROUP, second: LAST_CHANGE, direction: 'DESC' },
-  all: { where: 'i.retired_at IS NULL', first: SINGLE_GROUP, second: LAST_CHANGE, direction: 'DESC' },
+  attention: { where: NEEDS_OWNER, first: EFFECTIVE_RANK, second: EFFECTIVE_SINCE },
+  running: { where: IN_FLIGHT, first: RUNNING_ORDER, second: LAST_CHANGE },
+  pinned: { where: 'i.id IN (SELECT item_id FROM pins)', first: SINGLE_GROUP, second: LAST_CHANGE },
+  all: { where: 'i.retired_at IS NULL', first: SINGLE_GROUP, second: LAST_CHANGE },
 } as const
 
-/** Stable keyset page ordered by (group, instant, id). */
+/** Stable keyset page: group first, newest first inside it, then id. */
 export async function listItems(
   view: View,
   filter: ItemFilter,
 ): Promise<{ data: ItemDto[]; nextCursor: string | null }> {
-  const { where, first, second, direction } = VIEWS[filter.view]
+  const { where, first, second } = VIEWS[filter.view]
   const clause = filterClause(filter)
-  const compare = direction === 'ASC' ? '>' : '<'
   const cursor = filter.cursor ? decodeCursor(filter.cursor, ['number', 'number', 'string']) : null
   const [group = 0, at = 0, id = ''] = cursor ?? []
   const keyset = cursor
-    ? ` AND (${first} > ? OR (${first} = ? AND (${second} ${compare} ? OR (${second} = ? AND i.id > ?))))`
+    ? ` AND (${first} > ? OR (${first} = ? AND (${second} < ? OR (${second} = ? AND i.id > ?))))`
     : ''
   const rows = await all<JoinedItem & { sort_first: number; sort_second: number }>(
     view.db
       .prepare(
         `SELECT q.*, ${first.replaceAll('i.', 'q.')} AS sort_first, ${second.replaceAll('i.', 'q.')} AS sort_second
          FROM (${SELECT_ITEMS} WHERE ${where}${clause.sql}${keyset}
-           ORDER BY ${first}, ${second} ${direction}, i.id LIMIT ?) q
-         ORDER BY sort_first, sort_second ${direction}, q.id`,
+           ORDER BY ${first}, ${second} DESC, i.id LIMIT ?) q
+         ORDER BY sort_first, sort_second DESC, q.id`,
       )
       .bind(
         view.planningToday,

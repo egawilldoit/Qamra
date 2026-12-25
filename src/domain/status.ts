@@ -121,8 +121,11 @@ export function t3ThreadVerdict(input: {
   const reasons: Reason[] = []
   const cleared: Reason[] = []
 
-  if (failed) {
+  if (failed && input.relationship !== 'subagent') {
     reasons.push('run_failed')
+  } else if (failed) {
+    // The parent thread started this run and deals with its failure.
+    cleared.push('run_failed')
   } else if (known && status !== 'idle') {
     cleared.push('run_failed')
   }

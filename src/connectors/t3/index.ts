@@ -4,6 +4,7 @@ import type { Observation } from '../../domain/types'
 import { type ConnectorDefinition, instant, parsePayload, parseRows } from '../contract'
 import type { McpClient } from '../mcp'
 
+/** T3 Code can return fewer rows per page than this to keep answers small. */
 const PAGE_LIMIT = 100
 const ACTIVE = ['preparing', 'queued', 'starting', 'running', 'waiting']
 const ENDED = ['completed', 'interrupted', 'cancelled', 'rolled_back']
@@ -71,7 +72,12 @@ function toObservation(row: z.infer<typeof threadRow>): Observation {
 }
 
 /** Offsets shift while threads change, so a scan is complete only when every page agrees. */
-async function readThreads(client: McpClient, statuses: string[], maxPages: number) {
+async function readThreads(
+  client: McpClient,
+  statuses: string[],
+  maxPages: number,
+  filter: { settled?: boolean } = {},
+) {
   const byId = new Map<string, Observation>()
   const retiredKeys: string[] = []
   let rowsSeen = 0
@@ -89,6 +95,7 @@ async function readThreads(client: McpClient, statuses: string[], maxPages: numb
         allProjects: true,
         includeSubagents: true,
         statuses,
+        ...filter,
         limit: PAGE_LIMIT,
         cursor,
       }),
@@ -132,7 +139,7 @@ export const t3: ConnectorDefinition = {
   operations: {
     t3_thread_list: {
       label: 'Threads and runs',
-      arguments: ['allProjects', 'includeSubagents', 'statuses', 'limit', 'cursor'],
+      arguments: ['allProjects', 'includeSubagents', 'statuses', 'settled', 'limit', 'cursor'],
     },
     t3_project_list: { label: 'Projects', arguments: ['limit', 'cursor'] },
   },
@@ -140,6 +147,7 @@ export const t3: ConnectorDefinition = {
     'T3 Code does not issue renewable access. Reconnect when it expires.',
     'T3 Code does not report when a run ended. Ended runs show when they were first observed.',
     'Runs shorter than the check interval can be missed.',
+    'A failed subagent run is left to its parent thread and does not count as needing you.',
     'Threads have no web link yet. Open them in T3 Code.',
   ],
   scopes: [
@@ -151,27 +159,28 @@ export const t3: ConnectorDefinition = {
       staleMs: 180_000,
       authoritative: true,
       followUp: ['failed', 'ended'],
-      read: (client) => readThreads(client, ACTIVE, 3),
+      read: (client) => readThreads(client, ACTIVE, 6),
     },
     {
       // Kept apart from other endings so that a complete scan can prove "no failures".
+      // Settling a thread in T3 Code is the owner's own sign that it is dealt with.
       name: 'failed',
-      label: () => 'Failed threads in all projects',
+      label: () => 'Failed threads that are not settled, in all projects',
       operation: 't3_thread_list',
       intervalMs: 300_000,
       staleMs: 900_000,
       authoritative: true,
       followUp: ['ended'],
-      read: (client) => readThreads(client, ['failed'], 3),
+      read: (client) => readThreads(client, ['failed'], 8, { settled: false }),
     },
     {
       name: 'ended',
-      label: () => 'Recently finished or stopped threads, up to 200',
+      label: () => 'Recently finished or stopped threads',
       operation: 't3_thread_list',
       intervalMs: 300_000,
       staleMs: 900_000,
       authoritative: false,
-      read: (client) => readThreads(client, ENDED, 2),
+      read: (client) => readThreads(client, ENDED, 4),
     },
     {
       name: 'projects',
