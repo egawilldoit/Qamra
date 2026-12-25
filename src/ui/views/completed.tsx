@@ -21,7 +21,8 @@ export function CompletedView() {
       </p>
       <Filters
         keys={KEYS}
-        states={['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']}
+        blankState="Status: completed"
+        states={['failed', 'interrupted', 'cancelled', 'rolled_back']}
       />
       <Loaded query={query}>
         {(data) => {
@@ -34,9 +35,13 @@ export function CompletedView() {
                 <OutcomeDays outcomes={outcomes} zone={zone} />
               ) : (
                 <EmptyState
-                  kind={resolveEmpty(coverage, connections, filters.active)}
+                  kind={resolveEmpty(
+                    coverage,
+                    connections?.filter((row) => !filters.values.source || row.id === filters.values.source),
+                    filters.active,
+                  )}
                   onClear={filters.clear}
-                  clearTitle="Nothing finished yet."
+                  clearTitle="Nothing completed yet."
                 />
               )}
               <LoadMore query={query} />

@@ -48,7 +48,10 @@ function OverviewSections({ data }: { data: OverviewDto }) {
         ) : (
           <EmptyState
             kind={emptyKind(todayCoverage, ega, today.count.exact)}
-            clearTitle="Nothing left in the plan for today."
+            only="EGA House"
+            clearTitle={
+              today.observed ? 'Nothing left in the plan for today.' : 'No plan seen for today.'
+            }
           />
         )}
       </Section>

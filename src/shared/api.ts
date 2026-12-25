@@ -98,7 +98,8 @@ export type OverviewDto = {
   ownerZone: string
   attention: { count: CountDto; items: ItemDto[] }
   running: { count: CountDto; items: ItemDto[] }
-  today: { count: CountDto; items: PlanRowDto[] }
+  /** observed is false when no plan has been seen for today. */
+  today: { count: CountDto; items: PlanRowDto[]; observed: boolean }
   timer: TimerDto
   connections: ConnectionDto[]
   coverage: CoverageDto[]
@@ -140,12 +141,15 @@ export type ProjectDto = {
 export type ProjectsDto = {
   revision: number
   data: ProjectDto[]
+  /** False means every number here is a lower bound. */
+  exact: boolean
   unmapped: { units: Partial<Record<ItemKind, number>>; attention: number; running: number }
   coverage: CoverageDto[]
 }
 export type ProjectDetailDto = {
   revision: number
   project: ProjectDto
+  exact: boolean
   attention: ItemDto[]
   running: ItemDto[]
   today: PlanRowDto[]

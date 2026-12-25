@@ -21,7 +21,17 @@ export function useFilters<K extends FilterKey>(keys: readonly K[]) {
   }
 }
 
-function Filter({ label, name, options }: { label: string; name: FilterKey; options: Option[] }) {
+function Filter({
+  label,
+  name,
+  options,
+  blank = `${label}: all`,
+}: {
+  label: string
+  name: FilterKey
+  options: Option[]
+  blank?: string | undefined
+}) {
   const id = useId()
   const value = useAppSearch()[name] ?? ''
   const setSearch = useSetSearch()
@@ -35,7 +45,7 @@ function Filter({ label, name, options }: { label: string; name: FilterKey; opti
         value={value}
         onChange={(event) => setSearch({ [name]: event.target.value || undefined })}
       >
-        <option value="">{label}: all</option>
+        <option value="">{blank}</option>
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -50,10 +60,13 @@ export function Filters({
   keys,
   kinds = [],
   states = [],
+  blankState,
 }: {
   keys: readonly FilterKey[]
   kinds?: readonly ItemKind[]
   states?: readonly ItemState[]
+  /** What the list shows while no status is chosen, if that is not every status. */
+  blankState?: string
 }) {
   const dateId = useId()
   const { active, clear } = useFilters(keys)
@@ -87,7 +100,7 @@ export function Filters({
             />
           </div>
         ) : (
-          <Filter key={key} name={key} label={labels[key]} options={options[key]} />
+          <Filter key={key} name={key} label={labels[key]} options={options[key]} blank={key === 'state' ? blankState : undefined} />
         ),
       )}
       {active ? (

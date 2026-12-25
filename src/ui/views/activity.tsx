@@ -20,10 +20,11 @@ function Feed({ pages, onClear }: { pages: ActivityDto[]; onClear: () => void })
   const coverage = pages[0]?.coverage ?? []
   const firstRead = events.findIndex((event) => event.seq <= readSeq)
 
-  // Opens where the owner stopped reading. Later refreshes never move the page.
+  // Opens where the owner stopped reading, once that point is loaded. Refreshes never move the page.
+  const found = firstRead >= 0
   useEffect(() => {
     divider.current?.scrollIntoView({ block: 'center' })
-  }, [])
+  }, [found])
 
   return (
     <>

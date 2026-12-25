@@ -25,7 +25,7 @@ function Plan({ data }: { data: TodayDto }) {
   const { timer, selections, suggestions } = data
   return (
     <div className="space-y-8">
-      {isToday ? <CoverageNote coverage={data.coverage} /> : null}
+      <CoverageNote coverage={data.coverage} />
       {timer ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-medium">
@@ -43,10 +43,11 @@ function Plan({ data }: { data: TodayDto }) {
       {selections.length === 0 ? (
         data.observed ? (
           <p className="text-ink-soft">No tasks were selected for this day.</p>
-        ) : isToday ? (
+        ) : isToday || data.coverage.length === 0 ? (
           <EmptyState
             kind={resolveEmpty(data.coverage, connections)}
-            clearTitle="No plan for today."
+            only="EGA House"
+            clearTitle="No plan seen for today."
           />
         ) : (
           <p className="text-ink-soft">Qamra has not seen a plan for this day.</p>

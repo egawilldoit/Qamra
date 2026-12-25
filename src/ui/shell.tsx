@@ -136,7 +136,8 @@ function RailLink({
 
 function TimerMark({ timer }: { timer: NonNullable<TimerDto> }) {
   const now = useNow(1000)
-  const fresh = timer.freshness === 'fresh'
+  // Stop the clock when the page itself has not been updated for a while.
+  const fresh = timer.freshness === 'fresh' && now - timer.observedAt < 300_000
   // The running total at the source is not refreshed every minute. Derive the
   // clock from its start, and stop at the last observation once it is stale.
   const elapsed =
@@ -214,7 +215,7 @@ function SourceFreshness({ connection }: { connection: ConnectionDto }) {
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = useLocation().pathname
   const expired = useSessionExpired()
-  useRevisionSync()
+  const reachable = useRevisionSync()
   const overview = useOverview()
   const connectionsQuery = useConnections()
   const settings = useSettings()
@@ -374,6 +375,11 @@ export function Shell({ children }: { children: ReactNode }) {
           tabIndex={-1}
           className="min-w-0 flex-1 px-3 py-4 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] min-[760px]:px-6 min-[760px]:py-5 min-[760px]:pb-8"
         >
+          {reachable ? null : (
+            <p role="alert" className="mb-4 rounded-panel bg-warn-soft px-3 py-2 text-sm">
+              Qamra cannot be reached. This is the last data loaded and may be out of date.
+            </p>
+          )}
           {children}
         </main>
       </div>

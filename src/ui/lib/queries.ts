@@ -624,9 +624,13 @@ export function useUpdateSettings() {
   })
 }
 
+/** Freshness is judged by the server, so data is read again even if nothing changed. */
+const REVIEW_MS = 90_000
 let lastSeenRevision: number | null = null
+let lastReviewAt = Date.now()
 
-export function useRevisionSync(): void {
+/** Returns false while Qamra itself cannot be reached. */
+export function useRevisionSync(): boolean {
   const expired = useSessionExpired()
   const revision = useQuery({
     queryKey: queryKeys.revision,
@@ -639,13 +643,17 @@ export function useRevisionSync(): void {
     refetchOnReconnect: true,
   })
   const revisionValue = revision.data?.revision
+  const checkedAt = revision.dataUpdatedAt
   useEffect(() => {
     if (revisionValue === undefined) return
-    if (lastSeenRevision !== null && lastSeenRevision !== revisionValue) {
+    const changed = lastSeenRevision !== null && lastSeenRevision !== revisionValue
+    if (changed || checkedAt - lastReviewAt > REVIEW_MS) {
+      lastReviewAt = checkedAt
       void queryClient.invalidateQueries({
         predicate: (query) => query.queryKey[0] !== 'revision',
       })
     }
     lastSeenRevision = revisionValue
-  }, [revisionValue])
+  }, [revisionValue, checkedAt])
+  return !revision.isError
 }

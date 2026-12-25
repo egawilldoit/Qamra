@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import {
   DELIVERY_STATES,
   type DeliveryState,
@@ -10,6 +10,7 @@ import {
   PROVIDERS,
   type Provider,
 } from '../../domain/types'
+import { isPlanDate } from '../../domain/time'
 
 /** Everything the URL may hold: identifiers and fixed words, never titles. */
 export type Search = {
@@ -40,7 +41,7 @@ export function parseSearch(raw: Record<string, unknown>): Search {
     kind: oneOf(ITEM_KINDS, raw.kind),
     state: oneOf(ITEM_STATES, raw.state),
     delivery: oneOf(DELIVERY_STATES, raw.delivery),
-    date: matching(/^\d{4}-\d{2}-\d{2}$/, raw.date),
+    date: typeof raw.date === 'string' && isPlanDate(raw.date) ? raw.date : undefined,
     connected: oneOf(PROVIDERS, raw.connected),
     failed: oneOf(PROVIDERS, raw.failed),
     reason: matching(/^[a-z_]{1,40}$/, raw.reason),
@@ -48,7 +49,11 @@ export function parseSearch(raw: Record<string, unknown>): Search {
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined)) as Search
 }
 
-export const useAppSearch = (): Search => useSearch({ strict: false }) as Search
+/** The router keeps keys that validation dropped, so values are parsed again on read. */
+export function useAppSearch(): Search {
+  const raw = useSearch({ strict: false }) as Record<string, unknown>
+  return useMemo(() => parseSearch(raw), [raw])
+}
 
 /** Changes part of the URL state and keeps the rest, the open item included. */
 export function useSetSearch(): (changes: { [K in keyof Search]?: Search[K] | undefined }) => void {

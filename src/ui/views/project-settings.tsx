@@ -60,7 +60,9 @@ function CreateProject() {
 
 function ProjectEditor({ project }: { project: ProjectDto }) {
   const id = useId()
-  const [name, setName] = useState(project.name)
+  // Null until the owner types, so a refresh never replaces unsaved text.
+  const [draft, setDraft] = useState<string | null>(null)
+  const name = draft ?? project.name
   const update = useUpdateProject()
   const changed = name.trim() !== '' && name.trim() !== project.name
   return (
@@ -69,7 +71,11 @@ function ProjectEditor({ project }: { project: ProjectDto }) {
         className="flex flex-wrap items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault()
-          if (changed) update.mutate({ id: project.id, name: name.trim(), revision: project.revision })
+          if (!changed) return
+          update.mutate(
+            { id: project.id, name: name.trim(), revision: project.revision },
+            { onSuccess: () => setDraft(null) },
+          )
         }}
       >
         <label htmlFor={id} className="sr-only">
@@ -81,7 +87,7 @@ function ProjectEditor({ project }: { project: ProjectDto }) {
           maxLength={80}
           autoComplete="off"
           className="min-w-0 flex-1 basis-52"
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
         />
         {changed ? (
           <Button type="submit" size="sm" pending={update.isPending}>
@@ -176,7 +182,7 @@ export function ProjectSettingsView() {
               data.length > 0 ? (
                 <ul className="divide-y divide-line">
                   {data.map((project) => (
-                    <ProjectEditor key={`${project.id}:${project.revision}`} project={project} />
+                    <ProjectEditor key={project.id} project={project} />
                   ))}
                 </ul>
               ) : (

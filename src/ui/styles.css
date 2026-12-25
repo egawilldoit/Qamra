@@ -168,6 +168,11 @@
   }
 }
 
+/* The dialog library injects this rule, which the content security policy blocks. */
+body[data-scroll-locked] {
+  overflow: hidden;
+}
+
 @layer utilities {
   .tnum,
   .tabular-nums {

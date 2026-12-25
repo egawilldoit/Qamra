@@ -105,6 +105,7 @@ function totalsByProject(rows: Awaited<ReturnType<typeof unitCounts>>): Map<stri
   return totals
 }
 
+const PROJECT_SCOPES = [...new Set([...ATTENTION_SCOPES, ...RUNNING_SCOPES])]
 const NO_TOTALS: Totals = { units: {}, attention: 0, running: 0 }
 
 export const projectDto = (row: ProjectRow, totals: Totals = NO_TOTALS): ProjectDto => ({
@@ -170,7 +171,8 @@ readRoutes.get('/overview', async (c) => {
     attention: { count: countDto(attentionUnits, isExact(view, ATTENTION_SCOPES)), items: attention.data },
     running: { count: countDto(fresh, isExact(view, RUNNING_SCOPES)), items: running.data },
     today: {
-      count: countDto({ task: open.length }, plan.observed && isExact(view, ['ega:today'])),
+      count: countDto({ task: open.length }, isExact(view, ['ega:today'])),
+      observed: plan.observed,
       items: open.slice(0, 5),
     },
     timer: plan.timer,
@@ -252,6 +254,7 @@ readRoutes.get('/projects', async (c) => {
   return c.json({
     revision: view.settings.projection_revision,
     data: projects.map((row) => projectDto(row, totals.get(row.id))),
+    exact: isExact(view, PROJECT_SCOPES),
     unmapped: totals.get(null) ?? NO_TOTALS,
     coverage: coverageOf(view),
   } satisfies ProjectsDto)
@@ -272,6 +275,7 @@ readRoutes.get('/projects/:id', async (c) => {
   return c.json({
     revision: view.settings.projection_revision,
     project: projectDto(row, totalsByProject(counts).get(id)),
+    exact: isExact(view, PROJECT_SCOPES),
     attention: attention.data,
     running: running.data,
     today: plan.selections.filter((entry) => entry.item.projectId === id),

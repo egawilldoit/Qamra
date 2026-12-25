@@ -29,8 +29,6 @@ export function resolveEmpty(
   connections?: readonly ConnectionDto[],
   filtered = false,
 ): EmptyKind {
-  if (filtered) return 'filtered'
-
   const conns = connections ?? []
   if (connections && connections.length === 0) return 'first-connection'
 
@@ -47,7 +45,7 @@ export function resolveEmpty(
       const connected = conns.filter((connection) => connection.state === 'connected')
       return connected.length === 0 ? 'first-connection' : 'first-sync'
     }
-    return 'empty'
+    return filtered ? 'filtered' : 'empty'
   }
 
   if (coverage.every((scope) => scope.freshness === 'never' && scope.lastSuccessAt === null)) {
@@ -64,6 +62,7 @@ export function resolveEmpty(
     (scope) => scope.errorCode !== null && scope.freshness !== 'fresh',
   )
   if (anyFailed && !anyFreshComplete) return 'unavailable'
+  if (filtered) return 'filtered'
 
   const allFreshComplete = coverage.every(
     (scope) =>
@@ -125,9 +124,11 @@ export type EmptyStateProps = {
   onClear?: () => void
   /** Replaces "All clear" where nothing listed is not the same as good news. */
   clearTitle?: string
+  /** Set where only one source matters, so the text names it. */
+  only?: string
 }
 
-export function EmptyState({ kind, sources, onClear, clearTitle }: EmptyStateProps) {
+export function EmptyState({ kind, sources, onClear, clearTitle, only }: EmptyStateProps) {
   const copy = EMPTY_COPY[kind]
   const settingsLink =
     kind === 'first-connection' ||
@@ -144,7 +145,11 @@ export function EmptyState({ kind, sources, onClear, clearTitle }: EmptyStatePro
 
   return (
     <div className="flex max-w-[65ch] flex-col items-start gap-2 py-6">
-      <p className="text-base font-medium text-ink">{kind === 'all-clear' && clearTitle ? clearTitle : copy.title}</p>
+      <p className="text-base font-medium text-ink">{kind === 'all-clear' && clearTitle
+          ? clearTitle
+          : kind === 'first-connection' && only
+            ? `${only} is not connected.`
+            : copy.title}</p>
       <p className="text-sm text-ink-soft">{copy.body}</p>
       {sources && sources.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

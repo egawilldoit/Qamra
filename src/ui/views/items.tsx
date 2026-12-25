@@ -61,7 +61,13 @@ export function ItemsList({
           const wanted = find.trim().toLowerCase()
           const items = wanted ? all.filter((item) => item.title.toLowerCase().includes(wanted)) : all
           const allConnected = connections.data?.data.every((row) => row.state === 'connected') ?? false
-          const kind = resolveEmpty(coverage, connections.data?.data, filters.active)
+          const kind = resolveEmpty(
+            coverage,
+            connections.data?.data.filter(
+              (row) => !filters.values.source || row.id === filters.values.source,
+            ),
+            filters.active,
+          )
           return (
             <>
               <CoverageNote coverage={coverage} />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
 import { Button, IconButton } from './components/button'
@@ -43,51 +43,28 @@ export type DetailPanelProps = {
 
 export function DetailPanel({ onClose, children, label, itemId }: DetailPanelProps) {
   const wide = useWideLayout()
-  const fallbackFocusRef = useRef<HTMLElement | null>(null)
-  const pageRef = useRef<HTMLElement | null>(null)
-  const scrollRef = useRef<number>(0)
-  const closingRef = useRef(false)
-  const restoreRef = useRef<() => void>(() => {})
+  const panelRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    const active = document.activeElement
-    if (active instanceof HTMLElement) fallbackFocusRef.current = active
-    scrollRef.current = listPositions.get(itemId)?.scrollY ?? window.scrollY
-    // On a narrow screen the detail replaces the list, so focus moves with it.
-    if (pageRef.current) {
-      window.scrollTo(0, 0)
-      pageRef.current.focus({ preventScroll: true })
-    }
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const cameFromList = opener !== null && opener !== document.body && opener.isConnected
+    const scrollY = listPositions.get(itemId)?.scrollY ?? window.scrollY
+    const { pathname } = window.location
+    const narrow = !window.matchMedia('(min-width: 1100px)').matches
+    // Focus moves in when the detail replaces the list, or replaces another
+    // item whose link is gone. Beside the list, focus stays on the row.
+    if (narrow) window.scrollTo(0, 0)
+    if (narrow || !cameFromList) panelRef.current?.focus({ preventScroll: true })
 
-    const restore = () => {
-      window.scrollTo(0, scrollRef.current)
-      const target = findRow(itemId)
-      if (target) {
-        target.focus({ preventScroll: true })
-      } else if (fallbackFocusRef.current?.isConnected) {
-        fallbackFocusRef.current.focus({ preventScroll: true })
-      }
-    }
-    restoreRef.current = restore
-
+    // Covers Close, Escape and the browser's Back button alike.
     return () => {
-      if (closingRef.current) {
-        restore()
-        closingRef.current = false
-      }
+      const { location } = window
+      if (location.pathname !== pathname || new URLSearchParams(location.search).has('item')) return
+      window.scrollTo(0, scrollY)
+      const target = findRow(itemId) ?? (opener?.isConnected ? opener : document.getElementById('main'))
+      target?.focus({ preventScroll: true })
     }
   }, [itemId])
-
-  const handleClose = useCallback(() => {
-    closingRef.current = true
-    onClose()
-    requestAnimationFrame(() => {
-      if (closingRef.current) {
-        restoreRef.current()
-        closingRef.current = false
-      }
-    })
-  }, [onClose])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -99,20 +76,22 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
         return
       }
       event.preventDefault()
-      handleClose()
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleClose])
+  }, [onClose])
 
   if (wide) {
     return (
       <aside
+        ref={panelRef}
+        tabIndex={-1}
         aria-label={label}
-        className="sticky top-16 flex max-h-[calc(100dvh_-_5rem)] w-[380px] shrink-0 flex-col self-start overflow-y-auto rounded-panel border border-line bg-surface text-ink"
+        className="outline-none sticky top-16 flex max-h-[calc(100dvh_-_5rem)] w-[380px] shrink-0 flex-col self-start overflow-y-auto rounded-panel border border-line bg-surface text-ink"
       >
         <div className="flex justify-end px-2 pt-2">
-          <IconButton label="Close detail" onClick={handleClose}>
+          <IconButton label="Close detail" onClick={onClose}>
             <X aria-hidden="true" className="size-4" strokeWidth={1.8} />
           </IconButton>
         </div>
@@ -123,13 +102,13 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
 
   return (
     <section
-      ref={pageRef}
+      ref={panelRef}
       tabIndex={-1}
       aria-label={label}
       className="w-full min-w-0 bg-ground text-ink outline-none"
     >
       <div className="flex items-center border-b border-line pb-2">
-        <Button variant="quiet" size="sm" onClick={handleClose}>
+        <Button variant="quiet" size="sm" onClick={onClose}>
           <ArrowLeft aria-hidden="true" className="size-4" strokeWidth={1.8} />
           Back
         </Button>

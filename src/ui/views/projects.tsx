@@ -4,9 +4,9 @@ import { ItemList } from '../components/item-row'
 import { OutcomeRow } from '../components/history'
 import { Loaded } from '../components/loader'
 import { PageHeader, Section } from '../components/section'
-import { CoverageNote, EmptyState } from '../components/states'
+import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
 import { formatUnits } from '../lib/format'
-import { useProject, useProjects, useSettings } from '../lib/queries'
+import { useConnections, useProject, useProjects, useSettings } from '../lib/queries'
 import { ALL_KINDS, ALL_STATES, ItemsList } from './items'
 
 const settingsLink = (
@@ -21,7 +21,9 @@ function ProjectRow({
   units,
   attention,
   running,
-}: Pick<ProjectDto, 'id' | 'name' | 'units' | 'attention' | 'running'>) {
+  exact,
+}: Pick<ProjectDto, 'id' | 'name' | 'units' | 'attention' | 'running'> & { exact: boolean }) {
+  const work = formatUnits(units)
   return (
     <li>
       <Link
@@ -31,9 +33,10 @@ function ProjectRow({
       >
         <span className="break-words font-medium">{name}</span>
         <span className="flex flex-wrap gap-x-3 text-sm text-ink-soft">
+          {exact ? null : <span>At least</span>}
           {attention > 0 ? <span className="font-medium text-ink">{attention} need you</span> : null}
           {running > 0 ? <span>{running} running</span> : null}
-          <span>{formatUnits(units) || 'No work observed'}</span>
+          <span>{work || (exact ? 'No work observed' : '0 observed')}</span>
         </span>
       </Link>
     </li>
@@ -46,13 +49,16 @@ export function ProjectsView() {
     <>
       <PageHeader title="Projects">{settingsLink}</PageHeader>
       <Loaded query={query}>
-        {({ data, unmapped, coverage }) => {
+        {({ data, unmapped, coverage, exact }) => {
           const active = data.filter((project) => !project.archived)
           const hasUnmapped = Object.keys(unmapped.units).length > 0
           return (
             <>
               <CoverageNote coverage={coverage} />
-              {active.length === 0 ? (
+              {data.length > 0 && active.length === 0 ? (
+                <p className="py-4 text-ink-soft">Every project is archived. Restore one in Manage projects.</p>
+              ) : null}
+              {data.length === 0 ? (
                 <p className="max-w-[65ch] py-4 text-ink-soft">
                   No projects yet. Create one, then assign EGA House projects, T3 Code projects or Hermes
                   bots to it.
@@ -60,9 +66,9 @@ export function ProjectsView() {
               ) : null}
               <ul className="divide-y divide-line">
                 {active.map((project) => (
-                  <ProjectRow key={project.id} {...project} />
+                  <ProjectRow key={project.id} {...project} exact={exact} />
                 ))}
-                {hasUnmapped ? <ProjectRow id="unmapped" name="Unmapped" {...unmapped} /> : null}
+                {hasUnmapped ? <ProjectRow id="unmapped" name="Unmapped" {...unmapped} exact={exact} /> : null}
               </ul>
             </>
           )
@@ -86,17 +92,18 @@ const allWork = (project: string) => (
 
 function MappedProject({ id }: { id: string }) {
   const query = useProject(id)
+  const connections = useConnections().data?.data
   const zone = useSettings().data?.ownerZone ?? 'UTC'
   return (
     <Loaded query={query}>
-      {({ project, attention, running, today, outcomes, coverage }) => (
+      {({ project, exact, attention, running, today, outcomes, coverage }) => (
         <>
           <PageHeader title={project.name}>{settingsLink}</PageHeader>
           <div className="space-y-8">
             <CoverageNote coverage={coverage} />
-            {coverage.length === 0 ? <EmptyState kind="first-connection" /> : null}
+            {coverage.length === 0 ? <EmptyState kind={resolveEmpty(coverage, connections)} /> : null}
             {attention.length > 0 ? (
-              <Section title="Needs me" count={project.attention}>
+              <Section title="Needs me" count={{ value: project.attention, exact, units: {} }}>
                 <ItemList items={attention} label="Needs me" showProject={false} flat />
               </Section>
             ) : null}

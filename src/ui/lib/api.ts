@@ -132,14 +132,22 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   }
 
   if (!isJson) {
-    throw sessionExpiredError(response.status || 401)
+    throw new ApiRequestError(
+      response.status,
+      'bad_response',
+      'Qamra sent an answer this page could not read. Try again.',
+    )
   }
 
   let payload: unknown
   try {
     payload = await response.json()
   } catch {
-    throw sessionExpiredError(response.status || 401)
+    throw new ApiRequestError(
+      response.status,
+      'bad_response',
+      'Qamra sent an answer this page could not read. Try again.',
+    )
   }
 
   if (!response.ok) {
