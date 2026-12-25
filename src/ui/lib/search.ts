@@ -1,0 +1,67 @@
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useCallback } from 'react'
+import {
+  DELIVERY_STATES,
+  type DeliveryState,
+  ITEM_KINDS,
+  ITEM_STATES,
+  type ItemKind,
+  type ItemState,
+  PROVIDERS,
+  type Provider,
+} from '../../domain/types'
+
+/** Everything the URL may hold: identifiers and fixed words, never titles. */
+export type Search = {
+  item?: string
+  project?: string
+  source?: Provider
+  kind?: ItemKind
+  state?: ItemState
+  delivery?: DeliveryState
+  date?: string
+  connected?: Provider
+  failed?: Provider
+  reason?: string
+}
+export type FilterKey = 'project' | 'source' | 'kind' | 'state' | 'delivery' | 'date'
+
+const oneOf = <T extends string>(options: readonly T[], value: unknown): T | undefined =>
+  options.find((option) => option === value)
+const matching = (pattern: RegExp, value: unknown): string | undefined =>
+  typeof value === 'string' && pattern.test(value) ? value : undefined
+
+/** Unknown or malformed values are dropped instead of breaking the page. */
+export function parseSearch(raw: Record<string, unknown>): Search {
+  const parsed = {
+    item: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.item),
+    project: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.project),
+    source: oneOf(PROVIDERS, raw.source),
+    kind: oneOf(ITEM_KINDS, raw.kind),
+    state: oneOf(ITEM_STATES, raw.state),
+    delivery: oneOf(DELIVERY_STATES, raw.delivery),
+    date: matching(/^\d{4}-\d{2}-\d{2}$/, raw.date),
+    connected: oneOf(PROVIDERS, raw.connected),
+    failed: oneOf(PROVIDERS, raw.failed),
+    reason: matching(/^[a-z_]{1,40}$/, raw.reason),
+  }
+  return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined)) as Search
+}
+
+export const useAppSearch = (): Search => useSearch({ strict: false }) as Search
+
+/** Changes part of the URL state and keeps the rest, the open item included. */
+export function useSetSearch(): (changes: { [K in keyof Search]?: Search[K] | undefined }) => void {
+  const navigate = useNavigate()
+  return useCallback(
+    (changes) => {
+      void navigate({
+        to: '.',
+        search: (previous: Search) => parseSearch({ ...previous, ...changes }),
+        replace: true,
+        resetScroll: false,
+      })
+    },
+    [navigate],
+  )
+}

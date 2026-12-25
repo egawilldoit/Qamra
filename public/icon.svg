@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Qamra">
+  <rect width="64" height="64" rx="14" fill="#12383b"/>
+  <path d="M17 51V28.5C17 19.94 23.94 13 32.5 13S48 19.94 48 28.5V51Z" fill="#071d1f"/>
+  <mask id="moon-cut">
+    <rect x="17" y="13" width="31" height="38" fill="#fff"/>
+    <circle cx="38.5" cy="26.5" r="10.5" fill="#000"/>
+  </mask>
+  <circle cx="29.5" cy="30.5" r="9.5" fill="#efe8d6" mask="url(#moon-cut)"/>
+</svg>

@@ -1,0 +1,210 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root {
+  color-scheme: light;
+  --ground: oklch(0.975 0.006 200);
+  --surface: oklch(0.995 0.003 200);
+  --rail: oklch(0.24 0.045 195);
+  --rail-ink: oklch(0.92 0.02 190);
+  --ink: oklch(0.24 0.02 200);
+  --ink-soft: oklch(0.43 0.016 200);
+  --line: oklch(0.84 0.012 200);
+  --line-strong: oklch(0.72 0.014 200);
+  --accent: oklch(0.42 0.085 185);
+  --accent-ink: oklch(0.985 0.005 190);
+  --accent-soft: oklch(0.91 0.04 185);
+  --danger: oklch(0.47 0.17 25);
+  --danger-soft: oklch(0.94 0.035 25);
+  --warn: oklch(0.46 0.1 70);
+  --warn-soft: oklch(0.94 0.04 85);
+  --ok: oklch(0.47 0.1 155);
+  --selection: oklch(0.85 0.055 185);
+  --selection-ink: oklch(0.22 0.02 200);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: oklch(0.19 0.015 200);
+  --surface: oklch(0.235 0.016 200);
+  --rail: oklch(0.165 0.035 195);
+  --rail-ink: oklch(0.93 0.018 190);
+  --ink: oklch(0.93 0.01 200);
+  --ink-soft: oklch(0.73 0.015 200);
+  --line: oklch(0.34 0.015 200);
+  --line-strong: oklch(0.46 0.016 200);
+  --accent: oklch(0.72 0.105 185);
+  --accent-ink: oklch(0.17 0.02 195);
+  --accent-soft: oklch(0.31 0.045 190);
+  --danger: oklch(0.73 0.15 25);
+  --danger-soft: oklch(0.31 0.06 25);
+  --warn: oklch(0.8 0.12 82);
+  --warn-soft: oklch(0.31 0.05 82);
+  --ok: oklch(0.75 0.12 155);
+  --selection: oklch(0.36 0.06 190);
+  --selection-ink: oklch(0.94 0.01 200);
+}
+
+@theme inline {
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-rail: var(--rail);
+  --color-rail-ink: var(--rail-ink);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --text-xs: 12px;
+  --text-xs--line-height: 1.35;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.4;
+  --text-base: 15px;
+  --text-base--line-height: 1.5;
+  --text-lg: 18px;
+  --text-lg--line-height: 1.35;
+  --text-xl: 22px;
+  --text-xl--line-height: 1.25;
+
+  --radius-control: 10px;
+  --radius-panel: 10px;
+  --radius-chip: 6px;
+
+  --shadow-overlay: 0 16px 40px -12px oklch(0.14 0.03 200 / 0.35), 0 3px 10px oklch(0.14 0.03 200 / 0.16);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background-color: var(--ground);
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--ground);
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    caret-color: var(--accent);
+  }
+
+  ::selection {
+    background-color: var(--selection);
+    color: var(--selection-ink);
+  }
+
+  a {
+    color: var(--accent);
+    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+  }
+
+  button,
+  summary,
+  select,
+  input[type="checkbox"],
+  input[type="radio"] {
+    cursor: pointer;
+  }
+
+  :disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  [data-rail] :focus-visible {
+    outline-color: var(--rail-ink);
+  }
+
+  main:focus {
+    outline: none;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--line-strong);
+    border-radius: 999px;
+  }
+}
+
+@layer utilities {
+  .tnum,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .px-safe {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  .pb-nav {
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+@media (min-width: 760px) {
+  .pb-nav {
+    padding-bottom: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
