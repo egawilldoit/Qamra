@@ -4,6 +4,7 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
 import {
   Activity,
+  Bot,
   CalendarClock,
   CircleCheck,
   Ellipsis,
@@ -60,6 +61,7 @@ const RAIL_NAV: readonly NavItem[] = [
   { to: '/running', label: 'Running', icon: Play },
   { to: '/today', label: 'Today', icon: CalendarClock },
   { to: '/projects', label: 'Projects', icon: FolderKanban },
+  { to: '/bots', label: 'Bots', icon: Bot },
   { to: '/activity', label: 'Activity', icon: Activity },
   { to: '/completed', label: 'Completed', icon: CircleCheck },
   { to: '/pinned', label: 'Pinned', icon: Pin },
@@ -69,6 +71,7 @@ const MORE_NAV: readonly NavItem[] = [
   { to: '/needs-me', label: 'Needs me', icon: Inbox, needsCount: true },
   { to: '/running', label: 'Running', icon: Play },
   { to: '/today', label: 'Today', icon: CalendarClock },
+  { to: '/bots', label: 'Bots', icon: Bot },
   { to: '/completed', label: 'Completed', icon: CircleCheck },
   { to: '/pinned', label: 'Pinned', icon: Pin },
   { to: '/settings', label: 'Settings', icon: Settings },

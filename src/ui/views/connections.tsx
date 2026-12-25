@@ -68,7 +68,7 @@ function Health({ connection, zone }: { connection: ConnectionDto; zone: string 
 function Coverage({ connection, zone }: { connection: ConnectionDto; zone: string }) {
   return (
     <details>
-      <summary className="flex min-h-11 items-center text-sm font-medium">What Qamra can do</summary>
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">What Qamra can do</summary>
       {connection.coverage.length > 0 ? (
         <ul className="divide-y divide-line border-y border-line">
           {connection.coverage.map((scope) => (

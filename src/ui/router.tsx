@@ -72,6 +72,7 @@ const routes = [
   page('/today', lazyRouteComponent(() => import('./views/today'), 'TodayView')),
   page('/projects', lazyRouteComponent(() => import('./views/projects'), 'ProjectsView')),
   page('/projects/$id', lazyRouteComponent(() => import('./views/projects'), 'ProjectView')),
+  page('/bots', lazyRouteComponent(() => import('./views/bots'), 'BotsView')),
   page('/completed', lazyRouteComponent(() => import('./views/completed'), 'CompletedView')),
   page('/activity', lazyRouteComponent(() => import('./views/activity'), 'ActivityView')),
   page('/items/$id', lazyRouteComponent(() => import('./views/item-page'), 'ItemPage')),
