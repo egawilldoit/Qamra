@@ -23,11 +23,12 @@ export async function autoLinkStatements(
   })
   if (open.length === 0) return []
   const { results } = await db.prepare('SELECT id, name FROM projects').all<{ id: string; name: string }>()
-  const byName = new Map(results.map((row) => [normalizeName(row.name), row.id]))
+  const byName = new Map(results.map((row) => [normalizeName(row.name) || row.name.trim(), row.id]))
   const created: { id: string; name: string }[] = []
   const linked: { type: string; nativeId: string; projectId: string }[] = []
   for (const { type, nativeId, label } of open) {
-    const key = normalizeName(label)
+    // A project for the home folder can be called '~', which has no letters to compare.
+    const key = normalizeName(label) || label.trim()
     if (!key) continue
     let projectId = byName.get(key)
     if (!projectId) {
