@@ -279,6 +279,16 @@ export type ChatSummary = {
   main: boolean
   /** Whether Qamra can write in it. */
   open: boolean
+  /** How often a person wrote in it. */
+  asked: number
+  /** When the bot last said something in it. */
+  spoke: number
+}
+/** What is new in the bots' chats. Chats go by ID, and the main chat has the empty name. */
+export type ChatsDto = {
+  /** Where a chat without a position of its own counts from. */
+  since: number
+  data: { id: string; spoke: Record<string, number>; seen: Record<string, number> }[]
 }
 export type ChatAsk = {
   kind: 'approval' | 'clarify'
@@ -311,6 +321,8 @@ export type ChatEvent =
       /** Oldest first. */
       messages: ChatMessage[]
       more: boolean
+      /** Older job reports load on their own, so they never push the conversation out. */
+      moreReports: boolean
       turn: LiveTurn | null
       ended?: TurnEnd
     }
@@ -346,6 +358,9 @@ export type CreateDto = {
  * POST   /api/items/:id/answer             { requestId, answers }
  * GET    /api/items/:id/chat/live?conversation=   text/event-stream of ChatEvent (bots only)
  * GET    /api/items/:id/chat?conversation=&before=   OlderMessagesDto
+ * GET    /api/items/:id/chat?reports=1&before=       OlderMessagesDto of job reports
+ * PUT    /api/items/:id/chat/seen          { conversation, at }
+ * GET    /api/chats                        ChatsDto
  * POST   /api/items/:id/chat               { conversation, text, requestId } -> 202 ChatSentDto
  * POST   /api/items/:id/chat/stop          { conversation, generation }
  * POST   /api/items/:id/chat/respond       { conversation } & ChatAnswerDto

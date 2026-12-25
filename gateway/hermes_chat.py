@@ -41,6 +41,7 @@ MAX_MESSAGE = 12_000
 MAX_SHOWN = 20_000
 PAGE = 50
 REPORTS = 10
+FAR = 86_400
 WS_PROTOCOL = "hermes-gateway-v1"
 JSON_CONTENT = "\x00json:"
 
@@ -86,6 +87,16 @@ def message(key: str, mine: bool, text: str, at: float, steps=None, job=None) ->
         "cut": len(text) > MAX_SHOWN, "steps": steps or [], "job": job}
 
 
+def signature(home: Path) -> tuple:
+    """Changes whenever the bot's store does."""
+    marks = []
+    for name in ("state.db", "state.db-wal"):
+        with suppress(OSError):
+            info = (home / name).stat()
+            marks.append((info.st_mtime_ns, info.st_size))
+    return tuple(marks)
+
+
 class Store:
     """Reads one bot's conversations. Nothing here writes."""
 
@@ -102,6 +113,7 @@ class Store:
             "ORDER BY last_at DESC LIMIT 300", (*INTERNAL, MAIN_TITLE)).fetchall()
         # Hermes continues a long or cleared chat in a new row that names the first one as its chat.
         ids = {row["id"] for row in rows}
+        said = self.said(db, list(ids))
         groups: dict[str, list] = {}
         for row in rows:
             chat = str(row["chat_id"] or "")
@@ -115,8 +127,24 @@ class Store:
             chats.append({
                 "id": key, "title": first["title"] or next((row["title"] for row in pieces if row["title"]), None),
                 "at": int(pieces[0]["last_at"] * 1000), "main": main,
-                "open": main or key.startswith("local-") or first["source"] == "api_server"})
+                "open": main or key.startswith("local-") or first["source"] == "api_server",
+                "asked": sum(said.get(row["id"], (0, 0))[0] for row in pieces),
+                "spoke": int(max(said.get(row["id"], (0, 0))[1] for row in pieces) * 1000)})
+            if main:
+                # Job reports are shown in the main chat.
+                newest, _ = self.reports(db, time.time() + FAR, 1)
+                chats[-1]["spoke"] = max(chats[-1]["spoke"], *(entry["at"] for entry in newest), 0)
         return sorted(chats, key=lambda chat: not chat["main"])[:60]
+
+    def said(self, db, ids: list[str]) -> dict[str, tuple[int, float]]:
+        """How often a person wrote in each session, and when the bot last answered there."""
+        marks = ",".join("?" for _ in ids)
+        rows = db.execute(
+            "SELECT session_id, COUNT(DISTINCT CASE WHEN role = 'user' THEN timestamp END) AS asked, "
+            "MAX(CASE WHEN role = 'assistant' AND tool_calls IS NULL AND content <> '' THEN timestamp END) AS spoke "
+            f"FROM messages WHERE session_id IN ({marks}) AND (active = 1 OR compacted = 1) "
+            "AND _compressed_summary = 0 AND display_kind IS NULL GROUP BY session_id", ids).fetchall()
+        return {row["session_id"]: (row["asked"], row["spoke"] or 0) for row in rows}
 
     def lineage(self, db, conversation: str) -> list[str]:
         """Every stored piece of one conversation."""
@@ -180,22 +208,34 @@ class Store:
             entry.pop("open", None)
         return messages[-PAGE:], len(messages) > PAGE or len(rows) == 400
 
-    def reports(self, db) -> list[dict]:
-        """The latest answers of the bot's scheduled jobs."""
+    def reports(self, db, before: float, limit: int = REPORTS) -> tuple[list[dict], bool]:
+        """Answers of the bot's scheduled jobs before a time, oldest first, and whether there are more."""
         rows = db.execute(
             "SELECT s.id, s.title, m.timestamp, substr(m.content, 1, ?) AS content FROM sessions s "
             "JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE session_id = s.id "
             "AND role = 'assistant' AND active = 1 AND tool_calls IS NULL AND trim(COALESCE(content, '')) <> '') "
-            "WHERE s.source = 'cron' AND s.end_reason = 'cron_complete' "
-            "ORDER BY s.started_at DESC LIMIT ?", (MAX_SHOWN + 200, REPORTS)).fetchall()
+            "WHERE s.source = 'cron' AND s.end_reason = 'cron_complete' AND m.timestamp < ? "
+            # A job that had nothing to say is not a report.
+            "AND ltrim(m.content, char(9, 10, 13, 32)) NOT LIKE '[SILENT]%' "
+            "ORDER BY m.timestamp DESC LIMIT ?", (MAX_SHOWN + 200, before, limit + 1)).fetchall()
         return [
             message(f"j{row['id']}", False, plain(row["content"]), row["timestamp"],
                     job=str(row["title"] or "Scheduled job").rsplit(" · ", 1)[0])
-            for row in rows if not row["content"].lstrip().startswith("[SILENT]")]
+            for row in reversed(rows[:limit])], len(rows) > limit
+
+    def older_reports(self, before: float) -> dict:
+        with self.bridge._read_store(self.bot) as (_, db):
+            messages, more = self.reports(db, before)
+        return {"messages": messages, "more": more}
+
+    def spoke(self) -> dict[str, int]:
+        """When the bot last said something, by chat. The main chat has the empty name."""
+        with self.bridge._read_store(self.bot) as (_, db):
+            return {"" if chat["main"] else chat["id"]: chat["spoke"] for chat in self.chats(db) if chat["spoke"]}
 
     def page(self, conversation: str, before: float | None = None) -> dict:
         """The latest messages of a conversation, or those before a time. Empty means the main chat."""
-        until = before if before is not None else time.time() + 86_400
+        until = before if before is not None else time.time() + FAR
         with self.bridge._read_store(self.bot) as (_, db):
             chats = self.chats(db)
             chat = next((chat for chat in chats if chat["id"] == conversation or (chat["main"] and not conversation)), None)
@@ -203,11 +243,13 @@ class Store:
                 raise Refused(404, "gone")
             current = chat["id"] if chat else conversation
             messages, more = self.spoken(db, current, until) if chat else ([], False)
+            more_reports = False
             if before is None and (not conversation or (chat and chat["main"])):
-                messages = sorted(messages + self.reports(db), key=lambda entry: entry["at"])
+                reports, more_reports = self.reports(db, until)
+                messages = sorted(messages + reports, key=lambda entry: entry["at"])
         return {
             "conversation": current or None, "open": chat["open"] if chat else True,
-            "conversations": chats, "messages": messages, "more": more}
+            "conversations": chats, "messages": messages, "more": more, "moreReports": more_reports}
 
 
 # ------------------------------------------------------- the viewer connection
@@ -320,14 +362,6 @@ class Room:
 
     # -- the store
 
-    def signature(self) -> tuple:
-        marks = []
-        for name in ("state.db", "state.db-wal"):
-            with suppress(OSError):
-                info = (self.home / name).stat()
-                marks.append((info.st_mtime_ns, info.st_size))
-        return tuple(marks)
-
     async def refresh(self, ended: dict | None = None, turn: bool = False) -> None:
         """Reads the conversation again and tells the listeners only what is new.
 
@@ -363,7 +397,7 @@ class Room:
                 self.tell({"type": "add", "messages": added + kept, "conversations": page["conversations"], **extra})
 
     async def watch(self) -> None:
-        last = self.signature()
+        last = signature(self.home)
         while True:
             await asyncio.sleep(0.8)
             if self.listeners or self.turn or self.held:
@@ -371,7 +405,7 @@ class Room:
             elif time.monotonic() - self.idle_since > self.LINGER:
                 self.close()
                 return
-            now = self.signature()
+            now = signature(self.home)
             if now != last and self.view is not None:
                 last = now
                 with suppress(Refused):
@@ -614,7 +648,9 @@ class Room:
 
 
 class Chat:
-    """GET  /chat/{bot}?conversation=&before=   older messages
+    """GET  /chats                              when each bot last said something, by chat
+    GET  /chat/{bot}?conversation=&before=   older messages
+    GET  /chat/{bot}?reports=1&before=       older job reports
     GET  /chat/{bot}/live?conversation=      Server-Sent Events, the whole picture first
     POST /chat/{bot}                         {conversation, text, requestId} -> {conversation, submission}
     POST /chat/{bot}/stop                    {conversation, generation}
@@ -626,9 +662,11 @@ class Chat:
     def __init__(self, bridge):
         self.bridge = bridge
         self.rooms: dict[tuple[str, str], Room] = {}
+        self.known: dict[str, tuple[tuple, dict]] = {}
 
     def routes(self) -> list[Route]:
         return [
+            Route("/chats", self.overview, methods=["GET"]),
             Route("/chat/{bot}", self.guarded(self.read, "read"), methods=["GET"]),
             Route("/chat/{bot}/live", self.guarded(self.live, "read"), methods=["GET"]),
             Route("/chat/{bot}", self.guarded(self.send, "operate"), methods=["POST"]),
@@ -689,13 +727,35 @@ class Chat:
         room.idle_since = time.monotonic()
         return room
 
+    async def overview(self, request):
+        bots = await asyncio.to_thread(self.latest)
+        return JSONResponse({"bots": bots})
+
+    def latest(self) -> list[dict]:
+        bots = []
+        for name in (self.bridge.wave1.policy() or {}).get("allowed_bots") or []:
+            # One bot that cannot be read must not hide the others.
+            with suppress(self.bridge.BridgeError, sqlite3.Error, OSError, ValueError):
+                bot, home = self.bridge._profile_home(name)
+                self.bridge.wave1.authorize(bot, "read")
+                mark = signature(home)
+                known = self.known.get(bot)
+                if known is None or known[0] != mark:
+                    known = self.known[bot] = (mark, Store(self.bridge, bot).spoke())
+                bots.append({"bot": bot, "spoke": known[1]})
+        return bots
+
     async def read(self, request, bot, home):
         wanted = self.conversation(request.query_params.get("conversation"))
         before = request.query_params.get("before", "")
         if not before.isdigit() or len(before) > 15:
             raise Refused(400, "invalid")
         try:
-            page = await asyncio.to_thread(Store(self.bridge, bot).page, wanted, int(before) / 1000)
+            store = Store(self.bridge, bot)
+            if request.query_params.get("reports") == "1":
+                page = await asyncio.to_thread(store.older_reports, int(before) / 1000)
+            else:
+                page = await asyncio.to_thread(store.page, wanted, int(before) / 1000)
         except (self.bridge.BridgeError, sqlite3.Error, OSError, ValueError):
             raise Refused(503, "unreadable") from None
         return JSONResponse({"messages": page["messages"], "more": page["more"]})

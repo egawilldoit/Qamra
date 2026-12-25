@@ -21,7 +21,7 @@ import type {
   TodayDto,
 } from '../../shared/api'
 import { type Env, endpointFor } from '../env'
-import { openChat, readOlder } from '../chat'
+import { openChat, readChats, readOlder } from '../chat'
 import { notFound } from '../errors'
 import {
   ATTENTION_SCOPES,
@@ -248,10 +248,9 @@ readRoutes.get('/items/:id', async (c) => {
 
 readRoutes.get('/items/:id/content', async (c) => c.json({ content: await getContent(c.env, readId(c)) }))
 
-readRoutes.get('/items/:id/chat', async (c) => {
-  const { conversation, before } = readQuery(c, olderQuery)
-  return c.json(await readOlder(c.env, readId(c), conversation, before))
-})
+readRoutes.get('/chats', async (c) => c.json(await readChats(c.env)))
+
+readRoutes.get('/items/:id/chat', async (c) => c.json(await readOlder(c.env, readId(c), readQuery(c, olderQuery))))
 
 readRoutes.get('/items/:id/chat/live', async (c) =>
   openChat(c.env, readId(c), readQuery(c, chatQuery).conversation),

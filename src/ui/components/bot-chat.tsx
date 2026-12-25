@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowDown, CalendarClock, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, SquarePen } from 'lucide-react'
+import { ArrowDown, CalendarClock, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, MessagesSquare, SquarePen } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ActionDto, ChatAsk, ChatMessage, ChatStep, ChatSummary, ItemDto, LiveTurn } from '../../shared/api'
 import {
   type Pending,
@@ -19,11 +19,13 @@ import {
   watchChat,
 } from '../lib/bot-chat'
 import { formatClock, formatDay, formatElapsed, formatInstant, useNow } from '../lib/format'
+import { markChatSeen, useUnread } from '../lib/queries'
 import { Button, IconButton, TextArea } from './button'
 import { Composer } from './chat'
 import { Face, MOOD_LABEL, botName, moodOf } from './face'
 import { useAnnounce } from './live-region'
 import { Markdown } from './markdown'
+import { NewDot } from './new-dot'
 import { ErrorState, SkeletonRows, describeError } from './states'
 
 const TOOLS: Record<string, string> = {
@@ -368,33 +370,76 @@ function Waiting({ id, entry }: { id: string; entry: Pending }) {
 }
 
 const chatTitle = (chat: ChatSummary) => (chat.main ? 'Main chat' : (chat.title ?? 'Untitled chat'))
+/** How a chat is named to the server and in the read marks. */
+const nameOf = (chat: ChatSummary) => (chat.main ? '' : chat.id)
 
-/** The bot's name over the chat. It opens the list of its chats. */
+const RECENT_MS = 86_400_000
+/** One question that nobody came back to, often from a script. A recent one may still become a talk. */
+const isSingle = (chat: ChatSummary) =>
+  !chat.main && chat.asked <= 1 && !chat.id.startsWith('qamra-') && chat.at < Date.now() - RECENT_MS
+
+const MENU_ROW =
+  'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm outline-none data-[highlighted]:bg-line/45'
+
+/** The bot's name over the chat, with the list of its chats. */
 export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
   const { chosen, page, link } = useBotChat(item.id)
+  const { unread } = useUnread(item.id)
   const chats = page?.chats ?? []
   const current = chats.find((chat) => chat.id === (page?.conversation ?? chosen))
   const mood = moodOf(item)
   const busy = useBotBusy(item.id)
-  const aside =
+  const under =
     link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : current ? (current.main ? null : chatTitle(current)) : chosen ? 'New chat' : null
-  const row =
-    'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm outline-none data-[highlighted]:bg-line/45'
+  const singles = chats.filter(isSingle)
+  const others = chats.filter((chat) => !chat.main && !isSingle(chat))
+  const main = chats.filter((chat) => chat.main)
+  const [opened, setOpened] = useState(false)
+  const showSingles = opened || singles.some((chat) => chat === current)
+  const isNew = (chat: ChatSummary) => chat !== current && unread(nameOf(chat), chat.spoke)
+  const fresh = chats.some(isNew)
+  const row = (chat: ChatSummary) => (
+    <DropdownMenu.Item key={chat.id} className={MENU_ROW} onSelect={() => chooseChat(item.id, nameOf(chat))}>
+      <Check aria-hidden="true" className={`size-4 shrink-0 ${chat === current ? 'text-accent' : 'invisible'}`} />
+      <span className={`min-w-0 flex-1 truncate ${isNew(chat) ? 'font-semibold' : ''}`}>{chatTitle(chat)}</span>
+      {isNew(chat) ? (
+        <>
+          <span className="sr-only">New messages</span>
+          <NewDot />
+        </>
+      ) : null}
+      <span className="shrink-0 text-xs text-ink-soft">{formatDay(chat.at, zone, Date.now())}</span>
+    </DropdownMenu.Item>
+  )
   return (
-    <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Root modal={false} onOpenChange={(open) => (open ? undefined : setOpened(false))}>
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className="chat-float inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1.5 pl-2 pr-3.5 text-left"
+          className="chat-float inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1.5 pl-2 pr-1.5 text-left"
         >
           <Face name={item.title} mood={mood} size={28} busy={busy} />
-          <span className="min-w-0 truncate text-base font-semibold" title={item.title}>
-            {botName(item.title)}
+          <span className="min-w-0">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="min-w-0 truncate text-base font-semibold" title={item.title}>
+                {botName(item.title)}
+              </span>
+              {mood === 'awake' ? null : <span className="shrink-0 text-xs text-warn">{MOOD_LABEL[mood]}</span>}
+            </span>
+            {under ? <span className="block max-w-[16rem] truncate text-xs text-ink-soft">{under}</span> : null}
           </span>
-          {mood === 'awake' ? null : <span className="shrink-0 text-xs text-warn">{MOOD_LABEL[mood]}</span>}
-          {aside ? <span className="min-w-0 max-w-[10rem] truncate text-xs text-ink-soft">{aside}</span> : null}
-          <span className="sr-only">Choose a chat</span>
-          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
+          <span className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full bg-line/50 px-2.5 text-xs font-medium">
+            <MessagesSquare aria-hidden="true" className="size-3.5" strokeWidth={1.9} />
+            <span className="chat-word">Chats</span>
+            {chats.length > 0 ? <span className="tabular-nums">{chats.length}</span> : null}
+            {fresh ? (
+              <>
+                <span className="sr-only">New messages in another chat</span>
+                <NewDot />
+              </>
+            ) : null}
+            <ChevronDown aria-hidden="true" className="size-3.5 text-ink-soft" />
+          </span>
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -402,24 +447,68 @@ export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
           align="center"
           sideOffset={6}
           collisionPadding={12}
-          className="z-40 max-h-[min(28rem,70dvh)] w-[min(22rem,calc(100vw_-_1.5rem))] overflow-y-auto rounded-panel border border-line bg-surface p-1.5 text-ink shadow-overlay"
+          className="z-40 max-h-[min(30rem,70dvh)] w-[min(24rem,calc(100vw_-_1.5rem))] overflow-y-auto rounded-panel border border-line bg-surface p-1.5 text-ink shadow-overlay"
         >
-          <DropdownMenu.Item className={row} onSelect={() => chooseChat(item.id, newChatId())}>
+          <DropdownMenu.Item className={MENU_ROW} onSelect={() => chooseChat(item.id, newChatId())}>
             <SquarePen aria-hidden="true" className="size-4 shrink-0" />
             New chat
           </DropdownMenu.Item>
-          {chats.length > 0 ? <DropdownMenu.Separator className="my-1.5 h-px bg-line" /> : null}
-          {chats.map((chat) => (
-            <DropdownMenu.Item key={chat.id} className={row} onSelect={() => chooseChat(item.id, chat.main ? '' : chat.id)}>
-              <Check aria-hidden="true" className={`size-4 shrink-0 ${chat === current ? 'text-accent' : 'invisible'}`} />
-              <span className="min-w-0 flex-1 truncate">{chatTitle(chat)}</span>
-              <span className="shrink-0 text-xs text-ink-soft">{formatDay(chat.at, zone, Date.now())}</span>
-            </DropdownMenu.Item>
-          ))}
+          {main.length > 0 ? <DropdownMenu.Separator className="my-1.5 h-px bg-line" /> : null}
+          {main.map(row)}
+          {others.length > 0 ? (
+            <DropdownMenu.Group>
+              <DropdownMenu.Label className="px-2.5 pb-1 pt-3 text-xs font-medium text-ink-soft">Other chats</DropdownMenu.Label>
+              {others.map(row)}
+            </DropdownMenu.Group>
+          ) : null}
+          {singles.length > 0 ? (
+            <>
+              <DropdownMenu.Separator className="my-1.5 h-px bg-line" />
+              <DropdownMenu.Item
+                className={`${MENU_ROW} text-ink-soft`}
+                aria-expanded={showSingles}
+                onSelect={(event) => {
+                  event.preventDefault()
+                  setOpened(!opened)
+                }}
+              >
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`size-4 shrink-0 transition-transform duration-[160ms] ease-out ${showSingles ? '' : '-rotate-90'}`}
+                />
+                <span className="flex-1">Single requests</span>
+                {!showSingles && singles.some(isNew) ? (
+                  <>
+                    <span className="sr-only">New messages</span>
+                    <NewDot />
+                  </>
+                ) : null}
+                <span className="text-xs tabular-nums">{singles.length}</span>
+              </DropdownMenu.Item>
+              {showSingles ? singles.map(row) : null}
+            </>
+          ) : null}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   )
+}
+
+/** What is on screen counts as read, as long as the owner can see the page. */
+function useMarkSeen(id: string, chat: ChatSummary | undefined) {
+  const { ready, unread } = useUnread(id)
+  const visible = useSyncExternalStore(subscribeVisible, () => document.visibilityState === 'visible')
+  const name = chat ? nameOf(chat) : null
+  const spoke = chat?.spoke ?? 0
+  const due = ready && visible && name !== null && unread(name, spoke)
+  useEffect(() => {
+    if (due && name !== null) markChatSeen(id, name, spoke)
+  }, [due, id, name, spoke])
+}
+
+function subscribeVisible(listener: () => void): () => void {
+  document.addEventListener('visibilitychange', listener)
+  return () => document.removeEventListener('visibilitychange', listener)
 }
 
 function scrollerOf(element: Element): Element {
@@ -447,6 +536,7 @@ export function BotChat({ item, action, zone, notice }: {
   const now = useNow(60_000)
   const announce = useAnnounce()
   useEffect(() => watchChat(id), [id])
+  useMarkSeen(id, page?.chats.find((chat) => chat.id === page.conversation))
 
   const running = turn !== null
   const wasRunning = useRef(false)
@@ -480,7 +570,8 @@ export function BotChat({ item, action, zone, notice }: {
     first: undefined,
     height: 0,
   })
-  const first = messages[0]?.id
+  const firstReport = messages.findIndex((message) => message.job)
+  const first = `${messages[0]?.id} ${messages[firstReport]?.id}`
   useLayoutEffect(() => {
     if (!list.current) return
     const box = scrollerOf(list.current)
@@ -513,7 +604,7 @@ export function BotChat({ item, action, zone, notice }: {
         ) : null}
         {page?.more ? (
           <div className="flex justify-center pb-4">
-            <Button variant="quiet" size="sm" pending={state.loadingOlder} onClick={() => void loadOlder(id)}>
+            <Button variant="quiet" size="sm" pending={state.loadingOlder === 'messages'} onClick={() => void loadOlder(id)}>
               Earlier messages
             </Button>
           </div>
@@ -529,6 +620,18 @@ export function BotChat({ item, action, zone, notice }: {
             const place = { first: pause || !joins(previous, message), last: !joins(message, next) }
             return (
               <Fragment key={message.id}>
+                {index === firstReport && page?.moreReports ? (
+                  <li className="flex justify-center pt-6">
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      pending={state.loadingOlder === 'reports'}
+                      onClick={() => void loadOlder(id, 'reports')}
+                    >
+                      Older job reports
+                    </Button>
+                  </li>
+                ) : null}
                 {pause ? (
                   <li className="pb-4 pt-6 text-center text-xs font-medium text-ink-soft">
                     {day} <span className="tabular-nums">{formatClock(message.at, zone)}</span>

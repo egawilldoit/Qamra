@@ -34,14 +34,14 @@ export type BotChatState = {
   link: 'connecting' | 'live' | 'lost'
   error: unknown
   /** Null until the first picture arrives. */
-  page: { conversation: string | null; open: boolean; chats: ChatSummary[]; messages: ChatMessage[]; more: boolean } | null
+  page: { conversation: string | null; open: boolean; chats: ChatSummary[]; messages: ChatMessage[]; more: boolean; moreReports: boolean } | null
   turn: LiveTurn | null
   ended: TurnEnd | null
   pending: Pending[]
   stopping: boolean
   /** An action on the running answer that did not work. */
   problem: unknown
-  loadingOlder: boolean
+  loadingOlder: 'messages' | 'reports' | null
 }
 
 const FIRST: BotChatState = {
@@ -54,7 +54,7 @@ const FIRST: BotChatState = {
   pending: [],
   stopping: false,
   problem: null,
-  loadingOlder: false,
+  loadingOlder: null,
 }
 
 type Line = { watchers: number; stop: AbortController | null; wake: (() => void) | null; leave: ReturnType<typeof setTimeout> | null }
@@ -240,16 +240,27 @@ function apply(id: string, event: ChatEvent) {
   const state = get(id)
   switch (event.type) {
     case 'page': {
-      const { conversation, open, conversations: chats, more } = event
+      const { conversation, open, conversations: chats, more, moreReports } = event
       // A new connection keeps older messages that were already loaded.
       const same = state.page?.conversation === conversation ? state.page : null
-      const start = event.messages.find((entry) => !entry.job)?.at ?? 0
-      const kept = same && start > 0 ? same.messages.filter((entry) => !entry.job && !entry.open && entry.at < start) : []
-      const messages = merge(kept, event.messages)
+      const keep = (reports: boolean) => {
+        const start = event.messages.find((entry) => (entry.job !== null) === reports)?.at ?? 0
+        return same?.messages.filter((entry) => (entry.job !== null) === reports && !entry.open && entry.at < start) ?? []
+      }
+      const keptTalk = keep(false)
+      const keptReports = keep(true)
+      const messages = merge([...keptTalk, ...keptReports], event.messages)
       return change(id, {
         link: 'live',
         error: null,
-        page: { conversation, open, chats, messages, more: same && kept.length > 0 ? same.more : more },
+        page: {
+          conversation,
+          open,
+          chats,
+          messages,
+          more: same && keptTalk.length > 0 ? same.more : more,
+          moreReports: same && keptReports.length > 0 ? same.moreReports : moreReports,
+        },
         turn: event.turn,
         ended: event.ended ?? (event.turn ? null : state.ended),
         pending: stillPending(state.pending, event.turn, messages),
@@ -336,23 +347,28 @@ export async function stopBot(id: string) {
 export const answerBot = (id: string, body: ChatAnswerDto) =>
   api(path(id, '/respond'), { method: 'POST', body: { conversation: get(id).chosen, ...body } })
 
-export async function loadOlder(id: string) {
+export async function loadOlder(id: string, kind: 'messages' | 'reports' = 'messages') {
+  const reports = kind === 'reports'
   const { chosen, page, loadingOlder } = get(id)
-  const first = page?.messages.find((entry) => !entry.job)
-  if (!page?.more || !first || loadingOlder) return
-  change(id, { loadingOlder: true, problem: null })
+  const first = page?.messages.find((entry) => (entry.job !== null) === reports)
+  if (!(reports ? page?.moreReports : page?.more) || !first || loadingOlder) return
+  change(id, { loadingOlder: kind, problem: null })
   try {
-    const query = new URLSearchParams({ conversation: chosen, before: String(first.at) })
+    const query = new URLSearchParams({ conversation: chosen, before: String(first.at), ...(reports ? { reports: '1' } : {}) })
     const older = await api<OlderMessagesDto>(path(id, `?${query}`))
     const state = get(id)
     if (state.chosen !== chosen || !state.page) return
     const known = new Set(state.page.messages.map((entry) => entry.id))
     const added = older.messages.filter((entry) => !known.has(entry.id)).map(({ open: _, ...entry }) => entry)
     change(id, {
-      loadingOlder: false,
-      page: { ...state.page, messages: [...added, ...state.page.messages].sort(byTime), more: older.more && added.length > 0 },
+      loadingOlder: null,
+      page: {
+        ...state.page,
+        messages: [...added, ...state.page.messages].sort(byTime),
+        [reports ? 'moreReports' : 'more']: older.more && added.length > 0,
+      },
     })
   } catch (problem) {
-    if (get(id).chosen === chosen) change(id, { loadingOlder: false, problem })
+    if (get(id).chosen === chosen) change(id, { loadingOlder: null, problem })
   }
 }

@@ -5,8 +5,9 @@ import type { ItemDto } from '../../shared/api'
 import { storeFlag, storedFlag } from '../lib/flags'
 import { formatElapsed, useNow } from '../lib/format'
 import { useBotBusy } from '../lib/bot-chat'
-import { useBots, useItems, useOverview, useProjects } from '../lib/queries'
+import { useBots, useItems, useOverview, useProjects, useUnread } from '../lib/queries'
 import { Face, MOOD_LABEL, botName, moodOf } from './face'
+import { NewDot } from './new-dot'
 import { StateGlyph } from './state-mark'
 
 const MAX_ROWS = 6
@@ -115,17 +116,22 @@ function BotTile({ bot, slim }: { bot: ItemDto; slim: boolean }) {
   const active = useLocation().pathname === `/items/${bot.id}`
   const mood = moodOf(bot)
   const busy = useBotBusy(bot.id)
+  const fresh = useUnread(bot.id).any
+  const state = `${busy ? 'Answering you' : MOOD_LABEL[mood]}${fresh ? ', new messages' : ''}`
   return (
     <li>
       <Link
         to="/items/$id"
         params={{ id: bot.id }}
         aria-current={active ? 'page' : undefined}
-        aria-label={`${botName(bot.title)}, ${busy ? 'Answering you' : MOOD_LABEL[mood]}`}
-        title={`${bot.title}: ${busy ? 'Answering you' : MOOD_LABEL[mood]}`}
+        aria-label={`${botName(bot.title)}, ${state}`}
+        title={`${bot.title}: ${state}`}
         className={`face-host flex flex-col items-center gap-1 rounded-control no-underline transition-colors duration-[160ms] ease-out ${rowTone(active)} ${slim ? 'min-h-11 justify-center' : 'h-full px-1 pb-1.5 pt-2'}`}
       >
-        <Face name={bot.title} mood={mood} size={slim ? 28 : 38} busy={busy} />
+        <span className="relative inline-flex">
+          <Face name={bot.title} mood={mood} size={slim ? 28 : 38} busy={busy} />
+          {fresh ? <NewDot className="absolute -right-1.5 -top-0.5 ring-2 ring-rail" /> : null}
+        </span>
         {slim ? null : (
           <span className="line-clamp-2 w-full break-words text-center text-xs font-normal">
             {busy ? 'Answering…' : mood === 'awake' ? botName(bot.title) : `${botName(bot.title)} (${mood === 'asleep' ? 'paused' : 'problem'})`}

@@ -11,6 +11,7 @@ import {
 import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ActivityDto,
+  ChatsDto,
   ConnectionDto,
   ContentDto,
   CreateDto,
@@ -126,6 +127,7 @@ export const queryKeys = {
   overview: ['overview'] as const,
   items: (filters: ItemFilters = {}) => ['items', cleanFilters(filters)] as const,
   item: (id: string) => ['item', id] as const,
+  chats: ['chats'] as const,
   today: (date?: string) => ['today', date ?? null] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
@@ -164,6 +166,43 @@ export function useItems(filters: ItemFilters = {}) {
 
 export function useBots(): ItemDto[] {
   return useItems({ view: 'all', source: 'hermes', kind: 'bot' }).data?.pages.flatMap((page) => page.data) ?? []
+}
+
+/** What is new in the bots' chats. It asks Hermes itself, so an answer is known before the next sync. */
+function useChats() {
+  const expired = useSessionExpired()
+  return useQuery({
+    queryKey: queryKeys.chats,
+    queryFn: ({ signal }) => api<ChatsDto>('/api/chats', { signal }),
+    enabled: !expired,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  }).data
+}
+
+/** Tells whether the bot said something in a chat after the owner last looked. */
+export function useUnread(id: string) {
+  const chats = useChats()
+  const bot = chats?.data.find((entry) => entry.id === id)
+  const unread = (conversation: string, spoke: number) => !!chats && spoke > (bot?.seen[conversation] ?? chats.since)
+  return { ready: !!bot, unread, any: Object.entries(bot?.spoke ?? {}).some(([name, spoke]) => unread(name, spoke)) }
+}
+
+export function markChatSeen(id: string, conversation: string, at: number) {
+  void queryClient.cancelQueries({ queryKey: queryKeys.chats })
+  queryClient.setQueryData<ChatsDto>(
+    queryKeys.chats,
+    (old) =>
+      old && {
+        ...old,
+        data: old.data.map((bot) => (bot.id === id ? { ...bot, seen: { ...bot.seen, [conversation]: at } } : bot)),
+      },
+  )
+  // If this fails, the next look at the server brings the mark back and it is tried again.
+  api(`/api/items/${encodeURIComponent(id)}/chat/seen`, { method: 'PUT', body: { conversation, at } }).catch(() => undefined)
 }
 
 export function useItem(id: string | null | undefined) {
@@ -772,7 +811,7 @@ export function useRevisionSync(): boolean {
       lastReviewAt = checkedAt
       // Live reads go to the source, so the poll must not repeat them.
       void queryClient.invalidateQueries({
-        predicate: ({ queryKey: [name] }) => name !== 'revision' && name !== 'content' && name !== 'question',
+        predicate: ({ queryKey: [name] }) => name !== 'revision' && name !== 'chats' && name !== 'content' && name !== 'question',
       })
     }
     lastSeenRevision = revisionValue

@@ -21,6 +21,7 @@
   --warn: oklch(0.46 0.1 70);
   --warn-soft: oklch(0.94 0.04 85);
   --ok: oklch(0.47 0.1 155);
+  --new: oklch(0.55 0.11 185);
   --selection: oklch(0.85 0.055 185);
   --selection-ink: oklch(0.22 0.02 200);
 }
@@ -44,8 +45,14 @@
   --warn: oklch(0.8 0.12 82);
   --warn-soft: oklch(0.31 0.05 82);
   --ok: oklch(0.75 0.12 155);
+  --new: oklch(0.8 0.13 185);
   --selection: oklch(0.36 0.06 190);
   --selection-ink: oklch(0.94 0.01 200);
+}
+
+/* The rail is dark in both themes. */
+[data-rail] {
+  --new: oklch(0.8 0.13 185);
 }
 
 @theme inline {
@@ -54,6 +61,7 @@
   --color-bubble: var(--bubble);
   --color-rail: var(--rail);
   --color-rail-ink: var(--rail-ink);
+  --color-new: var(--new);
   --color-ink: var(--ink);
   --color-ink-soft: var(--ink-soft);
   --color-line: var(--line);
@@ -220,7 +228,9 @@ aside .chat-page {
   --chat-ground: var(--surface);
 }
 
+/* The name stands in the middle where there is room for it, else at the left. */
 .chat-head {
+  grid-template-columns: minmax(0, 1fr) auto;
   background-image: linear-gradient(var(--chat-ground) 45%, transparent);
   pointer-events: none;
 }
@@ -229,14 +239,38 @@ aside .chat-page {
   pointer-events: auto;
 }
 
+.chat-word {
+  display: none;
+}
+
 @media (min-width: 760px) {
   .chat-head {
     position: sticky;
     top: calc(45px + env(safe-area-inset-top));
+    grid-template-columns: 5.75rem minmax(0, 1fr) 5.75rem;
+  }
+
+  .chat-name {
+    grid-column: 2;
+    justify-content: center;
+  }
+
+  .chat-word {
+    display: inline;
   }
 
   aside .chat-head {
     top: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  aside .chat-name {
+    grid-column: 1;
+    justify-content: flex-start;
+  }
+
+  aside .chat-word {
+    display: none;
   }
 }
 

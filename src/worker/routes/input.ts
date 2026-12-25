@@ -70,8 +70,10 @@ export const chatQuery = z.object({ conversation: conversation.default('') })
 export const olderQuery = z.object({
   conversation: conversation.default(''),
   before: z.coerce.number().int().positive().max(9_999_999_999_999),
+  reports: z.literal('1').optional(),
 })
 export const chatBody = z.strictObject({ conversation, text: z.string().trim().min(1).max(12_000), requestId })
+export const seenBody = z.strictObject({ conversation, at: z.number().int().positive().max(9_999_999_999_999) })
 export const stopBody = z.strictObject({ conversation, generation: z.number().int() })
 export const respondBody = z.strictObject({
   conversation,

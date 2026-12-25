@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ChatAnswerDto, ChatSentDto, OlderMessagesDto } from '../shared/api'
+import type { ChatAnswerDto, ChatSentDto, ChatsDto, OlderMessagesDto } from '../shared/api'
 import { loadTarget } from './actions'
 import { type Env, endpointFor } from './env'
 import { ApiError, notFound } from './errors'
@@ -40,16 +40,25 @@ const older: z.ZodType<OlderMessagesDto> = z.object({
   more: z.boolean(),
 })
 
-async function call(env: Env, id: string, path: string, write: boolean, body?: unknown): Promise<Response> {
+async function loadBot(env: Env, id: string) {
   const row = await loadTarget(env, id)
   if (row.connection_id !== 'hermes' || row.kind !== 'bot') throw notFound()
+  return row
+}
+
+async function call(env: Env, id: string, path: string, write: boolean, body?: unknown): Promise<Response> {
+  const row = await loadBot(env, id)
+  return ask(env, `/chat/${encodeURIComponent(row.native_key)}${path}`, write, body)
+}
+
+async function ask(env: Env, path: string, write: boolean, body?: unknown): Promise<Response> {
   const endpoint = endpointFor(env, 'hermes')
   if (!endpoint) throw new ApiError(503, 'not_configured', 'Hermes is not set up in Qamra.')
-  const stream = path.startsWith('/live')
+  const stream = /^\/chat\/[^/]+\/live/.test(path)
   let response: Response
   try {
     response = await endpoint.fetcher(
-      new Request(new URL(`/chat/${encodeURIComponent(row.native_key)}${path}`, endpoint.url), {
+      new Request(new URL(path, endpoint.url), {
         method: write ? 'POST' : 'GET',
         headers: {
           authorization: `Bearer ${await accessToken(env, 'hermes')}`,
@@ -92,8 +101,60 @@ const query = (values: Record<string, string | number | undefined>) => {
   return set.length ? `?${new URLSearchParams(set.map(([key, value]) => [key, String(value)]))}` : ''
 }
 
-export async function readOlder(env: Env, id: string, conversation: string, before: number): Promise<OlderMessagesDto> {
-  return read(await call(env, id, query({ conversation, before }), false), older)
+export async function readOlder(
+  env: Env,
+  id: string,
+  { conversation, before, reports }: { conversation: string; before: number; reports?: '1' | undefined },
+): Promise<OlderMessagesDto> {
+  return read(await call(env, id, query({ conversation, before, reports }), false), older)
+}
+
+const latest = z.object({ bots: z.array(z.object({ bot: z.string(), spoke: z.record(z.string(), z.number()) })) })
+
+/** The feed that holds where every chat counts from. */
+const SINCE = 'chats'
+const feedOf = (id: string, conversation: string) => `chat:${id}:${conversation}`
+
+/** When each bot last spoke, from Hermes, next to what the owner has seen. */
+export async function readChats(env: Env): Promise<ChatsDto> {
+  const [bots, positions] = await env.DB.batch<{ id: string; native_key: string } & { feed: string; seq: number }>([
+    env.DB.prepare(
+      `SELECT i.id, i.native_key FROM items i
+       JOIN connections c ON c.id = i.connection_id AND c.auth_state = 'connected'
+       WHERE i.connection_id = 'hermes' AND i.kind = 'bot' AND i.digest <> '' AND i.retired_at IS NULL`,
+    ),
+    env.DB.prepare(`SELECT feed, seq FROM read_positions WHERE feed = '${SINCE}' OR feed LIKE 'chat:%'`),
+  ])
+  const rows = bots?.results ?? []
+  const seen = positions?.results ?? []
+  const since = seen.find((row) => row.feed === SINCE)?.seq ?? Date.now()
+  if (rows.length === 0) return { since, data: [] }
+  const answer = await read(await ask(env, '/chats', false), latest)
+  const spoke = new Map(answer.bots.map((entry) => [entry.bot, entry.spoke]))
+  return {
+    since,
+    data: rows.map(({ id, native_key }) => {
+      const prefix = feedOf(id, '')
+      return {
+        id,
+        spoke: spoke.get(native_key) ?? {},
+        seen: Object.fromEntries(
+          seen.filter((row) => row.feed.startsWith(prefix)).map((row) => [row.feed.slice(prefix.length), row.seq]),
+        ),
+      }
+    }),
+  }
+}
+
+/** Only moves forward, and never into the future. */
+export async function markSeen(env: Env, id: string, { conversation, at }: { conversation: string; at: number }): Promise<void> {
+  await loadBot(env, id)
+  await env.DB.prepare(
+    `INSERT INTO read_positions (feed, seq) VALUES (?1, ?2)
+     ON CONFLICT (feed) DO UPDATE SET seq = MAX(read_positions.seq, excluded.seq)`,
+  )
+    .bind(feedOf(id, conversation), Math.min(at, Date.now() + 60_000))
+    .run()
 }
 
 export async function openChat(env: Env, id: string, conversation: string): Promise<Response> {

@@ -237,9 +237,9 @@ function BotDetail({ detail }: { detail: ItemDetailDto }) {
   const zone = useSettings().data?.ownerZone ?? 'UTC'
   return (
     <article className="chat-page flex min-h-full flex-1 flex-col">
-      <header className="chat-head z-10 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pb-6 pt-2 min-[760px]:grid-cols-[5.75rem_minmax(0,1fr)_5.75rem]">
+      <header className="chat-head z-10 grid items-center gap-2 pb-6 pt-2">
         <h2 className="sr-only">{botName(item.title)}</h2>
-        <div className="flex min-w-0 min-[760px]:col-start-2 min-[760px]:justify-center">
+        <div className="chat-name flex min-w-0">
           <ChatMenu item={item} zone={zone} />
         </div>
         <div className="flex justify-end gap-1">
