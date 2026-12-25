@@ -135,6 +135,8 @@ def main() -> None:
         access_log=False,
         server_header=False,
         # An open chat holds one connection for as long as it is on screen.
+        # Open chats never end by themselves. The page connects again after a restart.
+        timeout_graceful_shutdown=3,
         limit_concurrency=64,
     )
 
