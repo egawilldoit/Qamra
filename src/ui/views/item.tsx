@@ -11,7 +11,7 @@ import { ErrorState, SkeletonRows } from '../components/states'
 import { ReasonMark, SourceMark, StateMark } from '../components/state-mark'
 import { ApiRequestError } from '../lib/api'
 import { formatInstant, formatPlanDate } from '../lib/format'
-import { useAssignItemProject, useItem, usePin, useProjects, useSettings } from '../lib/queries'
+import { useAssignItemProject, useContent, useItem, usePin, useProjects, useSettings } from '../lib/queries'
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -83,6 +83,63 @@ function ProjectPicker({ detail }: { detail: ItemDetailDto }) {
   )
 }
 
+function Content({ item, zone }: { item: ItemDto; zone: string }) {
+  const query = useContent(item.id, item.sourceUpdatedAt ?? 0)
+  const content = query.data?.content
+  const title = item.kind === 'thread' ? 'Conversation' : 'Details'
+  if (query.isPending) return <SkeletonRows rows={3} />
+  if (!content) {
+    return query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : null
+  }
+  return (
+    <section aria-label={title} className="space-y-3 border-t border-line pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {content.link ? (
+          <a
+            href={content.link}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium"
+          >
+            <ExternalLink aria-hidden="true" className="size-4" />
+            Open in {SOURCE_LABEL[item.source]}
+          </a>
+        ) : null}
+      </div>
+      {content.messages.length === 0 ? (
+        <p className="text-sm text-ink-soft">
+          {item.kind === 'thread' ? 'No messages yet.' : 'This task has no description.'}
+        </p>
+      ) : (
+        <ol className="space-y-4">
+          {content.messages.map((message, index) => (
+            <li key={`${index}:${message.at ?? ''}`}>
+              <p className="flex flex-wrap justify-between gap-x-3 text-xs text-ink-soft">
+                <span className="font-semibold text-ink">{message.from}</span>
+                {message.at === null ? null : <span>{formatInstant(message.at, zone)}</span>}
+              </p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm">{message.text}</p>
+              {message.cut ? (
+                <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in {SOURCE_LABEL[item.source]}.</p>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      )}
+      {content.facts.length > 0 ? (
+        <dl className="divide-y divide-line">
+          {content.facts.map((fact) => (
+            <Fact key={fact.label} label={fact.label}>
+              {fact.value}
+            </Fact>
+          ))}
+        </dl>
+      ) : null}
+    </section>
+  )
+}
+
 function Detail({ detail }: { detail: ItemDetailDto }) {
   const { item, parent, children, history } = detail
   const settings = useSettings().data
@@ -125,6 +182,10 @@ function Detail({ detail }: { detail: ItemDetailDto }) {
       ) : null}
 
       <ItemActions key={item.id} detail={detail} />
+
+      {item.retired || (item.kind !== 'task' && item.kind !== 'thread') ? null : (
+        <Content item={item} zone={zone} />
+      )}
 
       <div className="flex flex-wrap gap-2">
         {item.openUrl ? (

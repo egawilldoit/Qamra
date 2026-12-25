@@ -6,6 +6,7 @@ import { linkKey, resolveProject } from '../../domain/project'
 import { attentionRank, isInFlightState, reconcileReasons } from '../../domain/status'
 import type { Observation, Provider, Reason } from '../../domain/types'
 import { sha256 } from '../crypto'
+import { autoLinkStatements } from './projects'
 import { scopeId } from './scopes'
 
 const PARTIAL_TOUCH_MS = 6 * 3_600_000
@@ -26,7 +27,7 @@ export type CommitSummary = { changed: number }
 
 type LinkRow = Pick<
   ProjectLinkRow,
-  'identity_type' | 'native_id' | 'project_id' | 'explicit' | 'slug' | 'label'
+  'identity_type' | 'native_id' | 'project_id' | 'explicit' | 'revision' | 'slug' | 'label'
 >
 type NextItem = Omit<ItemRow, 'retired_at'>
 
@@ -146,7 +147,7 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
     db.prepare('SELECT item_id FROM memberships WHERE scope_id = ?').bind(scope.id),
     db
       .prepare(
-        `SELECT identity_type, native_id, project_id, explicit, slug, label
+        `SELECT identity_type, native_id, project_id, explicit, revision, slug, label
          FROM project_links WHERE connection_id = ?`,
       )
       .bind(provider),
@@ -225,8 +226,8 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
         state,
         delivery,
         completed_at: completedAt,
-        // On first import the source's last change is the closest known time.
-        sort_at: completedAt ?? (baseline ? observation.sourceUpdatedAt : null) ?? observedAt,
+        // For work that ended before Qamra saw it, the last change is the closest known time.
+        sort_at: completedAt ?? (previous || isNews ? null : observation.sourceUpdatedAt) ?? observedAt,
       })
     }
   }
@@ -296,7 +297,17 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
     )
   }
   if (result.plan) statements.push(...(await planStatements(input, result.plan)))
-  if (result.identities) statements.push(...identityStatements(input, result.identities, links))
+  if (result.identities) {
+    statements.push(...identityStatements(input, result.identities, links))
+    // Project names are source titles, so they need the same permission.
+    if (input.titlesAllowed) {
+      statements.push(
+        ...(await autoLinkStatements(db, provider, result.identities, ({ type, nativeId }) =>
+          links.get(linkKey(type, nativeId)),
+        )),
+      )
+    }
+  }
   if (result.targets) statements.push(...targetStatements(input, result.targets, complete))
 
   statements.push(

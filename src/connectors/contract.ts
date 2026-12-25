@@ -7,6 +7,7 @@ import type {
   Provider,
 } from '../domain/types'
 import type { CreateAction, ItemAction } from './actions'
+import type { ContentReader } from './content'
 import { ConnectorError } from './errors'
 import type { McpClient, McpEra } from './mcp'
 
@@ -68,6 +69,7 @@ export type ConnectorDefinition = {
   actionOperations: Readonly<Record<string, OperationContract>>
   actions: readonly ItemAction[]
   create?: CreateAction
+  content?: ContentReader
   scopes: readonly ScopeDefinition[]
   limits: readonly string[]
 }

@@ -88,7 +88,7 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
         ref={panelRef}
         tabIndex={-1}
         aria-label={label}
-        className="outline-none sticky top-16 flex max-h-[calc(100dvh_-_5rem)] w-[380px] shrink-0 flex-col self-start overflow-y-auto rounded-panel border border-line bg-surface text-ink"
+        className="outline-none sticky top-16 flex max-h-[calc(100dvh_-_5rem)] w-[380px] min-[1360px]:w-[480px] shrink-0 flex-col self-start overflow-y-auto rounded-panel border border-line bg-surface text-ink"
       >
         <div className="flex justify-end px-2 pt-2">
           <IconButton label="Close detail" onClick={onClose}>

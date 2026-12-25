@@ -1,4 +1,4 @@
-import { getQuestion, listActions } from '../actions'
+import { getContent, getQuestion, listActions } from '../actions'
 import { Hono } from 'hono'
 import { CONNECTORS } from '../../connectors'
 import { type ProjectLinkRow, type ProjectRow, all } from '../../db/rows'
@@ -234,6 +234,8 @@ readRoutes.get('/items/:id', async (c) => {
     history,
   } satisfies ItemDetailDto)
 })
+
+readRoutes.get('/items/:id/content', async (c) => c.json({ content: await getContent(c.env, readId(c)) }))
 
 readRoutes.get('/items/:id/question', async (c) => c.json({ question: await getQuestion(c.env, readId(c)) }))
 

@@ -12,6 +12,7 @@ import {
   parseRows,
 } from '../contract'
 import type { McpClient } from '../mcp'
+import type { ContentDto } from '../../shared/api'
 
 const PAGE_LIMIT = 100
 
@@ -106,6 +107,15 @@ async function readTasks(client: McpClient, request: ScopeRequest, filters: Reco
     extent: complete ? ('complete' as const) : ('partial' as const),
   }
 }
+
+const taskDetail = z.object({
+  task: z.object({
+    description: z.string().nullish(),
+    blockedReason: z.string().nullish(),
+    goalTitle: z.string().nullish(),
+    estimateMinutes: z.number().nullish(),
+  }),
+})
 
 const isOpen = ({ state }: ActionTarget) =>
   state === 'todo' || state === 'in_progress' || state === 'review' || state === 'blocked'
@@ -237,9 +247,23 @@ export const ega: ConnectorDefinition = {
     ega_plan_task_for_today: { label: 'Plan a task for today', arguments: ['taskId', 'date', 'operationId'] },
     ega_remove_task_from_today: { label: 'Take a task out of today', arguments: ['taskId', 'operationId'] },
     ega_start_timer: { label: 'Start the timer', arguments: ['taskId', 'switchFromSessionId', 'operationId'] },
+    ega_get_task: { label: 'Open a task', arguments: ['taskId'] },
     ega_stop_timer: { label: 'Stop the timer', arguments: ['sessionId', 'operationId'] },
   },
   actions,
+  content: {
+    operation: 'ega_get_task',
+    async read(client, nativeKey) {
+      const { task } = parsePayload(taskDetail, await client.callTool('ega_get_task', { taskId: nativeKey }))
+      const facts: ContentDto['facts'] = []
+      if (task.goalTitle) facts.push({ label: 'Goal', value: task.goalTitle })
+      if (task.estimateMinutes) facts.push({ label: 'Estimate', value: `${task.estimateMinutes} min` })
+      const messages: ContentDto['messages'] = []
+      if (task.blockedReason) messages.push({ from: 'Blocked by', text: task.blockedReason, at: null, cut: false })
+      if (task.description) messages.push({ from: 'Description', text: task.description, at: null, cut: false })
+      return { facts, messages, link: null }
+    },
+  },
   create: {
     kind: 'task',
     identity: 'ega_project',
@@ -257,7 +281,6 @@ export const ega: ConnectorDefinition = {
   },
   limits: [
     'Each task list stops at 100 rows. A full list is shown as partial.',
-    'To-do tasks without a due date are read only when they are in the plan for today.',
   ],
   scopes: [
     {
@@ -267,7 +290,7 @@ export const ega: ConnectorDefinition = {
       intervalMs: 60_000,
       staleMs: 180_000,
       authoritative: true,
-      followUp: ['tasks', 'done'],
+      followUp: ['tasks', 'backlog', 'done'],
       async read(client, request) {
         const plan = parsePayload(todayPlan, await client.callTool('ega_get_today_plan', {}))
         const observations = new Map<string, Observation>()
@@ -330,7 +353,7 @@ export const ega: ConnectorDefinition = {
       intervalMs: 300_000,
       staleMs: 900_000,
       authoritative: true,
-      followUp: ['done'],
+      followUp: ['backlog', 'done'],
       read: (client, request) =>
         readTasks(client, request, [
           { status: 'blocked' },
@@ -338,6 +361,17 @@ export const ega: ConnectorDefinition = {
           { status: 'review' },
           { status: 'todo', hasDueDate: true },
         ]),
+    },
+    {
+      // Kept apart so that a long backlog cannot make the dated tasks partial.
+      name: 'backlog',
+      label: () => 'To-do tasks without a due date',
+      operation: 'ega_list_tasks',
+      intervalMs: 600_000,
+      staleMs: 1_800_000,
+      authoritative: true,
+      followUp: ['tasks', 'done'],
+      read: (client, request) => readTasks(client, request, [{ status: 'todo', hasDueDate: false }]),
     },
     {
       name: 'done',

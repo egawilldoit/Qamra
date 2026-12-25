@@ -12,6 +12,7 @@ import { connect, connectError, disconnect, purge, requestRefresh } from '../con
 import { answer, create, runAction, syncAfterAction } from '../actions'
 import { ApiError, conflict, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
+import { remapItems } from '../sync/projects'
 import { runPass } from '../sync/run'
 import {
   type AppEnv,
@@ -77,25 +78,6 @@ const findProject = async (db: D1Database, id: string) => {
   const row = await db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first<ProjectRow>()
   if (!row) throw notFound()
   return row
-}
-
-/** Re-resolves current rows. History keeps the project it was recorded under. */
-const remapItems = (db: D1Database, connectionId: string) => {
-  const link = (type: string, key: string) =>
-    `(SELECT l.project_id FROM project_links l WHERE l.connection_id = items.connection_id
-       AND l.identity_type = ${type} AND l.native_id = ${key})`
-  const container = "CASE items.kind WHEN 'task' THEN 'ega_project' WHEN 'thread' THEN 't3_project' ELSE 'hermes_bot' END"
-  const jobKey = "CASE items.kind WHEN 'job' THEN items.native_key WHEN 'incident' THEN items.parent_key END"
-  const itemKey = "items.kind || ':' || items.native_key"
-  const resolved = `CASE WHEN EXISTS (SELECT 1 FROM project_links o WHERE o.connection_id = items.connection_id
-        AND o.identity_type = 'item' AND o.native_id = ${itemKey} AND (o.explicit = 1 OR o.project_id IS NOT NULL))
-      THEN ${link("'item'", itemKey)}
-      ELSE COALESCE(${link("'hermes_job'", jobKey)}, ${link(container, 'items.container_key')}) END`
-  return db
-    .prepare(
-      `UPDATE items SET project_id = ${resolved} WHERE connection_id = ?1 AND project_id IS NOT (${resolved})`,
-    )
-    .bind(connectionId)
 }
 
 writeRoutes.post('/projects', async (c) => {

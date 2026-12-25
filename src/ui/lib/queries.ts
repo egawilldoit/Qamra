@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ActivityDto,
   ConnectionDto,
+  ContentDto,
   CreateDto,
   ItemDetailDto,
   ItemDto,
@@ -523,10 +524,12 @@ export function useAssignItemProject() {
 function followAction(client: QueryClient): void {
   const refresh = () =>
     void client.invalidateQueries({
-      predicate: ({ queryKey: [name] }) => name !== 'settings' && name !== 'question',
+      predicate: ({ queryKey: [name] }) => name !== 'settings' && name !== 'question' && name !== 'content',
     })
   setTimeout(refresh, 2_500)
   setTimeout(refresh, 8_000)
+  // An agent has usually said something by then.
+  setTimeout(() => void client.invalidateQueries({ queryKey: ['content'] }), 8_000)
 }
 
 export type ItemActionVariables = { id: string; action: string; text?: string; requestId: string }
@@ -537,6 +540,20 @@ export function useItemAction() {
     mutationFn: ({ id, ...body }: ItemActionVariables) =>
       api<{ reply: string | null }>(`/api/items/${encodeURIComponent(id)}/actions`, { method: 'POST', body }),
     onSuccess: () => followAction(client),
+  })
+}
+
+/** The task text or the conversation, read live each time the item opens. */
+export function useContent(id: string, version: number) {
+  const expired = useSessionExpired()
+  return useQuery({
+    queryKey: ['content', id, version],
+    queryFn: ({ signal }) =>
+      api<{ content: ContentDto | null }>(`/api/items/${encodeURIComponent(id)}/content`, { signal }),
+    enabled: !expired,
+    staleTime: 60_000,
+    gcTime: 60_000,
+    placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
   })
 }
 
@@ -708,8 +725,9 @@ export function useRevisionSync(): boolean {
     const changed = lastSeenRevision !== null && lastSeenRevision !== revisionValue
     if (changed || checkedAt - lastReviewAt > REVIEW_MS) {
       lastReviewAt = checkedAt
+      // Live reads go to the source, so the poll must not repeat them.
       void queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] !== 'revision',
+        predicate: ({ queryKey: [name] }) => name !== 'revision' && name !== 'content' && name !== 'question',
       })
     }
     lastSeenRevision = revisionValue

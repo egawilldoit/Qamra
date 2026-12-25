@@ -243,6 +243,14 @@ export type QuestionDto = {
     required?: boolean | undefined
   }[]
 }
+/** Read live from the source when an item opens, and never stored. */
+export type ContentDto = {
+  facts: { label: string; value: string }[]
+  /** Oldest first. */
+  messages: { from: string; text: string; at: number | null; cut: boolean }[]
+  /** Opens the item in the source's web app. */
+  link: string | null
+}
 export type CreateDto = {
   kind: 'task' | 'thread'
   /** Project link ID. It names the project at the source. */
@@ -262,6 +270,7 @@ export type CreateDto = {
  * PUT    /api/items/:id/project            { projectId: string | null, inherit?: boolean }
  * POST   /api/items/:id/actions            { action, text?, requestId } -> { reply: string | null }
  * GET    /api/items/:id/question           { question: QuestionDto | null }   read live from T3 Code
+ * GET    /api/items/:id/content            { content: ContentDto | null }   read live from the source
  * POST   /api/items/:id/answer             { requestId, answers }
  * POST   /api/create                       CreateDto
  * GET    /api/today?date=YYYY-MM-DD        TodayDto

@@ -110,17 +110,18 @@ export const ATTENTION_SCOPES = [
 export const RUNNING_SCOPES = ['t3:active', 'hermes:bot']
 
 /**
- * A count is exact only if every source is connected and every contributing
- * scope is fresh, complete and error free. Otherwise it is a lower bound.
+ * A count is exact only if every contributing scope is fresh, complete and error
+ * free. A source the owner never connected is not missing. One that lost its
+ * access is, so the count is then a lower bound.
  */
 export function isExact(view: View, scopeNames: string[]): boolean {
-  const sources = new Set(scopeNames.map((name) => name.split(':')[0]))
-  const connected = view.connections.filter((row) => sources.has(row.id))
-  if (connected.some((row) => row.auth_state !== 'connected')) return false
+  const state = new Map<string, string>(view.connections.map((row) => [row.id, row.auth_state]))
+  const wanted = scopeNames.filter((name) => state.get(name.split(':')[0] ?? '') !== 'disconnected')
+  if (wanted.length === 0) return false
   const coverage = coverageOf(view, { scopes: scopeNames })
   const covered = new Set(coverage.map((row) => row.scopeId.split(':').slice(0, 2).join(':')))
   return (
-    scopeNames.every((name) => covered.has(name)) &&
+    wanted.every((name) => covered.has(name)) &&
     coverage.every(
       (row) => row.freshness === 'fresh' && row.extent === 'complete' && row.errorCode === null,
     )

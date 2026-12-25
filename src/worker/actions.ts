@@ -7,7 +7,7 @@ import { answerQuestion, asksQuestion, readQuestion } from '../connectors/t3'
 import type { ItemRow, ProjectLinkRow } from '../db/rows'
 import { localDate } from '../domain/time'
 import type { Evidence, Provider } from '../domain/types'
-import type { ActionDto, CreateDto, ItemActionsDto, QuestionDto } from '../shared/api'
+import type { ActionDto, ContentDto, CreateDto, ItemActionsDto, QuestionDto } from '../shared/api'
 import type { Env } from './env'
 import { ApiError, conflict, notFound } from './errors'
 import { accessToken } from './grants'
@@ -163,6 +163,14 @@ export async function runAction(
   )
   record(action.id, provider)
   return { provider, container: row.container_key, reply }
+}
+
+/** Null when the source cannot show more than Qamra already has. */
+export async function getContent(env: Env, id: string): Promise<ContentDto | null> {
+  const row = await loadTarget(env, id)
+  const reader = CONNECTORS[row.connection_id].content
+  if (!reader) return null
+  return withClient(env, row.connection_id, [reader.operation], (client) => reader.read(client, row.native_key))
 }
 
 async function loadAsking(env: Env, id: string): Promise<TargetRow> {

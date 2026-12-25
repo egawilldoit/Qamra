@@ -29,12 +29,13 @@ Browser ── Cloudflare Access ── Worker ── D1
 ```
 
 - One Worker serves the API and the static files. It verifies the signed Access token on **every** request, static files included. A missing setting denies everyone.
-- A cron trigger claims at most five due scopes per minute with a lease, reads them, and commits items, history and the cursor in one guarded D1 transaction. Page views never call a source, except to show the open question of a T3 Code thread.
+- A cron trigger claims at most five due scopes per minute with a lease, reads them, and commits items, history and the cursor in one guarded D1 transaction. Lists never call a source. Opening a task or a thread reads that one item live.
 - Each source has a fixed list of read operations and a separate one of actions. Any other tool name is refused before a request is made. An action's client gets only the operations it needs.
 - Every write that a source can deduplicate carries an ID that a retry reuses. If no confirmation arrives, Qamra says so and does not claim that nothing happened.
 - A partial read never retires a row. Counts read "at least" when a contributing scope is stale, partial or missing.
 - Hermes reports execution and delivery separately, and so does Qamra. A T3 run counts as completed only when T3 Code says so.
-- Titles are replaced with aliases until the owner turns titles on in Settings.
+- Titles and project names are stored and shown. Settings can replace them with aliases. Task descriptions and conversations are read live when an item opens and are never stored.
+- Every EGA House and T3 Code project gets a Qamra project of the same name. Equal names share one. A mapping you change in Settings stays as you set it.
 
 | Path | Contents |
 | --- | --- |

@@ -5,7 +5,7 @@ import { OutcomeRow } from '../components/history'
 import { Loaded } from '../components/loader'
 import { PageHeader, Section } from '../components/section'
 import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
-import { formatUnits } from '../lib/format'
+import { formatUnits, plural } from '../lib/format'
 import { useConnections, useProject, useProjects, useSettings } from '../lib/queries'
 import { ALL_KINDS, ALL_STATES, ItemsList } from './items'
 
@@ -51,6 +51,14 @@ export function ProjectsView() {
       <Loaded query={query}>
         {({ data, unmapped, coverage, exact }) => {
           const active = data.filter((project) => !project.archived)
+          const weight = (row: ProjectDto) => [row.attention, row.running, Object.values(row.units).reduce((a, b) => a + b, 0)]
+          const busy = active
+            .filter((row) => weight(row).some((value) => value > 0))
+            .sort((a, b) => {
+              const other = weight(b)
+              return weight(a).map((value, index) => (other[index] ?? 0) - value).find((difference) => difference !== 0) ?? 0
+            })
+          const idle = active.filter((row) => !busy.includes(row))
           const hasUnmapped = Object.keys(unmapped.units).length > 0
           return (
             <>
@@ -60,16 +68,27 @@ export function ProjectsView() {
               ) : null}
               {data.length === 0 ? (
                 <p className="max-w-[65ch] py-4 text-ink-soft">
-                  No projects yet. Create one, then assign EGA House projects, T3 Code projects or Hermes
-                  bots to it.
+                  No projects yet. They appear when EGA House or T3 Code is connected and titles are on.
                 </p>
               ) : null}
               <ul className="divide-y divide-line">
-                {active.map((project) => (
+                {busy.map((project) => (
                   <ProjectRow key={project.id} {...project} exact={exact} />
                 ))}
                 {hasUnmapped ? <ProjectRow id="unmapped" name="Unmapped" {...unmapped} exact={exact} /> : null}
               </ul>
+              {idle.length > 0 ? (
+                <details className="mt-4">
+                  <summary className="flex min-h-11 items-center text-sm font-medium">
+                    {plural(idle.length, 'project', 'projects')} without current work
+                  </summary>
+                  <ul className="divide-y divide-line">
+                    {idle.map((project) => (
+                      <ProjectRow key={project.id} {...project} exact={exact} />
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
             </>
           )
         }}

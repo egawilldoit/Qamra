@@ -107,7 +107,7 @@ function Preferences({ settings }: { settings: SettingsDto }) {
       <Field
         label="Titles"
         htmlFor={titlesId}
-        hint="Titles stay out of the database until you allow them. Prompts, messages and logs are never stored."
+        hint="Off replaces every title with an alias. Descriptions, messages and logs are never stored."
       >
         <Select
           id={titlesId}

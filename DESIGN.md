@@ -8,7 +8,7 @@
 
 **Type.** System UI stack, tabular numerals for times and counts. Fixed scale 12, 13, 15, 18, 22 px. Hierarchy comes from weight.
 
-**Layout.** Rail (216 px, or 64 px collapsed), one list column (max 760 px), detail panel (380 px) from 1100 px. An open item is the `item` search parameter, so the list stays mounted behind it. Below 1100 px the detail replaces the list. Below 760 px: bottom navigation. Lists are rows on the ground surface divided by hairlines, not cards.
+**Layout.** Rail (216 px, or 64 px collapsed), one list column (max 760 px), detail panel (380 px, 480 px from 1360 px) from 1100 px. An open item is the `item` search parameter, so the list stays mounted behind it. Below 1100 px the detail replaces the list. Below 760 px: bottom navigation. Lists are rows on the ground surface divided by hairlines, not cards.
 
 **Shape and depth.** Radius 10 px for controls and panels, 6 px for small chips. Panels use a border; only overlays use a shadow.
 

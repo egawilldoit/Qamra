@@ -27,6 +27,7 @@ import {
   useRevisionSync,
   useSessionExpired,
   useSettings,
+  useUpdateSettings,
   applyThemePreference,
 } from './lib/queries'
 import type { Search } from './lib/search'
@@ -242,6 +243,23 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (theme) applyThemePreference(theme)
   }, [theme])
+
+  // A new deployment starts in UTC, which shifts "today" and "overdue". The browser
+  // knows better, once. After that the choice in Settings stands.
+  const updateSettings = useUpdateSettings()
+  const { mutate: saveSettings } = updateSettings
+  const stored = settings.data
+  useEffect(() => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (!stored || stored.ownerZone !== 'UTC' || stored.planningZone !== 'UTC' || !zone || zone === 'UTC') return
+    try {
+      if (window.localStorage.getItem('qamra-zone')) return
+      window.localStorage.setItem('qamra-zone', zone)
+    } catch {
+      return
+    }
+    saveSettings({ ownerZone: zone, planningZone: zone, revision: stored.revision })
+  }, [stored, saveSettings])
 
   const previousCountRef = useRef<string | null>(null)
   useEffect(() => {

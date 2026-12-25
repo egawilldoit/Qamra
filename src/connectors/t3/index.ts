@@ -4,6 +4,7 @@ import type { Observation } from '../../domain/types'
 import { type ActionTarget, type ItemAction, requireDone } from '../actions'
 import { type ConnectorDefinition, instant, parsePayload, parseRows } from '../contract'
 import type { McpClient } from '../mcp'
+import type { ContentDto } from '../../shared/api'
 
 /** T3 Code can return fewer rows per page than this to keep answers small. */
 const PAGE_LIMIT = 100
@@ -77,7 +78,7 @@ async function readThreads(
   client: McpClient,
   statuses: string[],
   maxPages: number,
-  filter: { settled?: boolean } = {},
+  filter: { settled?: boolean; includeSubagents?: boolean } = {},
 ) {
   const byId = new Map<string, Observation>()
   const retiredKeys: string[] = []
@@ -130,6 +131,7 @@ async function readThreads(
   }
 }
 
+const HOSTED_APP = 'https://app.t3.codes'
 const LIVE = new Set(['queued', 'running', 'waiting'])
 const isOwn = ({ evidence }: ActionTarget) => evidence.relationship !== 'subagent'
 /** T3 Code refuses messages to a thread that waits on a question. */
@@ -179,6 +181,27 @@ const actions: readonly ItemAction[] = [
     },
   },
 ]
+
+const SPEAKER: Record<string, string> = { user_message: 'You', assistant_message: 'Agent' }
+const threadContent = z.object({
+  thread: z.object({ model: z.string(), branch: z.string().nullish(), link: z.string().optional() }),
+  items: z.array(
+    z.object({
+      position: z.number(),
+      type: z.string(),
+      text: z.string().nullable(),
+      textTruncated: z.boolean(),
+      updatedAt: when,
+    }),
+  ),
+})
+
+/** Only T3 Code's own web app may be linked, whatever the source sends. */
+function hostedLink(link: string | undefined): string | null {
+  if (!link || !URL.canParse(link)) return null
+  const url = new URL(link)
+  return url.origin === HOSTED_APP && url.pathname.startsWith('/threads/') ? url.href : null
+}
 
 const requestIds = z.object({ requestIds: z.array(z.string().min(1)) })
 const pendingQuestion = z.object({
@@ -242,6 +265,7 @@ export const t3: ConnectorDefinition = {
       label: 'Send messages',
       arguments: ['threadId', 'message', 'mode', 'clientRequestId'],
     },
+    t3_thread_read: { label: 'Open a thread', arguments: ['threadId', 'view', 'limit', 'maxCharsPerItem'] },
     t3_thread_organize: { label: 'Settle threads', arguments: ['threadId', 'action'] },
     t3_thread_interrupt: { label: 'Stop runs', arguments: ['threadId', 'clientRequestId'] },
     t3_thread_launch: {
@@ -250,6 +274,36 @@ export const t3: ConnectorDefinition = {
     },
   },
   actions,
+  content: {
+    operation: 't3_thread_read',
+    async read(client, nativeKey) {
+      const page = parsePayload(
+        threadContent,
+        await client.callTool('t3_thread_read', {
+          threadId: nativeKey,
+          view: 'messages',
+          limit: 20,
+          maxCharsPerItem: 8_000,
+        }),
+      )
+      const { thread, items } = page
+      const facts: ContentDto['facts'] = [{ label: 'Model', value: thread.model }]
+      if (thread.branch) facts.push({ label: 'Branch', value: thread.branch })
+      return {
+        facts,
+        messages: items
+          .filter((row) => row.text?.trim() && SPEAKER[row.type])
+          .sort((a, b) => a.position - b.position)
+          .map((row) => ({
+            from: SPEAKER[row.type] ?? 'Agent',
+            text: row.text ?? '',
+            at: instant(row.updatedAt),
+            cut: row.textTruncated,
+          })),
+        link: hostedLink(thread.link),
+      }
+    },
+  },
   create: {
     kind: 'thread',
     identity: 't3_project',
@@ -271,7 +325,7 @@ export const t3: ConnectorDefinition = {
     'T3 Code does not report when a run ended. Ended runs show when they were first observed.',
     'Runs shorter than the check interval can be missed.',
     'A failed subagent run is left to its parent thread and does not count as needing you.',
-    'Threads have no web link yet. Open them in T3 Code.',
+    'Finished subagent runs are not listed. Their parent thread is.',
   ],
   scopes: [
     {
@@ -303,7 +357,8 @@ export const t3: ConnectorDefinition = {
       intervalMs: 300_000,
       staleMs: 900_000,
       authoritative: false,
-      read: (client) => readThreads(client, ENDED, 4),
+      // Finished subagent runs outnumber the owner's own threads and would push them out.
+      read: (client) => readThreads(client, ENDED, 4, { includeSubagents: false }),
     },
     {
       name: 'projects',
