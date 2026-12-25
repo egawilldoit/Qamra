@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowDown, CalendarClock, Check, ChevronDown, CircleAlert, Copy, History, LoaderCircle, SquarePen } from 'lucide-react'
+import { ArrowDown, CalendarClock, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, SquarePen } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ActionDto, ChatAsk, ChatMessage, ChatStep, ChatSummary, ItemDto, LiveTurn } from '../../shared/api'
@@ -14,13 +14,14 @@ import {
   sameText,
   sendToBot,
   stopBot,
+  useBotBusy,
   useBotChat,
   watchChat,
 } from '../lib/bot-chat'
 import { formatClock, formatDay, formatElapsed, formatInstant, useNow } from '../lib/format'
 import { Button, IconButton, TextArea } from './button'
 import { Composer } from './chat'
-import { Face, botName, moodOf } from './face'
+import { Face, MOOD_LABEL, botName, moodOf } from './face'
 import { useAnnounce } from './live-region'
 import { Markdown } from './markdown'
 import { ErrorState, SkeletonRows, describeError } from './states'
@@ -76,7 +77,7 @@ function Steps({ parts }: { parts: ChatStep[] }) {
   if (parts.length === 0) return null
   return (
     <details>
-      <summary className="py-1.5 text-sm text-ink-soft">
+      <summary className="px-1 py-1.5 text-xs text-ink-soft hover:text-ink">
         {count === 0 ? 'Notes' : count === 1 ? '1 step' : `${count} steps`}
       </summary>
       <ol className="mb-2 mt-1 space-y-3 border-l border-line pl-3">
@@ -102,7 +103,7 @@ function Ask({ id, ask }: { id: string; ask: ChatAsk }) {
   }
   if (answer.isSuccess) return <p role="status" className="text-sm text-ink-soft">Answer sent.</p>
   return (
-    <section aria-label="The bot needs you" className="mt-3 space-y-3 rounded-control border border-warn bg-ground p-3.5">
+    <section aria-label="The bot needs you" className="space-y-3 rounded-[20px] border border-warn bg-bubble p-4">
       <p className="whitespace-pre-wrap break-words font-medium">
         {ask.text || (ask.kind === 'approval' ? 'The bot asks for permission.' : 'The bot has a question.')}
       </p>
@@ -157,190 +158,226 @@ function CopyButton({ text }: { text: string }) {
       },
       () => undefined,
     )
-  const label = copied ? 'Copied' : 'Copy answer'
+  const label = copied ? 'Copied' : 'Copy'
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={() => void copy()}
-      className="chat-tool inline-flex size-7 items-center justify-center rounded-chip text-ink-soft hover:bg-line/35 hover:text-ink"
+      className="inline-flex size-7 items-center justify-center rounded-chip text-ink-soft hover:bg-line/35 hover:text-ink"
     >
       {copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
     </button>
   )
 }
 
-const MINE = 'max-w-[85%] rounded-[18px] rounded-br-[6px] bg-accent-soft px-3.5 py-2'
-const THEIRS = 'min-w-0 max-w-full rounded-[18px] rounded-bl-[6px] border border-line bg-surface px-3.5 py-2.5'
+/** Where a bubble sits in a run of bubbles from the same side. The inner corners are tighter. */
+type Place = { first: boolean; last: boolean }
+const ALONE: Place = { first: true, last: true }
 
-function Mine({ text, foot }: { text: string; foot?: ReactNode }) {
-  return (
-    <li className="chat-line flex flex-col items-end">
-      <div className={MINE}>
-        <span className="sr-only">You: </span>
-        <p className="whitespace-pre-wrap break-words text-base">{text}</p>
-      </div>
-      {foot}
-    </li>
-  )
-}
-
-function Theirs({ item, face, busy = false, children, foot }: {
-  item: ItemDto
-  /** Only the last bubble of a group carries the face. */
-  face: boolean
-  busy?: boolean
+function Bubble({ mine, place = ALONE, tools, keepTools = false, children }: {
+  mine: boolean
+  place?: Place
+  tools?: ReactNode
+  /** Touch screens cannot point at a message, so only the last answer shows its tools there. */
+  keepTools?: boolean
   children: ReactNode
-  foot?: ReactNode
 }) {
+  const corners = mine
+    ? `${place.first ? '' : 'rounded-tr-[6px]'} ${place.last ? '' : 'rounded-br-[6px]'}`
+    : `${place.first ? '' : 'rounded-tl-[6px]'} ${place.last ? '' : 'rounded-bl-[6px]'}`
   return (
-    <li className="chat-line grid grid-cols-[28px_minmax(0,1fr)] gap-x-2">
-      <div className="flex items-end">{face ? <Face name={item.title} mood={moodOf(item)} size={28} busy={busy} /> : null}</div>
-      <div className="flex min-w-0 max-w-[72ch] flex-col items-start">
-        <div className={THEIRS}>
-          <span className="sr-only">{botName(item.title)}: </span>
-          {children}
-        </div>
+    <div className={`chat-row flex items-end gap-1.5 ${mine ? 'flex-row-reverse' : ''}`}>
+      <div
+        className={`min-w-0 max-w-[min(85%,36rem)] rounded-[20px] px-4 py-2.5 ${corners} ${mine ? 'bg-accent-soft' : 'chat-bubble bg-bubble'}`}
+      >
+        {children}
       </div>
-      {foot ? <div className="col-start-2">{foot}</div> : null}
-    </li>
+      {tools ? (
+        <div className="chat-tools flex shrink-0 items-center gap-1 pb-1.5" data-keep={keepTools || undefined}>
+          {tools}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
-function Time({ at, zone }: { at: number; zone: string }) {
+function Tools({ text, at, zone }: { text: string; at: number; zone: string }) {
   return (
-    <time dateTime={new Date(at).toISOString()} title={formatInstant(at, zone)} className="text-xs tabular-nums text-ink-soft">
-      {formatClock(at, zone)}
-    </time>
+    <>
+      <CopyButton text={text} />
+      <time dateTime={new Date(at).toISOString()} title={formatInstant(at, zone)} className="text-xs tabular-nums text-ink-soft">
+        {formatClock(at, zone)}
+      </time>
+    </>
   )
 }
 
-/** A scheduled job reported here. It is long and seldom urgent, so it opens on request. */
-function Report({ message, zone }: { message: ChatMessage; zone: string }) {
+const Mine = ({ text, place, tools }: { text: string; place?: Place; tools?: ReactNode }) => (
+  <Bubble mine place={place} tools={tools}>
+    <span className="sr-only">You: </span>
+    <p className="whitespace-pre-wrap break-words text-base">{text}</p>
+  </Bubble>
+)
+
+/** More than this and the older words stay under the steps. */
+const NOTES = 4
+/** What the bot said on the way to its answer, each as a message of its own. */
+const notesOf = (parts: ChatStep[]) =>
+  parts.flatMap((part) => (part.kind === 'note' && part.text.trim() ? [part.text.trim()] : [])).slice(-NOTES)
+
+const LONG_REPORT = 900
+
+function Answer({ item, message, place, newest, zone }: {
+  item: ItemDto
+  message: ChatMessage
+  place: Place
+  newest: boolean
+  zone: string
+}) {
+  // An older job report shows its beginning, so the talk around it stays in reach.
+  const long = message.job !== null && !newest && message.text.length > LONG_REPORT
   const [open, setOpen] = useState(false)
   const body = useId()
+  const notes = notesOf(message.steps)
+  // Work without an answer carries its last words as text too.
+  const before = notes.at(-1) === message.text.trim() ? notes.slice(0, -1) : notes
+  const worked = message.steps.some((part) => part.kind === 'step')
   return (
-    <li className="ml-9 max-w-[72ch] rounded-panel border border-line">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={body}
-        onClick={() => setOpen(!open)}
-        className="flex min-h-11 w-full items-center gap-2.5 rounded-panel px-3 py-2 text-left text-sm hover:bg-line/35"
+    <div className="space-y-1">
+      <span className="sr-only">{botName(item.title)}: </span>
+      {before.map((note, index) => (
+        <Bubble key={index} mine={false} place={{ first: place.first && index === 0, last: false }}>
+          <Markdown text={note} />
+        </Bubble>
+      ))}
+      {worked ? <Steps parts={message.steps} /> : null}
+      <Bubble
+        mine={false}
+        place={{ first: place.first && before.length === 0, last: place.last }}
+        keepTools={newest}
+        tools={message.text ? <Tools text={message.text} at={message.at} zone={zone} /> : null}
       >
-        <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate font-medium">{message.job}</span>
-        <Time at={message.at} zone={zone} />
-        <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-ink-soft transition-transform duration-[160ms] ease-out ${open ? 'rotate-180' : ''}`} />
-      </button>
-      <div id={body} hidden={!open} className="border-t border-line px-3.5 py-3">
-        {open ? <Markdown text={message.text} /> : null}
-        <div className="mt-1">
-          <CopyButton text={message.text} />
+        {message.job ? (
+          <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+            <CalendarClock aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.9} />
+            <span className="truncate">{message.job}</span>
+          </p>
+        ) : null}
+        <div id={body} className={long && !open ? 'chat-clamp' : undefined}>
+          {message.text ? <Markdown text={message.text} /> : <p className="text-sm text-ink-soft">No final answer.</p>}
         </div>
-      </div>
-    </li>
-  )
-}
-
-function Message({ item, message, last, zone }: { item: ItemDto; message: ChatMessage; last: boolean; zone: string }) {
-  const time = <Time at={message.at} zone={zone} />
-  if (message.mine) return <Mine text={message.text} foot={last ? <div className="mt-1">{time}</div> : null} />
-  return (
-    <Theirs
-      item={item}
-      face={last}
-      foot={
-        <div className="flex min-h-7 items-center gap-1.5">
-          {last ? time : null}
-          {message.text ? <CopyButton text={message.text} /> : null}
-        </div>
-      }
-    >
-      <Steps parts={message.steps} />
-      {message.text ? <Markdown text={message.text} /> : <p className="text-sm text-ink-soft">No final answer.</p>}
-      {message.cut ? <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in Hermes.</p> : null}
-    </Theirs>
+        {long ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={body}
+            onClick={() => setOpen(!open)}
+            className="mt-1 min-h-8 text-sm font-medium text-accent hover:underline"
+          >
+            {open ? 'Show less' : 'Show all'}
+          </button>
+        ) : null}
+        {message.cut && (!long || open) ? <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in Hermes.</p> : null}
+      </Bubble>
+    </div>
   )
 }
 
 function Progress({ turn, stopping }: { turn: LiveTurn; stopping: boolean }) {
   const now = useNow(1_000)
   const last = turn.parts.at(-1)
+  const running = last?.kind === 'step' && last.state === 'running' ? last : null
   const word = stopping
     ? 'Stopping'
     : turn.ask
       ? 'Waiting for you'
       : turn.reply
         ? 'Writing'
-        : last?.kind === 'step' && last.state === 'running'
-          ? toolLabel(last.tool)
+        : running
+          ? toolLabel(running.tool)
           : turn.parts.length > 0
             ? 'Working'
             : 'Thinking'
   return (
-    <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
-      <span className="truncate">{word}</span>
-      <span className="tabular-nums">{formatElapsed(Math.max(0, now - turn.at))}</span>
+    <p className="flex min-w-0 items-center gap-1.5 px-1 pt-1 text-xs text-ink-soft">
+      <span className="shrink-0">{word}</span>
+      {running?.detail && !stopping && !turn.reply ? <span className="min-w-0 truncate font-mono">{running.detail}</span> : null}
+      <span className="shrink-0 tabular-nums">{formatElapsed(Math.max(0, now - turn.at))}</span>
     </p>
   )
 }
 
 function Running({ item, turn, stopping }: { item: ItemDto; turn: LiveTurn; stopping: boolean }) {
-  const note = turn.reply ? undefined : turn.parts.findLast((part) => part.kind === 'note')
-  const step = turn.reply ? undefined : turn.parts.findLast((part) => part.kind === 'step')
+  const notes = notesOf(turn.parts)
   return (
-    <Theirs item={item} face busy foot={<Progress turn={turn} stopping={stopping} />}>
-      <Steps parts={turn.parts} />
-      {note?.kind === 'note' ? <Markdown text={note.text} /> : null}
-      {step?.kind === 'step' && step.state === 'running' ? <div className="mt-1"><Step part={step} /></div> : null}
-      {turn.reply ? <Markdown text={turn.reply} /> : null}
-      {turn.parts.length === 0 && !turn.reply && !turn.ask ? (
-        <span aria-hidden="true" className="chat-dots">
-          <i />
-          <i />
-          <i />
-        </span>
+    <div className="space-y-1">
+      <span className="sr-only">{botName(item.title)}: </span>
+      {notes.map((note, index) => (
+        <Bubble key={index} mine={false} place={{ first: index === 0, last: false }}>
+          <Markdown text={note} />
+        </Bubble>
+      ))}
+      {turn.parts.some((part) => part.kind === 'step') ? <Steps parts={turn.parts} /> : null}
+      {turn.reply || !turn.ask ? (
+        <Bubble mine={false} place={{ first: notes.length === 0, last: true }}>
+          {turn.reply ? (
+            <Markdown text={turn.reply} />
+          ) : (
+            <span aria-hidden="true" className="chat-dots">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+        </Bubble>
       ) : null}
-      {turn.ask ? <Ask key={turn.ask.promptId} id={item.id} ask={turn.ask} /> : null}
-    </Theirs>
+      {turn.ask ? (
+        <div className="max-w-[36rem]">
+          <Ask key={turn.ask.promptId} id={item.id} ask={turn.ask} />
+        </div>
+      ) : null}
+      <Progress turn={turn} stopping={stopping} />
+    </div>
   )
 }
 
 function Waiting({ id, entry }: { id: string; entry: Pending }) {
   return (
-    <Mine
-      text={entry.text}
-      foot={
-        entry.error ? (
-          <div role="alert" className="mt-2 flex flex-wrap items-center justify-end gap-2 text-sm text-danger">
-            {describeError(entry.error)}
-            {/* The same key again, so Hermes does not run it twice if it did arrive. */}
-            <Button variant="quiet" size="sm" onClick={() => void sendToBot(id, entry.text, entry.key)}>
-              Try again
-            </Button>
-            <Button variant="quiet" size="sm" onClick={() => dropPending(id, entry.key)}>
-              Remove
-            </Button>
-          </div>
-        ) : (
-          <p role="status" className="mt-1 text-xs text-ink-soft">
-            {entry.submission ? 'Sent' : 'Sending'}
-          </p>
-        )
-      }
-    />
+    <>
+      <Mine text={entry.text} />
+      {entry.error ? (
+        <div role="alert" className="mt-2 flex flex-wrap items-center justify-end gap-2 text-sm text-danger">
+          {describeError(entry.error)}
+          {/* The same key again, so Hermes does not run it twice if it did arrive. */}
+          <Button variant="quiet" size="sm" onClick={() => void sendToBot(id, entry.text, entry.key)}>
+            Try again
+          </Button>
+          <Button variant="quiet" size="sm" onClick={() => dropPending(id, entry.key)}>
+            Remove
+          </Button>
+        </div>
+      ) : (
+        <p role="status" className="mt-1 px-1 text-right text-xs text-ink-soft">
+          {entry.submission ? 'Sent' : 'Sending'}
+        </p>
+      )}
+    </>
   )
 }
 
 const chatTitle = (chat: ChatSummary) => (chat.main ? 'Main chat' : (chat.title ?? 'Untitled chat'))
 
-/** Which of the bot's chats is on screen. */
+/** The bot's name over the chat. It opens the list of its chats. */
 export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
   const { chosen, page, link } = useBotChat(item.id)
   const chats = page?.chats ?? []
   const current = chats.find((chat) => chat.id === (page?.conversation ?? chosen))
+  const mood = moodOf(item)
+  const busy = useBotBusy(item.id)
+  const aside =
+    link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : current ? (current.main ? null : chatTitle(current)) : chosen ? 'New chat' : null
   const row =
     'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm outline-none data-[highlighted]:bg-line/45'
   return (
@@ -348,22 +385,21 @@ export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className="-ml-1.5 inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-chip px-1.5 text-sm text-ink-soft hover:bg-line/35 hover:text-ink"
+          className="chat-float inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1.5 pl-2 pr-3.5 text-left"
         >
-          <span
-            aria-hidden="true"
-            className={`size-2 shrink-0 rounded-full ${link === 'live' ? 'bg-ok' : 'bg-warn'}`}
-          />
-          <span className="sr-only">{link === 'live' ? 'Live.' : 'Not connected.'} Chat: </span>
-          <span className="truncate">
-            {link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : current ? chatTitle(current) : chosen ? 'New chat' : 'Main chat'}
+          <Face name={item.title} mood={mood} size={28} busy={busy} />
+          <span className="min-w-0 truncate text-base font-semibold" title={item.title}>
+            {botName(item.title)}
           </span>
-          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+          {mood === 'awake' ? null : <span className="shrink-0 text-xs text-warn">{MOOD_LABEL[mood]}</span>}
+          {aside ? <span className="min-w-0 max-w-[10rem] truncate text-xs text-ink-soft">{aside}</span> : null}
+          <span className="sr-only">Choose a chat</span>
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          align="start"
+          align="center"
           sideOffset={6}
           collisionPadding={12}
           className="z-40 max-h-[min(28rem,70dvh)] w-[min(22rem,calc(100vw_-_1.5rem))] overflow-y-auto rounded-panel border border-line bg-surface p-1.5 text-ink shadow-overlay"
@@ -393,10 +429,18 @@ function scrollerOf(element: Element): Element {
   return document.scrollingElement ?? document.documentElement
 }
 
+/** Messages closer than this stand together. After a longer pause the time is shown. */
 const GROUP_MS = 5 * 60_000
+const PAUSE_MS = 45 * 60_000
 
 /** One bot chat, live from Hermes: what was said anywhere, and the answer while it is written. */
-export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionDto | undefined; zone: string }) {
+export function BotChat({ item, action, zone, notice }: {
+  item: ItemDto
+  action: ActionDto | undefined
+  zone: string
+  /** Why the bot needs its owner. It stands where the reader is, at the end. */
+  notice?: ReactNode
+}) {
   const { id } = item
   const state = useBotChat(id)
   const { page, turn, pending, ended } = state
@@ -455,8 +499,8 @@ export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionD
   const empty = messages.length === 0 && !turn && pending.length === 0
 
   return (
-    <section aria-label="Conversation" className="flex flex-1 flex-col bg-inherit">
-      <div className="flex flex-1 flex-col justify-end pb-4">
+    <section aria-label="Conversation" className="flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col justify-end pb-5 pt-2">
         {!page && !state.error ? <SkeletonRows rows={4} /> : null}
         {state.error ? <ErrorState error={state.error} onRetry={() => reconnect(id)} /> : null}
         {page && empty ? (
@@ -470,7 +514,6 @@ export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionD
         {page?.more ? (
           <div className="flex justify-center pb-4">
             <Button variant="quiet" size="sm" pending={state.loadingOlder} onClick={() => void loadOlder(id)}>
-              <History aria-hidden="true" className="size-4" />
               Earlier messages
             </Button>
           </div>
@@ -480,52 +523,54 @@ export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionD
             const previous = messages[index - 1]
             const next = messages[index + 1]
             const day = formatDay(message.at, zone, now)
-            const newDay = !previous || formatDay(previous.at, zone, now) !== day
-            const last =
-              !next || next.mine !== message.mine || next.job !== null || next.at - message.at > GROUP_MS || formatDay(next.at, zone, now) !== day
-            const joined = !newDay && previous && previous.job === null && previous.mine === message.mine && message.at - previous.at <= GROUP_MS
+            const pause = !previous || message.at - previous.at > PAUSE_MS || formatDay(previous.at, zone, now) !== day
+            const joins = (a: ChatMessage | undefined, b: ChatMessage | undefined) =>
+              !!a && !!b && a.mine === b.mine && !a.job && !b.job && b.at - a.at <= GROUP_MS
+            const place = { first: pause || !joins(previous, message), last: !joins(message, next) }
             return (
               <Fragment key={message.id}>
-                {newDay ? (
-                  <li className="flex justify-center py-3">
-                    <span className="text-xs font-medium text-ink-soft">{day}</span>
+                {pause ? (
+                  <li className="pb-4 pt-6 text-center text-xs font-medium text-ink-soft">
+                    {day} <span className="tabular-nums">{formatClock(message.at, zone)}</span>
                   </li>
-                ) : (
-                  <li aria-hidden="true" className={joined ? 'h-1' : 'h-3'} />
-                )}
-                {message.job ? (
-                  <Report message={message} zone={zone} />
-                ) : (
-                  <Message item={item} message={message} last={last} zone={zone} />
-                )}
+                ) : null}
+                <li className={pause ? '' : place.first ? 'mt-4' : 'mt-1'}>
+                  {message.mine ? (
+                    <Mine text={message.text} place={place} tools={<Tools text={message.text} at={message.at} zone={zone} />} />
+                  ) : (
+                    <Answer item={item} message={message} place={place} newest={index === messages.length - 1} zone={zone} />
+                  )}
+                </li>
               </Fragment>
             )
           })}
+          {turn?.text ? (
+            <li className="mt-4">
+              <Mine text={turn.text} />
+            </li>
+          ) : null}
           {turn ? (
-            <>
-              <li aria-hidden="true" className="h-3" />
-              {turn.text ? <Mine text={turn.text} foot={<div className="mt-1"><Time at={turn.at} zone={zone} /></div>} /> : null}
-              {turn.text ? <li aria-hidden="true" className="h-3" /> : null}
+            <li className="mt-4">
               <Running item={item} turn={turn} stopping={state.stopping} />
-            </>
+            </li>
           ) : null}
           {pending.map((entry) => (
-            <Fragment key={entry.key}>
-              <li aria-hidden="true" className="h-3" />
+            <li key={entry.key} className="mt-4">
               <Waiting id={id} entry={entry} />
-            </Fragment>
+            </li>
           ))}
         </ol>
         {!turn && ended && ended.status !== 'done' ? (
-          <p role="status" className={`pl-9 pt-2 text-sm ${ended.status === 'failed' ? 'text-danger' : 'text-ink-soft'}`}>
+          <p role="status" className={`px-1 pt-2 text-sm ${ended.status === 'failed' ? 'text-danger' : 'text-ink-soft'}`}>
             {ended.status === 'stopped' ? 'This answer was stopped.' : ended.error || 'The bot could not finish.'}
           </p>
         ) : null}
         {state.problem ? (
-          <p role="alert" className="pl-9 pt-2 text-sm text-danger">
+          <p role="alert" className="px-1 pt-2 text-sm text-danger">
             {describeError(state.problem)}
           </p>
         ) : null}
+        {notice ? <div className="pt-5">{notice}</div> : null}
       </div>
       {page && !page.open ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm text-ink-soft">
@@ -535,12 +580,12 @@ export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionD
           </Button>
         </div>
       ) : action?.input ? (
-        <div className="chat-dock sticky z-10 -mx-1 bg-inherit px-1 pb-3 pt-2">
+        <div className="chat-dock chat-dock-fade sticky z-10 pb-3">
           {away ? (
             <IconButton
               label="Go to the latest message"
               onClick={toEnd}
-              className="absolute -top-12 right-2 border-line! bg-surface! shadow-overlay"
+              className="chat-float absolute inset-x-0 -top-8 mx-auto rounded-full! text-ink!"
             >
               <ArrowDown aria-hidden="true" className="size-4" />
             </IconButton>

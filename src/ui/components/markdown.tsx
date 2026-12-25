@@ -86,6 +86,11 @@ export function Markdown({ text }: { text: string }) {
       blocks.push(<p key={blocks.length} className="pt-1 font-semibold">{inline(heading[1] ?? '')}</p>)
       continue
     }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      flush()
+      blocks.push(<hr key={blocks.length} className="border-line" />)
+      continue
+    }
     const bullet = BULLET.exec(line)
     const numbered = bullet ? null : NUMBER.exec(line)
     const row = bullet ?? numbered

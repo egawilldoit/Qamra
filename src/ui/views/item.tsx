@@ -1,13 +1,14 @@
 import { Link } from '@tanstack/react-router'
 import { ExternalLink, Info, Pin } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { Popover } from 'radix-ui'
+import { type ReactNode, useId } from 'react'
 import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../domain/labels'
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
 import { ItemActions } from '../components/actions'
 import { IconButton, Select } from '../components/button'
 import { BotChat, ChatMenu } from '../components/bot-chat'
 import { Chat } from '../components/chat'
-import { Face, MOOD_LABEL, botName, moodOf } from '../components/face'
+import { Face, botName, moodOf } from '../components/face'
 import { Markdown } from '../components/markdown'
 import { EventRow } from '../components/history'
 import { ItemList } from '../components/item-row'
@@ -200,12 +201,13 @@ function BotJobs({ bot }: { bot: ItemDto }) {
   )
 }
 
-function PinButton({ item }: { item: ItemDto }) {
+function PinButton({ item, className }: { item: ItemDto; className?: string }) {
   const pin = usePin()
   return (
     <IconButton
       label={item.pinned ? 'Unpin' : 'Pin'}
       pressed={item.pinned}
+      className={className}
       onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
     >
       <Pin aria-hidden="true" className={item.pinned ? 'size-4 fill-current' : 'size-4'} />
@@ -229,52 +231,48 @@ function Reasons({ item }: { item: ItemDto }) {
   )
 }
 
-/** A bot is a chat first. Its jobs, actions and facts wait behind one button. */
+/** A bot is a chat first. Its name floats over it, and its jobs and facts open from one button. */
 function BotDetail({ detail }: { detail: ItemDetailDto }) {
   const { item, actions } = detail
   const zone = useSettings().data?.ownerZone ?? 'UTC'
-  const [about, setAbout] = useState(false)
-  const panel = useId()
-  const mood = moodOf(item)
   return (
-    <article className="flex min-h-full flex-1 flex-col bg-inherit">
-      <header className="chat-head z-10 border-b border-line bg-inherit pb-2 pt-1">
-        <div className="flex items-center gap-3">
-          <Face name={item.title} mood={mood} size={44} />
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-lg font-semibold" title={item.title}>
-              {botName(item.title)}
-              {mood === 'awake' ? null : <span className="text-sm font-normal text-warn"> {MOOD_LABEL[mood]}</span>}
-            </h2>
-            <ChatMenu item={item} zone={zone} />
-          </div>
-          <IconButton
-            label={about ? 'Close jobs and details' : 'Jobs and details'}
-            pressed={about}
-            aria-expanded={about}
-            aria-controls={panel}
-            onClick={() => setAbout(!about)}
-          >
-            <Info aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
-          </IconButton>
-          <PinButton item={item} />
+    <article className="chat-page flex min-h-full flex-1 flex-col">
+      <header className="chat-head z-10 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pb-6 pt-2 min-[760px]:grid-cols-[5.75rem_minmax(0,1fr)_5.75rem]">
+        <h2 className="sr-only">{botName(item.title)}</h2>
+        <div className="flex min-w-0 min-[760px]:col-start-2 min-[760px]:justify-center">
+          <ChatMenu item={item} zone={zone} />
+        </div>
+        <div className="flex justify-end gap-1">
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <IconButton label="Jobs and details" className="chat-float rounded-full!">
+                <Info aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+              </IconButton>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={8}
+                collisionPadding={12}
+                aria-label={`Jobs and details of ${botName(item.title)}`}
+                className="z-40 max-h-[min(40rem,75dvh)] w-[min(24rem,calc(100vw_-_1.5rem))] space-y-4 overflow-y-auto rounded-panel border border-line bg-surface p-4 text-ink shadow-overlay outline-none"
+              >
+                <ItemActions key={item.id} detail={detail} chat />
+                <BotJobs bot={item} />
+                <Facts detail={detail} zone={zone} />
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+          <PinButton item={item} className="chat-float rounded-full!" />
         </div>
       </header>
-      <div id={panel} hidden={!about} className="space-y-4 border-b border-line py-4">
-        {about ? (
-          <>
-            <ItemActions key={item.id} detail={detail} chat />
-            <BotJobs bot={item} />
-            <Facts detail={detail} zone={zone} />
-          </>
-        ) : null}
-      </div>
-      {item.reasons.length > 0 ? (
-        <div className="py-3">
-          <Reasons item={item} />
-        </div>
-      ) : null}
-      <BotChat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
+      <BotChat
+        key={item.id}
+        item={item}
+        zone={zone}
+        action={actions.find((action) => action.input)}
+        notice={item.reasons.length > 0 ? <Reasons item={item} /> : null}
+      />
     </article>
   )
 }

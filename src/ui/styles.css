@@ -6,6 +6,7 @@
   color-scheme: light;
   --ground: oklch(0.975 0.006 200);
   --surface: oklch(0.995 0.003 200);
+  --bubble: oklch(0.935 0.008 200);
   --rail: oklch(0.24 0.045 195);
   --rail-ink: oklch(0.92 0.02 190);
   --ink: oklch(0.24 0.02 200);
@@ -28,6 +29,7 @@
   color-scheme: dark;
   --ground: oklch(0.19 0.015 200);
   --surface: oklch(0.235 0.016 200);
+  --bubble: oklch(0.268 0.014 200);
   --rail: oklch(0.165 0.035 195);
   --rail-ink: oklch(0.93 0.018 190);
   --ink: oklch(0.93 0.01 200);
@@ -49,6 +51,7 @@
 @theme inline {
   --color-ground: var(--ground);
   --color-surface: var(--surface);
+  --color-bubble: var(--bubble);
   --color-rail: var(--rail);
   --color-rail-ink: var(--rail-ink);
   --color-ink: var(--ink);
@@ -208,7 +211,24 @@ body[data-scroll-locked] {
   }
 }
 
-/* The bot's name and chat menu stay in reach: under the page header, or on top of the panel. */
+/* A bot's chat runs under its floating name and message box, and fades out behind them. */
+.chat-page {
+  --chat-ground: var(--ground);
+}
+
+aside .chat-page {
+  --chat-ground: var(--surface);
+}
+
+.chat-head {
+  background-image: linear-gradient(var(--chat-ground) 45%, transparent);
+  pointer-events: none;
+}
+
+.chat-head > * > * {
+  pointer-events: auto;
+}
+
 @media (min-width: 760px) {
   .chat-head {
     position: sticky;
@@ -220,21 +240,68 @@ body[data-scroll-locked] {
   }
 }
 
+.chat-dock-fade {
+  padding-top: 24px;
+  margin-top: -24px;
+  background-image: linear-gradient(transparent, var(--chat-ground) 40px);
+}
+
+.chat-float {
+  border: 1px solid var(--line);
+  background-color: var(--bubble);
+  box-shadow: 0 4px 16px -4px oklch(0.14 0.03 200 / 0.3);
+}
+
+button.chat-float:hover {
+  background-color: color-mix(in oklab, var(--bubble), var(--ink) 7%);
+}
+
 /* The page keeps the reading position itself when older messages go in above. */
 .chat-list {
   overflow-anchor: none;
 }
 
-/* Small tools show with their message. Touch screens have no pointer to show them with. */
-@media (hover: hover) {
-  .chat-tool {
-    opacity: 0;
-    transition: opacity 160ms ease-out;
+/* A report is full of links. In the accent colour they would shout over the text. */
+.chat-bubble a {
+  color: inherit;
+  font-weight: 500;
+  text-decoration-color: var(--line-strong);
+}
+
+.chat-bubble a:hover {
+  text-decoration-color: currentColor;
+}
+
+.chat-clamp {
+  max-height: 15rem;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 65%, transparent);
+}
+
+/* Reached with the keyboard, a hidden link must be seen. */
+.chat-clamp:focus-within {
+  max-height: none;
+  mask-image: none;
+}
+
+/* The time and Copy stand beside a message that is pointed at. */
+.chat-tools {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.chat-row:hover > .chat-tools,
+.chat-tools:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .chat-tools {
+    display: none;
   }
 
-  li:hover > div > div > .chat-tool,
-  li:hover > div > .chat-tool,
-  .chat-tool:focus-visible {
+  .chat-tools[data-keep] {
+    display: flex;
     opacity: 1;
   }
 }

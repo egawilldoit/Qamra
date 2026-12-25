@@ -83,6 +83,8 @@ export function Composer({ item, input, placeholder, busy, stop, onSend }: {
     if (!box) return
     box.style.height = 'auto'
     box.style.height = `${Math.min(box.scrollHeight, 220)}px`
+    // Rounding alone must not bring up a scroll bar.
+    box.style.overflowY = box.scrollHeight > 220 ? 'auto' : 'hidden'
   }, [text])
   const send = () => {
     const wanted = text.trim()
@@ -104,7 +106,7 @@ export function Composer({ item, input, placeholder, busy, stop, onSend }: {
   return (
     <form
       onSubmit={submit}
-      className="flex items-end gap-2 rounded-panel border border-line bg-surface p-1.5 transition-colors duration-[160ms] ease-out focus-within:border-accent"
+      className="flex items-end gap-2 rounded-[29px] border border-line bg-bubble p-1.5 transition-colors duration-[160ms] ease-out focus-within:border-accent"
     >
       <label htmlFor={id} className="sr-only">
         {input.label}
@@ -118,14 +120,14 @@ export function Composer({ item, input, placeholder, busy, stop, onSend }: {
         placeholder={placeholder}
         onChange={(event) => change(event.target.value)}
         onKeyDown={key}
-        className="min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2.5 text-base text-ink outline-none placeholder:text-ink-soft"
+        className="min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3.5 py-2.5 text-base text-ink outline-none placeholder:text-ink-soft"
       />
       {stop ? (
-        <IconButton label="Stop" variant="danger" pending={stop.pending} onClick={stop.run}>
+        <IconButton label="Stop" variant="danger" className="rounded-full!" pending={stop.pending} onClick={stop.run}>
           <Square aria-hidden="true" className="size-4 fill-current" />
         </IconButton>
       ) : (
-        <IconButton label="Send" type="submit" variant="primary" pending={busy} disabled={!text.trim()}>
+        <IconButton label="Send" type="submit" variant="primary" className="rounded-full!" pending={busy} disabled={!text.trim()}>
           <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2} />
         </IconButton>
       )}
