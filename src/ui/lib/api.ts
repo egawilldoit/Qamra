@@ -72,14 +72,14 @@ export type ApiInit = {
   signal?: AbortSignal
 }
 
-export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+async function request(path: string, init: ApiInit, accept: string): Promise<{ response: Response; isJson: boolean }> {
   const method = (
     init.method ?? (init.body !== undefined ? 'POST' : 'GET')
   ).toUpperCase()
   const isWrite = method !== 'GET' && method !== 'HEAD'
 
   const headers = new Headers()
-  headers.set('Accept', 'application/json')
+  headers.set('Accept', accept)
   if (isWrite) headers.set('X-Qamra-Request', '1')
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
 
@@ -126,7 +126,25 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     }
     throw sessionExpiredError(401, requestId)
   }
+  return { response, isJson }
+}
 
+/** An answer that arrives while it is written. An error is still a normal JSON answer. */
+export async function openStream(path: string): Promise<ReadableStream<Uint8Array>> {
+  const { response, isJson } = await request(path, {}, 'text/event-stream')
+  if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
+    return response.body
+  }
+  await readJson(response, isJson)
+  throw new ApiRequestError(response.status, 'bad_response', 'Qamra sent an answer this page could not read. Try again.')
+}
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const { response, isJson } = await request(path, init, 'application/json')
+  return readJson<T>(response, isJson)
+}
+
+async function readJson<T>(response: Response, isJson: boolean): Promise<T> {
   if (response.status === 204 || response.status === 205) {
     return undefined as T
   }

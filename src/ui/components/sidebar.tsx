@@ -4,6 +4,7 @@ import { type ReactNode, useId, useState } from 'react'
 import type { ItemDto } from '../../shared/api'
 import { storeFlag, storedFlag } from '../lib/flags'
 import { formatElapsed, useNow } from '../lib/format'
+import { useBotBusy } from '../lib/bot-chat'
 import { useBots, useItems, useOverview, useProjects } from '../lib/queries'
 import { Face, MOOD_LABEL, botName, moodOf } from './face'
 import { StateGlyph } from './state-mark'
@@ -113,20 +114,21 @@ function ItemLink({ item, end }: { item: ItemDto; end?: ReactNode }) {
 function BotTile({ bot, slim }: { bot: ItemDto; slim: boolean }) {
   const active = useLocation().pathname === `/items/${bot.id}`
   const mood = moodOf(bot)
+  const busy = useBotBusy(bot.id)
   return (
     <li>
       <Link
         to="/items/$id"
         params={{ id: bot.id }}
         aria-current={active ? 'page' : undefined}
-        aria-label={`${botName(bot.title)}, ${MOOD_LABEL[mood]}`}
-        title={`${bot.title}: ${MOOD_LABEL[mood]}`}
+        aria-label={`${botName(bot.title)}, ${busy ? 'Answering you' : MOOD_LABEL[mood]}`}
+        title={`${bot.title}: ${busy ? 'Answering you' : MOOD_LABEL[mood]}`}
         className={`face-host flex flex-col items-center gap-1 rounded-control no-underline transition-colors duration-[160ms] ease-out ${rowTone(active)} ${slim ? 'min-h-11 justify-center' : 'h-full px-1 pb-1.5 pt-2'}`}
       >
-        <Face name={bot.title} mood={mood} size={slim ? 28 : 38} />
+        <Face name={bot.title} mood={mood} size={slim ? 28 : 38} busy={busy} />
         {slim ? null : (
           <span className="line-clamp-2 w-full break-words text-center text-xs font-normal">
-            {mood === 'awake' ? botName(bot.title) : `${botName(bot.title)} (${mood === 'asleep' ? 'paused' : 'problem'})`}
+            {busy ? 'Answering…' : mood === 'awake' ? botName(bot.title) : `${botName(bot.title)} (${mood === 'asleep' ? 'paused' : 'problem'})`}
           </span>
         )}
       </Link>

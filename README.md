@@ -12,7 +12,7 @@ You can act from Qamra:
 | --- | --- |
 | EGA House | Create a task, change its status, plan it for today, start and stop the timer |
 | T3 Code | Start a thread, send a message, answer a question, settle a thread, stop a run |
-| Hermes | Ask a bot, run, pause and resume a job, deliver again, pause and resume a bot |
+| Hermes | Chat with a bot and watch it work, stop it, answer its questions, run, pause and resume a job, deliver again, pause and resume a bot |
 
 Every change starts with a button you press. The background sync uses a separate client that can only read. Qamra cannot approve T3 Code permission requests, create or archive bots, or delete anything at a source.
 
@@ -31,6 +31,7 @@ Browser ── Cloudflare Access ── Worker ── D1
 - One Worker serves the API and the static files. It verifies the signed Access token on **every** request, static files included. A missing setting denies everyone.
 - A cron trigger claims at most five due scopes per minute with a lease, reads them, and commits items, history and the cursor in one guarded D1 transaction. Lists never call a source. Opening a task or a thread reads that one item live.
 - Each source has a fixed list of read operations and a separate one of actions. Any other tool name is refused before a request is made. An action's client gets only the operations it needs.
+- A bot's answer streams from Hermes through the gateway and the Worker to the page, which resumes after the last event if the connection drops. Hermes keeps the conversation. A permission can be given once or refused, never for longer.
 - Every write that a source can deduplicate carries an ID that a retry reuses. If no confirmation arrives, Qamra says so and does not claim that nothing happened.
 - A partial read never retires a row. Counts read "at least" when a contributing scope is stale, partial or missing.
 - Hermes reports execution and delivery separately, and so does Qamra. A T3 run counts as completed only when T3 Code says so.
@@ -94,7 +95,7 @@ Run `t3 mcp url` on the machine that runs T3 Code and set the result as `T3_MCP_
 
 ### Hermes gateway
 
-`gateway/hermes_gateway.py` listens on loopback only. It publishes four read tools and seven actions, and refuses to start if its policy file grants the admin tier. Set `allowed_tiers` to `["read"]` to turn the actions off.
+`gateway/hermes_gateway.py` listens on loopback only. It publishes four read tools and seven actions, and live conversations under `/chat`. Only conversations that started in Qamra can be read there. A bot with a run budget cannot be used in live chat, because only the bridge's own runs enforce it. The gateway refuses to start if its policy file grants the admin tier. Set `allowed_tiers` to `["read"]` to turn the actions off.
 
 1. Write a policy file from `gateway/policy.example.json` that names the bots Qamra may use. `allowed_models` and `allowed_destinations` limit what jobs may run with and deliver to.
 2. Write a random token to a file that only you can read.

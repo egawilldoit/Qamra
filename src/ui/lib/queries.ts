@@ -11,6 +11,7 @@ import {
 import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ActivityDto,
+  BotChatDto,
   ConnectionDto,
   ContentDto,
   CreateDto,
@@ -529,7 +530,7 @@ export function useAssignItemProject() {
 function followAction(client: QueryClient): void {
   const refresh = () =>
     void client.invalidateQueries({
-      predicate: ({ queryKey: [name] }) => name !== 'settings' && name !== 'question' && name !== 'content',
+      predicate: ({ queryKey: [name] }) => name !== 'settings' && name !== 'bot-chat' && name !== 'question' && name !== 'content',
     })
   setTimeout(refresh, 2_500)
   setTimeout(refresh, 8_000)
@@ -553,8 +554,6 @@ export type ChatEntry = {
   text: string
   at: number
   status: 'sending' | 'sent' | 'failed'
-  reply: string | null
-  repliedAt: number | null
   error?: unknown
 }
 const chatKey = (id: string) => ['chat', id] as const
@@ -577,11 +576,11 @@ export function useChatSend(id: string) {
     onMutate: ({ text, requestId }) => {
       client.setQueryData<ChatEntry[]>(chatKey(id), (all = []) => [
         ...all.filter((entry) => entry.requestId !== requestId),
-        { requestId, text, at: Date.now(), status: 'sending', reply: null, repliedAt: null },
+        { requestId, text, at: Date.now(), status: 'sending' },
       ])
     },
-    onSuccess: ({ reply }, { requestId }) => {
-      change(requestId, { status: 'sent', reply, repliedAt: reply ? Date.now() : null })
+    onSuccess: (_, { requestId }) => {
+      change(requestId, { status: 'sent' })
       followAction(client)
     },
     onError: (error, { requestId }) => change(requestId, { status: 'failed', error }),
@@ -601,6 +600,23 @@ export function useContent(id: string, version: number, { enabled = true, live =
     staleTime: 60_000,
     gcTime: 60_000,
     placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
+  })
+}
+
+/** The conversation Hermes keeps. An empty ID asks for the latest one. */
+export function useBotChat(id: string, conversation: string) {
+  const expired = useSessionExpired()
+  return useQuery({
+    queryKey: ['bot-chat', id, conversation],
+    queryFn: ({ signal }) =>
+      api<BotChatDto>(
+        `/api/items/${encodeURIComponent(id)}/chat${conversation ? `?conversation=${encodeURIComponent(conversation)}` : ''}`,
+        { signal },
+      ),
+    enabled: !expired,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    gcTime: 5 * 60_000,
   })
 }
 

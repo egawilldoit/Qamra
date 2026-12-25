@@ -218,6 +218,21 @@ body[data-scroll-locked] {
   animation: face-blink 320ms ease-out;
 }
 
+/* A bot that is working looks around. */
+.face-busy .face-eyes {
+  animation: face-look 2.4s ease-in-out infinite;
+}
+
+@keyframes face-look {
+  0%,
+  100% {
+    transform: translateX(-2px);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+}
+
 @keyframes face-blink {
   50% {
     transform: scaleY(0.12);

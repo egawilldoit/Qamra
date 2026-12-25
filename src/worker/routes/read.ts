@@ -21,6 +21,7 @@ import type {
   TodayDto,
 } from '../../shared/api'
 import { type Env, endpointFor } from '../env'
+import { followRun, readChat } from '../chat'
 import { notFound } from '../errors'
 import {
   ATTENTION_SCOPES,
@@ -43,7 +44,18 @@ import {
   readPlan,
   unitCounts,
 } from '../queries'
-import { type AppEnv, activityQuery, itemQuery, outcomeQuery, readId, readQuery, todayQuery } from './input'
+import {
+  type AppEnv,
+  activityQuery,
+  chatQuery,
+  eventsQuery,
+  itemQuery,
+  outcomeQuery,
+  readId,
+  readQuery,
+  readRun,
+  todayQuery,
+} from './input'
 
 type Units = Partial<Record<ItemKind, number>>
 type Totals = { units: Units; attention: number; running: number }
@@ -236,6 +248,14 @@ readRoutes.get('/items/:id', async (c) => {
 })
 
 readRoutes.get('/items/:id/content', async (c) => c.json({ content: await getContent(c.env, readId(c)) }))
+
+readRoutes.get('/items/:id/chat', async (c) =>
+  c.json(await readChat(c.env, readId(c), readQuery(c, chatQuery).conversation)),
+)
+
+readRoutes.get('/items/:id/chat/runs/:run/events', async (c) =>
+  followRun(c.env, readId(c), readRun(c), readQuery(c, eventsQuery).after),
+)
 
 readRoutes.get('/items/:id/question', async (c) => c.json({ question: await getQuestion(c.env, readId(c)) }))
 

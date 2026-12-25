@@ -66,12 +66,12 @@ const EYES: Record<Mood, ReactNode> = {
 }
 
 /** Known bots take turns, so eight of them never look alike. */
-export function Face({ name, mood, size = 36 }: { name: string; mood: Mood; size?: number }) {
+export function Face({ name, mood, size = 36, busy = false }: { name: string; mood: Mood; size?: number; busy?: boolean }) {
   const names = useBots().map((bot) => bot.title).sort()
   const place = names.indexOf(name)
   const body = BODIES[(place >= 0 ? place : hash(name)) % BODIES.length]
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" focusable="false" className="face shrink-0">
+    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" focusable="false" className={busy ? 'face face-busy shrink-0' : 'face shrink-0'}>
       <g
         fill={body?.color}
         stroke={body?.color}

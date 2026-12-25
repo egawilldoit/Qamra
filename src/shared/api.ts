@@ -255,6 +255,35 @@ export type ContentDto = {
   /** Opens the item in the source's web app. */
   link: string | null
 }
+/** One bot conversation, read live from Hermes and never stored. */
+export type BotChatDto = {
+  /** The one shown. Null until the first message. */
+  conversation: string | null
+  /** Newest first. Only conversations that started in Qamra. */
+  conversations: { id: string; title: string | null; at: number }[]
+  /** Oldest first. */
+  messages: { mine: boolean; text: string; at: number | null; cut: boolean }[]
+  running: { runId: string; conversation: string; text: string; at: number } | null
+}
+export type ChatAsk = {
+  kind: 'approval' | 'clarify'
+  promptId: string
+  generation: number
+  text: string
+  command: string
+  choices: string[]
+}
+/** What a run sends while it works, as Server-Sent Events with a number each. */
+export type ChatEvent =
+  | { type: 'text'; text: string }
+  | { type: 'step'; id: string; tool: string; detail: string }
+  | { type: 'step-end'; id: string; tool: string; failed: boolean }
+  | ({ type: 'ask' } & ChatAsk)
+  | { type: 'asked' }
+  | { type: 'queued' }
+  | { type: 'end'; status: 'completed' | 'failed' | 'cancelled' | 'interrupted'; text: string; error: string }
+/** An approval is answered with `once` or `deny`. */
+export type ChatAnswerDto = Pick<ChatAsk, 'kind' | 'promptId' | 'generation'> & { answer: string }
 export type CreateDto = {
   kind: 'task' | 'thread'
   /** Project link ID. It names the project at the source. */
@@ -276,6 +305,11 @@ export type CreateDto = {
  * GET    /api/items/:id/question           { question: QuestionDto | null }   read live from T3 Code
  * GET    /api/items/:id/content            { content: ContentDto | null }   read live from the source
  * POST   /api/items/:id/answer             { requestId, answers }
+ * GET    /api/items/:id/chat?conversation=  BotChatDto   (bots only, read live)
+ * POST   /api/items/:id/chat               { conversation, text, requestId } -> 202 { runId }
+ * GET    /api/items/:id/chat/runs/:run/events?after=   text/event-stream of ChatEvent
+ * POST   /api/items/:id/chat/runs/:run/stop
+ * POST   /api/items/:id/chat/runs/:run/respond   ChatAnswerDto
  * POST   /api/create                       CreateDto
  * GET    /api/today?date=YYYY-MM-DD        TodayDto
  * GET    /api/projects                     ProjectsDto

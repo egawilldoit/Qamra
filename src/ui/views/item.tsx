@@ -5,6 +5,7 @@ import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../d
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
 import { ItemActions } from '../components/actions'
 import { IconButton, Select } from '../components/button'
+import { BotChat } from '../components/bot-chat'
 import { Chat } from '../components/chat'
 import { Face, moodOf } from '../components/face'
 import { Markdown } from '../components/markdown'
@@ -267,7 +268,11 @@ function Detail({ detail }: { detail: ItemDetailDto }) {
             <summary className="min-h-11 py-3 text-sm font-medium">Details</summary>
             <Facts detail={detail} zone={zone} />
           </details>
-          <Chat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
+          {item.kind === 'bot' ? (
+            <BotChat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
+          ) : (
+            <Chat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
+          )}
           {detail.asksQuestion ? <ItemActions key={`${item.id}:ask`} detail={detail} chat /> : null}
         </>
       ) : (

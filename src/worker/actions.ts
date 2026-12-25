@@ -22,7 +22,7 @@ type TargetRow = ItemRow & { capabilities: string; planning_zone: string; timer_
 
 const LABEL = (provider: Provider) => CONNECTORS[provider].label
 
-async function loadTarget(env: Env, id: string): Promise<TargetRow> {
+export async function loadTarget(env: Env, id: string): Promise<TargetRow> {
   const row = await env.DB.prepare(
     `SELECT i.*, c.capabilities, s.planning_zone,
        (SELECT d.timer_task_key FROM plan_days d WHERE d.connection_id = i.connection_id AND d.timer_known = 1

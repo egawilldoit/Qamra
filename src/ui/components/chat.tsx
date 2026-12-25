@@ -1,18 +1,17 @@
-import { ArrowUp, ExternalLink } from 'lucide-react'
+import { ArrowUp, ExternalLink, Square } from 'lucide-react'
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { SOURCE_LABEL } from '../../domain/labels'
 import type { ActionDto, ContentDto, ItemDto } from '../../shared/api'
 import { formatAge, formatInstant, useNow } from '../lib/format'
 import { type ChatEntry, useChat, useChatSend, useContent } from '../lib/queries'
 import { Button, IconButton } from './button'
-import { Face, moodOf } from './face'
 import { Markdown } from './markdown'
 import { ErrorState, SkeletonRows, describeError } from './states'
 
 /** Unsent text survives a look at another item. It stays in memory only. */
 const drafts = new Map<string, string>()
 
-function Bubble({ mine, from, at, zone, children }: {
+export function Bubble({ mine, from, at, zone, children }: {
   mine: boolean
   from: string
   at: number | null
@@ -46,11 +45,7 @@ function Entry({ item, entry, zone, onRetry }: { item: ItemDto; entry: ChatEntry
       <Bubble mine from="You" at={entry.at} zone={zone}>
         <p className="whitespace-pre-wrap break-words text-base">{entry.text}</p>
       </Bubble>
-      {entry.reply ? (
-        <Bubble mine={false} from={item.title} at={entry.repliedAt} zone={zone}>
-          <Markdown text={entry.reply} />
-        </Bubble>
-      ) : entry.status === 'failed' ? (
+      {entry.status === 'failed' ? (
         <li role="alert" className="flex flex-wrap items-center justify-end gap-3 text-sm text-danger">
           {describeError(entry.error)}
           <Button variant="quiet" size="sm" onClick={onRetry}>
@@ -58,22 +53,21 @@ function Entry({ item, entry, zone, onRetry }: { item: ItemDto; entry: ChatEntry
           </Button>
         </li>
       ) : (
-        <li role="status" className={item.kind === 'bot' ? 'text-sm text-ink-soft' : 'text-right text-sm text-ink-soft'}>
-          {entry.status === 'sent'
-            ? `${SOURCE_LABEL[item.source]} accepted this.`
-            : item.kind === 'bot'
-              ? 'Waiting for the bot, up to 40 seconds.'
-              : 'Sending.'}
+        <li role="status" className="text-right text-sm text-ink-soft">
+          {entry.status === 'sent' ? `${SOURCE_LABEL[item.source]} accepted this.` : 'Sending.'}
         </li>
       )}
     </>
   )
 }
 
-function Composer({ item, input, busy, onSend }: {
+export function Composer({ item, input, placeholder, busy, stop, onSend }: {
   item: ItemDto
   input: NonNullable<ActionDto['input']>
+  placeholder: string
   busy: boolean
+  /** Replaces Send while an answer can be stopped. */
+  stop?: { pending: boolean; run: () => void } | null
   onSend: (text: string) => void
 }) {
   const id = useId()
@@ -121,23 +115,28 @@ function Composer({ item, input, busy, onSend }: {
         rows={1}
         value={text}
         maxLength={input.maxLength}
-        placeholder={item.kind === 'bot' ? 'Ask this bot' : 'Message the agent'}
+        placeholder={placeholder}
         onChange={(event) => change(event.target.value)}
         onKeyDown={key}
         className="min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2.5 text-base text-ink outline-none placeholder:text-ink-soft"
       />
-      <IconButton label="Send" type="submit" variant="primary" pending={busy} disabled={!text.trim()}>
-        <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2} />
-      </IconButton>
+      {stop ? (
+        <IconButton label="Stop" variant="danger" pending={stop.pending} onClick={stop.run}>
+          <Square aria-hidden="true" className="size-4 fill-current" />
+        </IconButton>
+      ) : (
+        <IconButton label="Send" type="submit" variant="primary" pending={busy} disabled={!text.trim()}>
+          <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2} />
+        </IconButton>
+      )}
     </form>
   )
 }
 
-/** One conversation: what the source holds, then what was sent from here. */
+/** One agent thread: what the source holds, then what was sent from here. Bots have `BotChat`. */
 export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto | undefined; zone: string }) {
-  const thread = item.kind === 'thread'
-  const live = thread && item.state === 'running'
-  const query = useContent(item.id, item.sourceUpdatedAt ?? 0, { enabled: thread, live })
+  const live = item.state === 'running'
+  const query = useContent(item.id, item.sourceUpdatedAt ?? 0, { live })
   const content = query.data?.content ?? null
   const messages = content?.messages ?? []
   const entries = useChat(item.id).filter((entry) => !arrived(entry, messages))
@@ -145,7 +144,7 @@ export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto 
   const end = useRef<HTMLDivElement | null>(null)
   const seen = useRef(0)
 
-  const total = messages.length + entries.reduce((sum, entry) => sum + (entry.reply ? 2 : 1), 0)
+  const total = messages.length + entries.length
   useEffect(() => {
     if (total === 0) return
     const first = seen.current === 0
@@ -162,7 +161,7 @@ export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto 
   return (
     <section aria-label="Conversation" className="flex flex-1 flex-col bg-inherit">
       <div className="flex-1 pb-6">
-        {thread && content?.link ? (
+        {content?.link ? (
           <p className="flex flex-wrap items-center justify-between gap-x-4 pb-2 text-sm text-ink-soft">
             <span>{content.facts.map((fact) => `${fact.label}: ${fact.value}`).join(', ')}</span>
             <a
@@ -176,19 +175,10 @@ export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto 
             </a>
           </p>
         ) : null}
-        {thread && query.isPending ? <SkeletonRows rows={4} /> : null}
-        {thread && query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : null}
-        {empty && !(thread && !query.isSuccess) ? (
-          <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-ink-soft">
-            {thread ? null : <Face name={item.title} mood={moodOf(item)} size={72} />}
-            <p className="max-w-[40ch]">
-              {thread
-                ? 'No messages yet.'
-                : action
-                  ? 'Answers stay here until you reload Qamra. Hermes does not share older chats.'
-                  : 'This bot cannot be asked now.'}
-            </p>
-          </div>
+        {query.isPending ? <SkeletonRows rows={4} /> : null}
+        {query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : null}
+        {empty && query.isSuccess ? (
+          <p className="py-10 text-center text-sm text-ink-soft">No messages yet.</p>
         ) : null}
         <ol className="space-y-5">
           {messages.map((message, index) => (
@@ -219,6 +209,7 @@ export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto 
           <Composer
             item={item}
             input={action.input}
+            placeholder="Message the agent"
             busy={entries.some((entry) => entry.status === 'sending')}
             onSend={(text) => submit(text)}
           />
