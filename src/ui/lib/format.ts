@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { CountDto } from '../../shared/api'
 import { KIND_LABEL } from '../../domain/labels'
+import { localDate } from '../../domain/time'
 import { ITEM_KINDS, type ItemKind } from '../../domain/types'
 
 export function formatAge(
@@ -180,4 +181,23 @@ export function errorText(code: string): string {
   return (
     ERROR_TEXT[code] ?? 'The source reported an error. Try again or check the connection.'
   )
+}
+
+/** The hour and minute, for a message under its day. */
+export function formatClock(ms: number, zone: string): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(ms)
+}
+
+export function formatDay(ms: number, zone: string, now: number): string {
+  const day = localDate(ms, zone)
+  if (day === localDate(now, zone)) return 'Today'
+  if (day === localDate(now - 86_400_000, zone)) return 'Yesterday'
+  const sameYear = day.slice(0, 4) === localDate(now, zone).slice(0, 4)
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  }).format(ms)
 }

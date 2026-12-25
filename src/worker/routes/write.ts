@@ -10,7 +10,7 @@ import {
 } from '../../db/rows'
 import { connect, connectError, disconnect, purge, requestRefresh } from '../connections'
 import { answer, create, runAction, syncAfterAction } from '../actions'
-import { respondToRun, sendChat, stopRun } from '../chat'
+import { respondInChat, sendChat, stopChat } from '../chat'
 import { ApiError, conflict, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
 import { remapItems } from '../sync/projects'
@@ -28,9 +28,9 @@ import {
   readId,
   readPosition,
   readProvider,
-  readRun,
   respondBody,
   runItemAction,
+  stopBody,
   updateProject,
 } from './input'
 import { linkDto, projectDto, settingsDto } from './read'
@@ -204,13 +204,13 @@ writeRoutes.post('/items/:id/chat', async (c) =>
   c.json(await sendChat(c.env, readId(c), await readBody(c, chatBody, ACTION_BYTES)), 202),
 )
 
-writeRoutes.post('/items/:id/chat/runs/:run/stop', async (c) => {
-  await stopRun(c.env, readId(c), readRun(c))
+writeRoutes.post('/items/:id/chat/stop', async (c) => {
+  await stopChat(c.env, readId(c), await readBody(c, stopBody, ACTION_BYTES))
   return c.json({ ok: true })
 })
 
-writeRoutes.post('/items/:id/chat/runs/:run/respond', async (c) => {
-  await respondToRun(c.env, readId(c), readRun(c), await readBody(c, respondBody, ACTION_BYTES))
+writeRoutes.post('/items/:id/chat/respond', async (c) => {
+  await respondInChat(c.env, readId(c), await readBody(c, respondBody, ACTION_BYTES))
   return c.json({ ok: true })
 })
 

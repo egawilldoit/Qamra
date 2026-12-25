@@ -1,29 +1,29 @@
 import { useMutation } from '@tanstack/react-query'
-import { Check, CircleAlert, Copy, LoaderCircle, SquarePen } from 'lucide-react'
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
-import type { ActionDto, ChatAsk, ItemDto } from '../../shared/api'
+import { ArrowDown, CalendarClock, Check, ChevronDown, CircleAlert, Copy, History, LoaderCircle, SquarePen } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { ActionDto, ChatAsk, ChatMessage, ChatStep, ChatSummary, ItemDto, LiveTurn } from '../../shared/api'
 import {
-  type ChatPart,
-  type ChatTurn,
+  type Pending,
   answerBot,
-  isLive,
-  joinRun,
+  chooseChat,
+  dropPending,
+  loadOlder,
+  newChatId,
+  reconnect,
+  sameText,
   sendToBot,
   stopBot,
-  useTurns,
+  useBotChat,
+  watchChat,
 } from '../lib/bot-chat'
-import { formatElapsed, formatInstant, useNow } from '../lib/format'
-import { useBotChat } from '../lib/queries'
-import { Button, IconButton, Select, TextArea } from './button'
-import { Bubble, Composer } from './chat'
-import { Face, moodOf } from './face'
+import { formatClock, formatDay, formatElapsed, formatInstant, useNow } from '../lib/format'
+import { Button, IconButton, TextArea } from './button'
+import { Composer } from './chat'
+import { Face, botName, moodOf } from './face'
 import { useAnnounce } from './live-region'
 import { Markdown } from './markdown'
 import { ErrorState, SkeletonRows, describeError } from './states'
-
-/** The conversation chosen for each bot, kept while the page is open. Empty means the latest. */
-const chosenChats = new Map<string, string>()
-const newChat = () => `qamra-${crypto.randomUUID()}`
 
 const TOOLS: Record<string, string> = {
   terminal: 'Running a command',
@@ -53,13 +53,13 @@ function toolLabel(tool: string): string {
   return `Using ${tool.replace(/^mcp_+/, '').replace(/_+/g, ' ')}`
 }
 
-function Step({ part, live }: { part: Extract<ChatPart, { kind: 'step' }>; live: boolean }) {
-  const Icon = part.state === 'failed' ? CircleAlert : part.state === 'running' && live ? LoaderCircle : Check
+function Step({ part }: { part: Extract<ChatStep, { kind: 'step' }> }) {
+  const Icon = part.state === 'failed' ? CircleAlert : part.state === 'running' ? LoaderCircle : Check
   return (
     <span className="flex min-w-0 items-start gap-2 text-sm text-ink-soft">
       <Icon
         aria-hidden="true"
-        className={`mt-0.5 size-4 shrink-0 ${part.state === 'failed' ? 'text-warn' : Icon === LoaderCircle ? 'animate-spin text-accent' : ''}`}
+        className={`mt-0.5 size-4 shrink-0 ${part.state === 'failed' ? 'text-warn' : part.state === 'running' ? 'animate-spin text-accent' : ''}`}
       />
       <span className="min-w-0 flex-1">
         <span className="text-ink">{toolLabel(part.tool)}</span>
@@ -70,45 +70,31 @@ function Step({ part, live }: { part: Extract<ChatPart, { kind: 'step' }>; live:
   )
 }
 
-/** While it works, the last step stays in view. Everything else opens on request. */
-function Steps({ turn }: { turn: ChatTurn }) {
-  const live = isLive(turn)
-  const { parts } = turn
+/** What the bot did, in one line that opens. */
+function Steps({ parts }: { parts: ChatStep[] }) {
   const count = parts.filter((part) => part.kind === 'step').length
-  if (count === 0) return null
-  const last = parts.findLast((part) => part.kind === 'step')
-  const lastNote = parts.findLast((part) => part.kind === 'note')
+  if (parts.length === 0) return null
   return (
-    <div className="mb-3">
-      {live && lastNote && !turn.reply ? (
-        <div className="mb-3">
-          <Markdown text={lastNote.text} />
-        </div>
-      ) : null}
-      {live && last?.kind === 'step' && !turn.reply ? <Step part={last} live /> : null}
-      <details>
-        <summary className="min-h-11 py-3 text-sm text-ink-soft">
-          {count === 1 ? '1 step' : `${count} steps`}
-        </summary>
-        <ol className="space-y-3 border-l border-line pb-1 pl-3">
-          {parts.map((part, index) => (
-            <li key={index}>
-              {part.kind === 'step' ? <Step part={part} live={live} /> : <Markdown text={part.text} />}
-            </li>
-          ))}
-        </ol>
-      </details>
-    </div>
+    <details>
+      <summary className="py-1.5 text-sm text-ink-soft">
+        {count === 0 ? 'Notes' : count === 1 ? '1 step' : `${count} steps`}
+      </summary>
+      <ol className="mb-2 mt-1 space-y-3 border-l border-line pl-3">
+        {parts.map((part, index) => (
+          <li key={index}>{part.kind === 'step' ? <Step part={part} /> : <Markdown text={part.text} />}</li>
+        ))}
+      </ol>
+    </details>
   )
 }
 
 /** The bot waits. It asks for a permission or for an answer. */
-function Ask({ id, runId, ask }: { id: string; runId: string; ask: ChatAsk }) {
+function Ask({ id, ask }: { id: string; ask: ChatAsk }) {
   const field = useId()
   const [text, setText] = useState('')
   const answer = useMutation({
     mutationFn: (value: string) =>
-      answerBot(id, runId, { kind: ask.kind, promptId: ask.promptId, generation: ask.generation, answer: value }),
+      answerBot(id, { kind: ask.kind, promptId: ask.promptId, generation: ask.generation, answer: value }),
   })
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -116,7 +102,7 @@ function Ask({ id, runId, ask }: { id: string; runId: string; ask: ChatAsk }) {
   }
   if (answer.isSuccess) return <p role="status" className="text-sm text-ink-soft">Answer sent.</p>
   return (
-    <section aria-label="The bot needs you" className="my-3 space-y-3 rounded-panel border border-warn p-3.5">
+    <section aria-label="The bot needs you" className="mt-3 space-y-3 rounded-control border border-warn bg-ground p-3.5">
       <p className="whitespace-pre-wrap break-words font-medium">
         {ask.text || (ask.kind === 'approval' ? 'The bot asks for permission.' : 'The bot has a question.')}
       </p>
@@ -171,192 +157,405 @@ function CopyButton({ text }: { text: string }) {
       },
       () => undefined,
     )
+  const label = copied ? 'Copied' : 'Copy answer'
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy answer'} onClick={() => void copy()} className="-ml-3">
-      {copied ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
-    </IconButton>
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={() => void copy()}
+      className="chat-tool inline-flex size-7 items-center justify-center rounded-chip text-ink-soft hover:bg-line/35 hover:text-ink"
+    >
+      {copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
+    </button>
   )
 }
 
-function Progress({ turn }: { turn: ChatTurn }) {
+const MINE = 'max-w-[85%] rounded-[18px] rounded-br-[6px] bg-accent-soft px-3.5 py-2'
+const THEIRS = 'min-w-0 max-w-full rounded-[18px] rounded-bl-[6px] border border-line bg-surface px-3.5 py-2.5'
+
+function Mine({ text, foot }: { text: string; foot?: ReactNode }) {
+  return (
+    <li className="chat-line flex flex-col items-end">
+      <div className={MINE}>
+        <span className="sr-only">You: </span>
+        <p className="whitespace-pre-wrap break-words text-base">{text}</p>
+      </div>
+      {foot}
+    </li>
+  )
+}
+
+function Theirs({ item, face, busy = false, children, foot }: {
+  item: ItemDto
+  /** Only the last bubble of a group carries the face. */
+  face: boolean
+  busy?: boolean
+  children: ReactNode
+  foot?: ReactNode
+}) {
+  return (
+    <li className="chat-line grid grid-cols-[28px_minmax(0,1fr)] gap-x-2">
+      <div className="flex items-end">{face ? <Face name={item.title} mood={moodOf(item)} size={28} busy={busy} /> : null}</div>
+      <div className="flex min-w-0 max-w-[72ch] flex-col items-start">
+        <div className={THEIRS}>
+          <span className="sr-only">{botName(item.title)}: </span>
+          {children}
+        </div>
+      </div>
+      {foot ? <div className="col-start-2">{foot}</div> : null}
+    </li>
+  )
+}
+
+function Time({ at, zone }: { at: number; zone: string }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} title={formatInstant(at, zone)} className="text-xs tabular-nums text-ink-soft">
+      {formatClock(at, zone)}
+    </time>
+  )
+}
+
+/** A scheduled job reported here. It is long and seldom urgent, so it opens on request. */
+function Report({ message, zone }: { message: ChatMessage; zone: string }) {
+  const [open, setOpen] = useState(false)
+  const body = useId()
+  return (
+    <li className="ml-9 max-w-[72ch] rounded-panel border border-line">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={body}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-11 w-full items-center gap-2.5 rounded-panel px-3 py-2 text-left text-sm hover:bg-line/35"
+      >
+        <CalendarClock aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.75} />
+        <span className="min-w-0 flex-1 truncate font-medium">{message.job}</span>
+        <Time at={message.at} zone={zone} />
+        <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-ink-soft transition-transform duration-[160ms] ease-out ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <div id={body} hidden={!open} className="border-t border-line px-3.5 py-3">
+        {open ? <Markdown text={message.text} /> : null}
+        <div className="mt-1">
+          <CopyButton text={message.text} />
+        </div>
+      </div>
+    </li>
+  )
+}
+
+function Message({ item, message, last, zone }: { item: ItemDto; message: ChatMessage; last: boolean; zone: string }) {
+  const time = <Time at={message.at} zone={zone} />
+  if (message.mine) return <Mine text={message.text} foot={last ? <div className="mt-1">{time}</div> : null} />
+  return (
+    <Theirs
+      item={item}
+      face={last}
+      foot={
+        <div className="flex min-h-7 items-center gap-1.5">
+          {last ? time : null}
+          {message.text ? <CopyButton text={message.text} /> : null}
+        </div>
+      }
+    >
+      <Steps parts={message.steps} />
+      {message.text ? <Markdown text={message.text} /> : <p className="text-sm text-ink-soft">No final answer.</p>}
+      {message.cut ? <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in Hermes.</p> : null}
+    </Theirs>
+  )
+}
+
+function Progress({ turn, stopping }: { turn: LiveTurn; stopping: boolean }) {
   const now = useNow(1_000)
-  const word = turn.stopping
+  const last = turn.parts.at(-1)
+  const word = stopping
     ? 'Stopping'
     : turn.ask
       ? 'Waiting for you'
-      : turn.phase === 'sending'
-        ? 'Sending'
-        : turn.phase === 'queued'
-          ? 'Waiting for its turn'
-          : turn.reply
-            ? 'Writing'
-            : turn.parts.length > 0
-              ? 'Working'
-              : 'Thinking'
+      : turn.reply
+        ? 'Writing'
+        : last?.kind === 'step' && last.state === 'running'
+          ? toolLabel(last.tool)
+          : turn.parts.length > 0
+            ? 'Working'
+            : 'Thinking'
   return (
-    <p className="mt-2 text-sm text-ink-soft">
-      {word}, <span className="tabular-nums">{formatElapsed(now - turn.at)}</span>
+    <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
+      <span className="truncate">{word}</span>
+      <span className="tabular-nums">{formatElapsed(Math.max(0, now - turn.at))}</span>
     </p>
   )
 }
 
-function Turn({ item, turn, zone, onRetry }: { item: ItemDto; turn: ChatTurn; zone: string; onRetry: () => void }) {
-  const live = isLive(turn)
+function Running({ item, turn, stopping }: { item: ItemDto; turn: LiveTurn; stopping: boolean }) {
+  const note = turn.reply ? undefined : turn.parts.findLast((part) => part.kind === 'note')
+  const step = turn.reply ? undefined : turn.parts.findLast((part) => part.kind === 'step')
   return (
-    <>
-      <Bubble mine from="You" at={turn.at} zone={zone}>
-        <p className="whitespace-pre-wrap break-words text-base">{turn.text}</p>
-      </Bubble>
-      <li className="flex items-start gap-3">
-        <Face name={item.title} mood={moodOf(item)} size={28} busy={live} />
-        <div className="min-w-0 max-w-[72ch] flex-1">
-          <span className="sr-only">{item.title}: </span>
-          <Steps turn={turn} />
-          {turn.reply ? <Markdown text={turn.reply} /> : null}
-          {turn.ask && turn.runId ? <Ask key={turn.ask.promptId} id={item.id} runId={turn.runId} ask={turn.ask} /> : null}
-          {live ? <Progress turn={turn} /> : null}
-          {live && turn.error ? <p role="alert" className="text-sm text-danger">{describeError(turn.error)}</p> : null}
-          {turn.phase === 'stopped' ? <p className="mt-2 text-sm text-ink-soft">You stopped this answer.</p> : null}
-          {turn.phase === 'done' && !turn.reply ? (
-            <p className="text-sm text-ink-soft">The bot finished without a text answer.</p>
-          ) : null}
-          {turn.phase === 'failed' ? (
-            <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">
-              {describeError(turn.error)}
-              <Button variant="quiet" size="sm" onClick={onRetry}>
-                Try again
-              </Button>
-            </p>
-          ) : null}
-          {!live && turn.reply ? <CopyButton text={turn.reply} /> : null}
-        </div>
-      </li>
-    </>
+    <Theirs item={item} face busy foot={<Progress turn={turn} stopping={stopping} />}>
+      <Steps parts={turn.parts} />
+      {note?.kind === 'note' ? <Markdown text={note.text} /> : null}
+      {step?.kind === 'step' && step.state === 'running' ? <div className="mt-1"><Step part={step} /></div> : null}
+      {turn.reply ? <Markdown text={turn.reply} /> : null}
+      {turn.parts.length === 0 && !turn.reply && !turn.ask ? (
+        <span aria-hidden="true" className="chat-dots">
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : null}
+      {turn.ask ? <Ask key={turn.ask.promptId} id={item.id} ask={turn.ask} /> : null}
+    </Theirs>
   )
 }
 
-/** A lasting conversation with one bot. The answer appears while the bot writes it. */
-export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionDto | undefined; zone: string }) {
-  const [chosen, setChosen] = useState(() => chosenChats.get(item.id) ?? '')
-  const choose = (next: string) => {
-    chosenChats.set(item.id, next)
-    setChosen(next)
+function Waiting({ id, entry }: { id: string; entry: Pending }) {
+  return (
+    <Mine
+      text={entry.text}
+      foot={
+        entry.error ? (
+          <div role="alert" className="mt-2 flex flex-wrap items-center justify-end gap-2 text-sm text-danger">
+            {describeError(entry.error)}
+            {/* The same key again, so Hermes does not run it twice if it did arrive. */}
+            <Button variant="quiet" size="sm" onClick={() => void sendToBot(id, entry.text, entry.key)}>
+              Try again
+            </Button>
+            <Button variant="quiet" size="sm" onClick={() => dropPending(id, entry.key)}>
+              Remove
+            </Button>
+          </div>
+        ) : (
+          <p role="status" className="mt-1 text-xs text-ink-soft">
+            {entry.submission ? 'Sent' : 'Sending'}
+          </p>
+        )
+      }
+    />
+  )
+}
+
+const chatTitle = (chat: ChatSummary) => (chat.main ? 'Main chat' : (chat.title ?? 'Untitled chat'))
+
+/** Which of the bot's chats is on screen. */
+export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
+  const { chosen, page, link } = useBotChat(item.id)
+  const chats = page?.chats ?? []
+  const current = chats.find((chat) => chat.id === (page?.conversation ?? chosen))
+  const row =
+    'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm outline-none data-[highlighted]:bg-line/45'
+  return (
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="-ml-1.5 inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-chip px-1.5 text-sm text-ink-soft hover:bg-line/35 hover:text-ink"
+        >
+          <span
+            aria-hidden="true"
+            className={`size-2 shrink-0 rounded-full ${link === 'live' ? 'bg-ok' : 'bg-warn'}`}
+          />
+          <span className="sr-only">{link === 'live' ? 'Live.' : 'Not connected.'} Chat: </span>
+          <span className="truncate">
+            {link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : current ? chatTitle(current) : chosen ? 'New chat' : 'Main chat'}
+          </span>
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          className="z-40 max-h-[min(28rem,70dvh)] w-[min(22rem,calc(100vw_-_1.5rem))] overflow-y-auto rounded-panel border border-line bg-surface p-1.5 text-ink shadow-overlay"
+        >
+          <DropdownMenu.Item className={row} onSelect={() => chooseChat(item.id, newChatId())}>
+            <SquarePen aria-hidden="true" className="size-4 shrink-0" />
+            New chat
+          </DropdownMenu.Item>
+          {chats.length > 0 ? <DropdownMenu.Separator className="my-1.5 h-px bg-line" /> : null}
+          {chats.map((chat) => (
+            <DropdownMenu.Item key={chat.id} className={row} onSelect={() => chooseChat(item.id, chat.main ? '' : chat.id)}>
+              <Check aria-hidden="true" className={`size-4 shrink-0 ${chat === current ? 'text-accent' : 'invisible'}`} />
+              <span className="min-w-0 flex-1 truncate">{chatTitle(chat)}</span>
+              <span className="shrink-0 text-xs text-ink-soft">{formatDay(chat.at, zone, Date.now())}</span>
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
+function scrollerOf(element: Element): Element {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    if (at !== document.body && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at
   }
-  const query = useBotChat(item.id, chosen)
-  const { data, dataUpdatedAt } = query
-  const current = chosen || data?.conversation || ''
-  const all = useTurns(item.id)
+  return document.scrollingElement ?? document.documentElement
+}
+
+const GROUP_MS = 5 * 60_000
+
+/** One bot chat, live from Hermes: what was said anywhere, and the answer while it is written. */
+export function BotChat({ item, action, zone }: { item: ItemDto; action: ActionDto | undefined; zone: string }) {
+  const { id } = item
+  const state = useBotChat(id)
+  const { page, turn, pending, ended } = state
+  const now = useNow(60_000)
   const announce = useAnnounce()
+  useEffect(() => watchChat(id), [id])
 
-  useEffect(() => {
-    if (data?.running) joinRun(item.id, data.running)
-  }, [data, item.id])
-
-  const turns = all.filter((turn, index) => {
-    if (turn.conversation !== current) return false
-    if (isLive(turn) || turn.runId === null) return true
-    // Hermes keeps what ended, but not why a run failed, so the last failure stays.
-    return turn.phase === 'failed' ? index === all.length - 1 : (turn.endedAt ?? 0) > dataUpdatedAt
-  })
-  // Hermes may already list a message whose answer is still drawn from the stream.
-  const first = turns.find((turn) => turn.runId !== null)
-  const stored = data?.messages ?? []
-  const cut = first
-    ? stored.findLastIndex((row) => row.mine && row.text.trim() === first.text.trim() && (row.at ?? 0) > first.at - 120_000)
-    : -1
-  const messages = cut === -1 ? stored : stored.slice(0, cut)
-
-  const running = all.find(isLive)
+  const running = turn !== null
   const wasRunning = useRef(false)
   useEffect(() => {
-    if (wasRunning.current && !running) announce('The bot finished')
-    wasRunning.current = running !== undefined
-  }, [running, announce])
+    if (wasRunning.current && !running) announce(`${botName(item.title)} finished`)
+    wasRunning.current = running
+  }, [running, announce, item.title])
 
+  // While an answer is live, the stored copy of the same exchange stays out.
+  const stored = page?.messages ?? []
+  const asked = turn?.text ? stored.findLastIndex((message) => sameText(message, turn)) : -1
+  const messages = turn ? stored.filter((message, index) => !message.open && index !== asked) : stored
+
+  const list = useRef<HTMLOListElement | null>(null)
   const end = useRef<HTMLDivElement | null>(null)
-  const seen = useRef('')
-  const last = turns.at(-1)
-  const progress = `${current}:${messages.length}:${turns.length}:${last?.parts.length ?? 0}:${last?.reply.length ?? 0}:${last?.ask?.promptId ?? ''}`
+  const stick = useRef(true)
+  const [away, setAway] = useState(false)
   useEffect(() => {
-    if (messages.length + turns.length === 0) return
-    const box = end.current?.getBoundingClientRect()
-    const fresh = seen.current.split(':', 3).join() !== progress.split(':', 3).join()
-    seen.current = progress
-    // Follow the words as they arrive, but let go once the reader scrolls up.
-    if (fresh || (box && box.top < window.innerHeight + 160)) end.current?.scrollIntoView({ block: 'end' })
-  }, [progress, messages.length, turns.length])
+    if (!end.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      stick.current = entry?.isIntersecting ?? true
+      setAway(!stick.current)
+    })
+    observer.observe(end.current)
+    return () => observer.disconnect()
+  }, [])
+  const toEnd = () => end.current?.scrollIntoView({ block: 'end' })
+  const conversation = page ? (page.conversation ?? 'none') : null
+  const shown = useRef<{ conversation: string | null; first: string | undefined; height: number }>({
+    conversation: null,
+    first: undefined,
+    height: 0,
+  })
+  const first = messages[0]?.id
+  useLayoutEffect(() => {
+    if (!list.current) return
+    const box = scrollerOf(list.current)
+    const before = shown.current
+    if (before.conversation !== conversation || stick.current) toEnd()
+    // Older messages went in above, so what was being read stays where it was.
+    else if (before.first !== first) box.scrollTop += box.scrollHeight - before.height
+    shown.current = { conversation, first, height: box.scrollHeight }
+  }, [conversation, first, messages.length, turn, pending, ended])
 
   const send = (text: string) => {
-    const conversation = current || newChat()
-    if (!current) choose(conversation)
-    void sendToBot(item.id, conversation, text)
+    stick.current = true
+    void sendToBot(id, text)
   }
-  const retry = (turn: ChatTurn) =>
-    // A run that failed needs a new ID. One that may never have arrived keeps its own.
-    void sendToBot(item.id, turn.conversation, turn.text, turn.runId === null ? turn.key : undefined)
-
-  const chats = data?.conversations ?? []
-  const listed = chats.some((chat) => chat.id === current)
-  const empty = messages.length === 0 && turns.length === 0
+  const waiting = pending.some((entry) => !entry.error)
+  const empty = messages.length === 0 && !turn && pending.length === 0
 
   return (
     <section aria-label="Conversation" className="flex flex-1 flex-col bg-inherit">
-      <div className="flex-1 pb-6">
-        {chats.length > 0 ? (
-          <div className="flex items-center gap-2 pb-5">
-            <Select aria-label="Chat" value={current} onChange={(event) => choose(event.target.value)}>
-              {listed ? null : <option value={current}>New chat</option>}
-              {chats.map((chat) => (
-                <option key={chat.id} value={chat.id}>
-                  {chat.title ?? 'Chat'}, {formatInstant(chat.at, zone)}
-                </option>
-              ))}
-            </Select>
-            <Button variant="quiet" size="sm" disabled={!listed && empty} onClick={() => choose(newChat())} className="shrink-0">
-              <SquarePen aria-hidden="true" className="size-4" />
-              New chat
-            </Button>
-          </div>
-        ) : null}
-        {query.isPending && turns.length === 0 ? <SkeletonRows rows={3} /> : null}
-        {query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : null}
-        {empty && query.isSuccess ? (
-          <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-ink-soft">
+      <div className="flex flex-1 flex-col justify-end pb-4">
+        {!page && !state.error ? <SkeletonRows rows={4} /> : null}
+        {state.error ? <ErrorState error={state.error} onRetry={() => reconnect(id)} /> : null}
+        {page && empty ? (
+          <div className="my-auto flex flex-col items-center gap-3 py-10 text-center text-sm text-ink-soft">
             <Face name={item.title} mood={moodOf(item)} size={72} />
             <p className="max-w-[40ch]">
-              {action ? 'Ask something. The bot remembers this chat, and Hermes keeps it.' : 'This bot cannot be asked now.'}
+              {action ? `Say something to ${botName(item.title)}. It remembers this chat.` : 'This bot cannot be asked now.'}
             </p>
           </div>
         ) : null}
-        <ol className="space-y-5">
-          {messages.map((message, index) => (
-            <Bubble key={`${index}:${message.at ?? ''}`} mine={message.mine} from={message.mine ? 'You' : item.title} at={message.at} zone={zone}>
-              {message.mine ? (
-                <p className="whitespace-pre-wrap break-words text-base">{message.text}</p>
-              ) : (
-                <Markdown text={message.text} />
-              )}
-              {message.cut ? <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in Hermes.</p> : null}
-            </Bubble>
-          ))}
-          {turns.map((turn) => (
-            <Turn key={turn.key} item={item} turn={turn} zone={zone} onRetry={() => retry(turn)} />
+        {page?.more ? (
+          <div className="flex justify-center pb-4">
+            <Button variant="quiet" size="sm" pending={state.loadingOlder} onClick={() => void loadOlder(id)}>
+              <History aria-hidden="true" className="size-4" />
+              Earlier messages
+            </Button>
+          </div>
+        ) : null}
+        <ol ref={list} className="chat-list">
+          {messages.map((message, index) => {
+            const previous = messages[index - 1]
+            const next = messages[index + 1]
+            const day = formatDay(message.at, zone, now)
+            const newDay = !previous || formatDay(previous.at, zone, now) !== day
+            const last =
+              !next || next.mine !== message.mine || next.job !== null || next.at - message.at > GROUP_MS || formatDay(next.at, zone, now) !== day
+            const joined = !newDay && previous && previous.job === null && previous.mine === message.mine && message.at - previous.at <= GROUP_MS
+            return (
+              <Fragment key={message.id}>
+                {newDay ? (
+                  <li className="flex justify-center py-3">
+                    <span className="text-xs font-medium text-ink-soft">{day}</span>
+                  </li>
+                ) : (
+                  <li aria-hidden="true" className={joined ? 'h-1' : 'h-3'} />
+                )}
+                {message.job ? (
+                  <Report message={message} zone={zone} />
+                ) : (
+                  <Message item={item} message={message} last={last} zone={zone} />
+                )}
+              </Fragment>
+            )
+          })}
+          {turn ? (
+            <>
+              <li aria-hidden="true" className="h-3" />
+              {turn.text ? <Mine text={turn.text} foot={<div className="mt-1"><Time at={turn.at} zone={zone} /></div>} /> : null}
+              {turn.text ? <li aria-hidden="true" className="h-3" /> : null}
+              <Running item={item} turn={turn} stopping={state.stopping} />
+            </>
+          ) : null}
+          {pending.map((entry) => (
+            <Fragment key={entry.key}>
+              <li aria-hidden="true" className="h-3" />
+              <Waiting id={id} entry={entry} />
+            </Fragment>
           ))}
         </ol>
+        {!turn && ended && ended.status !== 'done' ? (
+          <p role="status" className={`pl-9 pt-2 text-sm ${ended.status === 'failed' ? 'text-danger' : 'text-ink-soft'}`}>
+            {ended.status === 'stopped' ? 'This answer was stopped.' : ended.error || 'The bot could not finish.'}
+          </p>
+        ) : null}
+        {state.problem ? (
+          <p role="alert" className="pl-9 pt-2 text-sm text-danger">
+            {describeError(state.problem)}
+          </p>
+        ) : null}
       </div>
-      {action?.input ? (
+      {page && !page.open ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm text-ink-soft">
+          This chat belongs to another app, so it can only be read here.
+          <Button variant="quiet" size="sm" onClick={() => chooseChat(id, '')}>
+            Open the main chat
+          </Button>
+        </div>
+      ) : action?.input ? (
         <div className="chat-dock sticky z-10 -mx-1 bg-inherit px-1 pb-3 pt-2">
+          {away ? (
+            <IconButton
+              label="Go to the latest message"
+              onClick={toEnd}
+              className="absolute -top-12 right-2 border-line! bg-surface! shadow-overlay"
+            >
+              <ArrowDown aria-hidden="true" className="size-4" />
+            </IconButton>
+          ) : null}
           <Composer
             item={item}
             input={action.input}
-            placeholder="Ask this bot"
-            busy={running !== undefined || (!current && !query.isSuccess)}
-            stop={running?.runId ? { pending: running.stopping, run: () => void stopBot(item.id, running) } : null}
+            placeholder={`Message ${botName(item.title)}`}
+            busy={running || waiting || !page}
+            stop={running ? { pending: state.stopping, run: () => void stopBot(id) } : null}
             onSend={send}
           />
         </div>
       ) : null}
-      <div ref={end} />
+      <div ref={end} className="h-px" />
     </section>
   )
 }

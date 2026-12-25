@@ -21,7 +21,7 @@ import type {
   TodayDto,
 } from '../../shared/api'
 import { type Env, endpointFor } from '../env'
-import { followRun, readChat } from '../chat'
+import { openChat, readOlder } from '../chat'
 import { notFound } from '../errors'
 import {
   ATTENTION_SCOPES,
@@ -48,12 +48,11 @@ import {
   type AppEnv,
   activityQuery,
   chatQuery,
-  eventsQuery,
   itemQuery,
+  olderQuery,
   outcomeQuery,
   readId,
   readQuery,
-  readRun,
   todayQuery,
 } from './input'
 
@@ -249,12 +248,13 @@ readRoutes.get('/items/:id', async (c) => {
 
 readRoutes.get('/items/:id/content', async (c) => c.json({ content: await getContent(c.env, readId(c)) }))
 
-readRoutes.get('/items/:id/chat', async (c) =>
-  c.json(await readChat(c.env, readId(c), readQuery(c, chatQuery).conversation)),
-)
+readRoutes.get('/items/:id/chat', async (c) => {
+  const { conversation, before } = readQuery(c, olderQuery)
+  return c.json(await readOlder(c.env, readId(c), conversation, before))
+})
 
-readRoutes.get('/items/:id/chat/runs/:run/events', async (c) =>
-  followRun(c.env, readId(c), readRun(c), readQuery(c, eventsQuery).after),
+readRoutes.get('/items/:id/chat/live', async (c) =>
+  openChat(c.env, readId(c), readQuery(c, chatQuery).conversation),
 )
 
 readRoutes.get('/items/:id/question', async (c) => c.json({ question: await getQuestion(c.env, readId(c)) }))

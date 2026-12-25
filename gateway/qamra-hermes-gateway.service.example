@@ -9,6 +9,7 @@ ExecStart=/path/to/bridge/.venv/bin/python /path/to/qamra/gateway/hermes_gateway
 Environment=HERMES_BRIDGE_DIR=/path/to/bridge
 Environment=HERMES_BRIDGE_POLICY=/path/to/private/qamra-policy.json
 Environment=QAMRA_GATEWAY_TOKEN_FILE=/path/to/private/gateway-token
+Environment=PYTHONPATH=/path/to/qamra/pylib
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=10

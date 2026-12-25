@@ -1,38 +1,66 @@
 import { useSyncExternalStore } from 'react'
-import type { BotChatDto, ChatAnswerDto, ChatAsk, ChatEvent } from '../../shared/api'
+import type {
+  ChatAnswerDto,
+  ChatEvent,
+  ChatMessage,
+  ChatSentDto,
+  ChatSummary,
+  LiveTurn,
+  OlderMessagesDto,
+  TurnEnd,
+} from '../../shared/api'
 import { ApiRequestError, SESSION_EXPIRED_CODE, api, openStream, subscribeSessionExpired } from './api'
-import { queryClient } from './queries'
 
 /**
- * Answers in progress. They live outside React, so a bot keeps writing while
- * the owner looks at something else. Hermes keeps the finished conversation.
+ * Open bot chats. Each has one live connection that starts with the whole
+ * picture and then carries what changes, from Qamra or any other Hermes app.
+ * They live outside React, so a bot keeps writing while the owner looks at
+ * something else. Hermes keeps the conversation, this only shows it.
  */
 
-export type ChatPart =
-  /** Text the bot wrote before it went on working. */
-  | { kind: 'note'; text: string }
-  | { kind: 'step'; id: string; tool: string; detail: string; state: 'running' | 'done' | 'failed' }
-
-export type ChatTurn = {
+/** Sent from here and not yet seen in the conversation. */
+export type Pending = {
   /** Also the request ID, so sending again after a lost answer cannot run it twice. */
   key: string
-  conversation: string
+  submission: string | null
   text: string
   at: number
-  runId: string | null
-  phase: 'sending' | 'queued' | 'working' | 'done' | 'stopped' | 'failed'
-  stopping: boolean
-  parts: ChatPart[]
-  reply: string
-  ask: ChatAsk | null
   error: unknown
-  endedAt: number | null
 }
 
-export const isLive = (turn: ChatTurn) => turn.endedAt === null
+export type BotChatState = {
+  /** What the owner chose. Empty means the main chat. */
+  chosen: string
+  link: 'connecting' | 'live' | 'lost'
+  error: unknown
+  /** Null until the first picture arrives. */
+  page: { conversation: string | null; open: boolean; chats: ChatSummary[]; messages: ChatMessage[]; more: boolean } | null
+  turn: LiveTurn | null
+  ended: TurnEnd | null
+  pending: Pending[]
+  stopping: boolean
+  /** An action on the running answer that did not work. */
+  problem: unknown
+  loadingOlder: boolean
+}
 
-const NONE: ChatTurn[] = []
-const turns = new Map<string, ChatTurn[]>()
+const FIRST: BotChatState = {
+  chosen: '',
+  link: 'connecting',
+  error: null,
+  page: null,
+  turn: null,
+  ended: null,
+  pending: [],
+  stopping: false,
+  problem: null,
+  loadingOlder: false,
+}
+
+type Line = { watchers: number; stop: AbortController | null; wake: (() => void) | null; leave: ReturnType<typeof setTimeout> | null }
+
+const states = new Map<string, BotChatState>()
+const lines = new Map<string, Line>()
 const listeners = new Set<() => void>()
 let flushing: ReturnType<typeof setTimeout> | null = null
 
@@ -51,119 +79,123 @@ function notify() {
   }, 50)
 }
 
-function change(id: string, key: string, next: (turn: ChatTurn) => Partial<ChatTurn>) {
-  const all = turns.get(id)
-  if (!all?.some((turn) => turn.key === key)) return
-  turns.set(id, all.map((turn) => (turn.key === key ? { ...turn, ...next(turn) } : turn)))
+const get = (id: string) => states.get(id) ?? FIRST
+
+function change(id: string, next: Partial<BotChatState>) {
+  states.set(id, { ...get(id), ...next })
   notify()
 }
 
-const find = (id: string, key: string) => turns.get(id)?.find((turn) => turn.key === key)
+export const useBotChat = (id: string): BotChatState => useSyncExternalStore(subscribe, () => get(id))
+
+const answering = (state: BotChatState) => state.turn !== null || state.pending.some((entry) => !entry.error)
+export const useBotBusy = (id: string): boolean => useSyncExternalStore(subscribe, () => answering(get(id)))
+
+const path = (id: string, rest = '') => `/api/items/${encodeURIComponent(id)}/chat${rest}`
+export const newChatId = () => `qamra-${crypto.randomUUID()}`
+
+// ------------------------------------------------------------- the connection
+
+const LEAVE_AFTER_MS = 20_000
+/** The gateway says something at least every 10 seconds. */
+const SILENCE_MS = 35_000
+
+/** Keeps the chat connected while something shows it, and until a running answer ends. */
+export function watchChat(id: string): () => void {
+  const line = lines.get(id) ?? { watchers: 0, stop: null, wake: null, leave: null }
+  lines.set(id, line)
+  line.watchers += 1
+  if (line.leave) clearTimeout(line.leave)
+  line.leave = null
+  if (!line.stop) void connect(id, line)
+  return () => {
+    line.watchers -= 1
+    if (line.watchers === 0) leave(id, line)
+  }
+}
+
+function leave(id: string, line: Line) {
+  line.leave = setTimeout(() => {
+    line.leave = null
+    if (line.watchers > 0) return
+    if (answering(get(id))) return leave(id, line)
+    line.stop?.abort()
+  }, LEAVE_AFTER_MS)
+}
+
+async function connect(id: string, line: Line) {
+  const stop = new AbortController()
+  line.stop = stop
+  let misses = 0
+  while (!stop.signal.aborted) {
+    // Its own controller, so silence ends one attempt and not the whole connection.
+    const attempt = new AbortController()
+    const end = () => attempt.abort()
+    stop.signal.addEventListener('abort', end)
+    let silence = setTimeout(end, SILENCE_MS)
+    try {
+      const { chosen } = get(id)
+      const body = await openStream(path(id, `/live?conversation=${encodeURIComponent(chosen)}`), attempt.signal)
+      await readEvents(body, attempt.signal, (event) => {
+        clearTimeout(silence)
+        silence = setTimeout(end, SILENCE_MS)
+        if (!event || stop.signal.aborted) return
+        misses = 0
+        apply(id, event)
+      })
+    } catch (error) {
+      if (stop.signal.aborted) break
+      if (error instanceof ApiRequestError) {
+        change(id, { error })
+        if (error.code === SESSION_EXPIRED_CODE) break
+      }
+    } finally {
+      clearTimeout(silence)
+      stop.signal.removeEventListener('abort', end)
+      end()
+    }
+    if (stop.signal.aborted) break
+    change(id, { link: 'lost' })
+    const wait = Math.min(1_000 * 2 ** misses, 20_000)
+    misses += 1
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, wait)
+      line.wake = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      stop.signal.addEventListener('abort', line.wake, { once: true })
+    })
+    line.wake = null
+  }
+  if (line.stop === stop) line.stop = null
+}
+
+/** Back on the page or back online: do not sit out the pause. */
+const wakeAll = () => {
+  if (document.visibilityState === 'visible') for (const line of lines.values()) line.wake?.()
+}
+document.addEventListener('visibilitychange', wakeAll)
+window.addEventListener('online', wakeAll)
+
+export function reconnect(id: string) {
+  lines.get(id)?.wake?.()
+}
 
 subscribeSessionExpired(() => {
-  turns.clear()
+  for (const line of lines.values()) line.stop?.abort()
+  states.clear()
   notify()
 })
 
-export function useTurns(id: string): ChatTurn[] {
-  return useSyncExternalStore(subscribe, () => turns.get(id) ?? NONE)
-}
-
-export function useBotBusy(id: string): boolean {
-  return useSyncExternalStore(subscribe, () => (turns.get(id) ?? NONE).some(isLive))
-}
-
-const path = (id: string, rest = '') => `/api/items/${encodeURIComponent(id)}/chat${rest}`
-const runPath = (id: string, runId: string, rest: string) => path(id, `/runs/${encodeURIComponent(runId)}/${rest}`)
-
-function add(id: string, turn: Pick<ChatTurn, 'key' | 'conversation' | 'text' | 'at' | 'runId' | 'phase'>) {
-  const rest = (turns.get(id) ?? NONE).filter((entry) => entry.key !== turn.key)
-  turns.set(id, [...rest, { ...turn, stopping: false, parts: [], reply: '', ask: null, error: null, endedAt: null }])
-  notify()
-}
-
-export async function sendToBot(id: string, conversation: string, text: string, key: string = crypto.randomUUID()) {
-  add(id, { key, conversation, text, at: Date.now(), runId: null, phase: 'sending' })
-  try {
-    const { runId } = await api<{ runId: string }>(path(id), {
-      method: 'POST',
-      body: { conversation, text, requestId: key },
-    })
-    change(id, key, () => ({ runId, phase: 'working' }))
-    await follow(id, key, runId)
-  } catch (error) {
-    change(id, key, () => ({ phase: 'failed', error, endedAt: Date.now() }))
-  }
-}
-
-/** Joins an answer that was already being written, after a reload or from another device. */
-export function joinRun(id: string, run: { runId: string; conversation: string; text: string; at: number }) {
-  if (turns.get(id)?.some((turn) => turn.runId === run.runId || turn.phase === 'sending')) return
-  add(id, { ...run, key: run.runId, phase: 'working' })
-  void follow(id, run.runId, run.runId)
-}
-
-export async function stopBot(id: string, turn: ChatTurn) {
-  if (!turn.runId) return
-  change(id, turn.key, () => ({ stopping: true, error: null }))
-  try {
-    await api(runPath(id, turn.runId, 'stop'), { method: 'POST', body: {} })
-  } catch (error) {
-    change(id, turn.key, () => ({ stopping: false, error }))
-  }
-}
-
-export const answerBot = (id: string, runId: string, body: ChatAnswerDto) =>
-  api(runPath(id, runId, 'respond'), { method: 'POST', body })
-
-const MAX_MISSES = 6
-
-/** Reads the stream and picks it up after the last event when the connection drops. */
-async function follow(id: string, key: string, runId: string) {
-  let last: string | null = null
-  let misses = 0
-  while (misses < MAX_MISSES) {
-    try {
-      const body = await openStream(runPath(id, runId, `events${last === null ? '' : `?after=${last}`}`))
-      for await (const { number, event } of readEvents(body)) {
-        misses = 0
-        if (number !== null) last = number
-        apply(id, key, event)
-        if (event.type === 'end') return
-      }
-    } catch (error) {
-      if (error instanceof ApiRequestError) {
-        if (error.code === SESSION_EXPIRED_CODE) return
-        if (error.status === 404) break
-      }
-    }
-    if (!find(id, key)) return
-    misses += 1
-    await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** misses, 15_000)))
-  }
-  await settle(id, key, runId)
-}
-
-/** Without a stream, the stored conversation says when the run ended and what came of it. */
-async function settle(id: string, key: string, runId: string) {
-  for (;;) {
-    const turn = find(id, key)
-    if (!turn) return
-    try {
-      const page = await api<BotChatDto>(path(id, `?conversation=${encodeURIComponent(turn.conversation)}`))
-      if (page.running?.runId !== runId) break
-    } catch (error) {
-      if (error instanceof ApiRequestError && error.code === SESSION_EXPIRED_CODE) return
-    }
-    await new Promise((resolve) => setTimeout(resolve, 8_000))
-  }
-  await queryClient.invalidateQueries({ queryKey: ['bot-chat', id] })
-  turns.set(id, (turns.get(id) ?? NONE).filter((turn) => turn.key !== key))
-  notify()
-}
-
-async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<{ number: string | null; event: ChatEvent }> {
+async function readEvents(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent | null) => void,
+) {
   const reader = body.getReader()
+  const cancel = () => void reader.cancel().catch(() => undefined)
+  signal.addEventListener('abort', cancel)
   const decoder = new TextDecoder()
   let rest = ''
   try {
@@ -172,68 +204,155 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<{ n
       if (done) return
       const frames = (rest + decoder.decode(value, { stream: true })).split('\n\n')
       rest = frames.pop() ?? ''
-      for (const frame of frames) {
-        const lines = frame.split('\n')
-        const data = lines.find((line) => line.startsWith('data: '))
-        if (!data) continue
-        const number = lines.find((line) => line.startsWith('id: '))?.slice(4) ?? null
-        yield { number, event: JSON.parse(data.slice(6)) as ChatEvent }
-      }
+      for (const frame of frames) onEvent(frame.startsWith('data: ') ? (JSON.parse(frame.slice(6)) as ChatEvent) : null)
     }
   } finally {
-    void reader.cancel().catch(() => undefined)
+    signal.removeEventListener('abort', cancel)
+    cancel()
   }
 }
 
-const PHASE = { completed: 'done', cancelled: 'stopped', failed: 'failed', interrupted: 'failed' } as const
+// ----------------------------------------------------------------- the events
 
-function apply(id: string, key: string, event: ChatEvent) {
-  change(id, key, (turn) => {
-    switch (event.type) {
-      case 'text':
-        return { phase: 'working', reply: turn.reply + event.text }
-      case 'step': {
-        const { id: step, tool, detail } = event
-        return {
-          phase: 'working',
-          reply: '',
-          parts: [
-            ...turn.parts,
-            ...(turn.reply.trim() ? [{ kind: 'note' as const, text: turn.reply.trim() }] : []),
-            { kind: 'step', id: step, tool, detail, state: 'running' },
-          ],
-        }
-      }
-      case 'step-end': {
-        // Some tools report no ID, so the last one of that name is the one that ended.
-        const at = turn.parts.findLastIndex(
-          (part) =>
-            part.kind === 'step' && part.state === 'running' && (event.id ? part.id === event.id : part.tool === event.tool),
-        )
-        return {
-          parts: turn.parts.map((part, index) =>
-            index === at && part.kind === 'step' ? { ...part, state: event.failed ? 'failed' : 'done' } : part,
-          ),
-        }
-      }
-      case 'ask':
-        return { ask: event }
-      case 'asked':
-        return { ask: null }
-      case 'queued':
-        return { phase: 'queued' }
-      case 'end':
-        return {
-          phase: PHASE[event.status],
-          reply: event.text.trim() ? event.text : turn.reply,
-          ask: null,
-          stopping: false,
-          error:
-            PHASE[event.status] === 'failed'
-              ? new Error(event.error || 'The bot could not finish.')
-              : null,
-          endedAt: Date.now(),
-        }
+const byTime = (a: ChatMessage, b: ChatMessage) => a.at - b.at
+
+function merge(old: ChatMessage[], fresh: ChatMessage[]): ChatMessage[] {
+  const all = new Map(old.filter((entry) => !entry.open).map((entry) => [entry.id, entry]))
+  for (const entry of fresh) all.set(entry.id, entry)
+  return [...all.values()].sort(byTime)
+}
+
+/** Hermes's clock and this one may differ a little. */
+const LEEWAY_MS = 120_000
+export const sameText = (message: ChatMessage, sent: { text: string; at: number }) =>
+  message.mine && message.text.trim() === sent.text.trim() && message.at > sent.at - LEEWAY_MS
+
+function stillPending(pending: Pending[], turn: LiveTurn | null, messages: ChatMessage[]): Pending[] {
+  if (pending.length === 0) return pending
+  return pending.filter(
+    (entry) =>
+      !(turn && (turn.submission === entry.key || (turn.submission !== null && turn.submission === entry.submission) || turn.text.trim() === entry.text)) &&
+      !messages.some((message) => sameText(message, entry)),
+  )
+}
+
+function apply(id: string, event: ChatEvent) {
+  const state = get(id)
+  switch (event.type) {
+    case 'page': {
+      const { conversation, open, conversations: chats, more } = event
+      // A new connection keeps older messages that were already loaded.
+      const same = state.page?.conversation === conversation ? state.page : null
+      const start = event.messages.find((entry) => !entry.job)?.at ?? 0
+      const kept = same && start > 0 ? same.messages.filter((entry) => !entry.job && !entry.open && entry.at < start) : []
+      const messages = merge(kept, event.messages)
+      return change(id, {
+        link: 'live',
+        error: null,
+        page: { conversation, open, chats, messages, more: same && kept.length > 0 ? same.more : more },
+        turn: event.turn,
+        ended: event.ended ?? (event.turn ? null : state.ended),
+        pending: stillPending(state.pending, event.turn, messages),
+        ...(event.turn ? {} : { stopping: false, problem: null }),
+      })
     }
-  })
+    case 'add': {
+      if (!state.page) return
+      const messages = merge(state.page.messages, event.messages)
+      const turn = event.turn === undefined ? state.turn : event.turn
+      return change(id, {
+        page: { ...state.page, chats: event.conversations, messages },
+        turn,
+        ended: event.ended ?? state.ended,
+        pending: stillPending(state.pending, turn, messages),
+        ...(event.ended ? { stopping: false, problem: null } : {}),
+      })
+    }
+    case 'turn':
+      return change(id, {
+        turn: event.turn,
+        ended: null,
+        stopping: false,
+        problem: null,
+        pending: stillPending(state.pending, event.turn, state.page?.messages ?? []),
+      })
+    case 'text':
+      return state.turn ? change(id, { turn: { ...state.turn, reply: state.turn.reply + event.text } }) : undefined
+    case 'work': {
+      const { parts, reply, ask } = event
+      return state.turn ? change(id, { turn: { ...state.turn, parts, reply, ask } }) : undefined
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the actions
+
+/** Shows another chat of this bot. Empty is the main one. */
+export function chooseChat(id: string, chosen: string) {
+  states.set(id, { ...FIRST, chosen, page: null })
+  notify()
+  const line = lines.get(id)
+  line?.stop?.abort()
+  if (line && line.watchers > 0) void connect(id, line)
+}
+
+export async function sendToBot(id: string, text: string, key: string = crypto.randomUUID()) {
+  const { chosen, pending } = get(id)
+  const entry: Pending = { key, submission: null, text, at: Date.now(), error: null }
+  change(id, { pending: [...pending.filter((other) => other.key !== key), entry], ended: null })
+  const update = (next: Partial<Pending>) => {
+    const state = get(id)
+    if (state.chosen !== chosen) return
+    change(id, { pending: state.pending.map((other) => (other.key === key ? { ...other, ...next } : other)) })
+  }
+  try {
+    const { submission } = await api<ChatSentDto>(path(id), {
+      method: 'POST',
+      body: { conversation: chosen, text, requestId: key },
+    })
+    update({ submission })
+    const state = get(id)
+    if (state.chosen === chosen) change(id, { pending: stillPending(state.pending, state.turn, state.page?.messages ?? []) })
+  } catch (error) {
+    update({ error })
+  }
+}
+
+export function dropPending(id: string, key: string) {
+  change(id, { pending: get(id).pending.filter((entry) => entry.key !== key) })
+}
+
+export async function stopBot(id: string) {
+  const { chosen, turn } = get(id)
+  if (!turn) return
+  change(id, { stopping: true, problem: null })
+  try {
+    await api(path(id, '/stop'), { method: 'POST', body: { conversation: chosen, generation: turn.generation } })
+  } catch (problem) {
+    if (get(id).turn?.generation === turn.generation) change(id, { stopping: false, problem })
+  }
+}
+
+export const answerBot = (id: string, body: ChatAnswerDto) =>
+  api(path(id, '/respond'), { method: 'POST', body: { conversation: get(id).chosen, ...body } })
+
+export async function loadOlder(id: string) {
+  const { chosen, page, loadingOlder } = get(id)
+  const first = page?.messages.find((entry) => !entry.job)
+  if (!page?.more || !first || loadingOlder) return
+  change(id, { loadingOlder: true, problem: null })
+  try {
+    const query = new URLSearchParams({ conversation: chosen, before: String(first.at) })
+    const older = await api<OlderMessagesDto>(path(id, `?${query}`))
+    const state = get(id)
+    if (state.chosen !== chosen || !state.page) return
+    const known = new Set(state.page.messages.map((entry) => entry.id))
+    const added = older.messages.filter((entry) => !known.has(entry.id)).map(({ open: _, ...entry }) => entry)
+    change(id, {
+      loadingOlder: false,
+      page: { ...state.page, messages: [...added, ...state.page.messages].sort(byTime), more: older.more && added.length > 0 },
+    })
+  } catch (problem) {
+    if (get(id).chosen === chosen) change(id, { loadingOlder: false, problem })
+  }
 }

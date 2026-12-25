@@ -11,7 +11,6 @@ import {
 import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ActivityDto,
-  BotChatDto,
   ConnectionDto,
   ContentDto,
   CreateDto,
@@ -600,23 +599,6 @@ export function useContent(id: string, version: number, { enabled = true, live =
     staleTime: 60_000,
     gcTime: 60_000,
     placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
-  })
-}
-
-/** The conversation Hermes keeps. An empty ID asks for the latest one. */
-export function useBotChat(id: string, conversation: string) {
-  const expired = useSessionExpired()
-  return useQuery({
-    queryKey: ['bot-chat', id, conversation],
-    queryFn: ({ signal }) =>
-      api<BotChatDto>(
-        `/api/items/${encodeURIComponent(id)}/chat${conversation ? `?conversation=${encodeURIComponent(conversation)}` : ''}`,
-        { signal },
-      ),
-    enabled: !expired,
-    staleTime: 0,
-    refetchOnWindowFocus: true,
-    gcTime: 5 * 60_000,
   })
 }
 

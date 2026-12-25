@@ -255,15 +255,30 @@ export type ContentDto = {
   /** Opens the item in the source's web app. */
   link: string | null
 }
-/** One bot conversation, read live from Hermes and never stored. */
-export type BotChatDto = {
-  /** The one shown. Null until the first message. */
-  conversation: string | null
-  /** Newest first. Only conversations that started in Qamra. */
-  conversations: { id: string; title: string | null; at: number }[]
-  /** Oldest first. */
-  messages: { mine: boolean; text: string; at: number | null; cut: boolean }[]
-  running: { runId: string; conversation: string; text: string; at: number } | null
+/** What a bot did between two messages. Only a running step has a detail and a state. */
+export type ChatStep =
+  | { kind: 'note'; text: string }
+  | { kind: 'step'; tool: string; id?: string; detail?: string; state?: 'running' | 'done' | 'failed' }
+export type ChatMessage = {
+  id: string
+  mine: boolean
+  text: string
+  at: number
+  cut: boolean
+  steps: ChatStep[]
+  /** The scheduled job that reported this. */
+  job: string | null
+  /** Work without a final answer yet. */
+  open?: boolean
+}
+export type ChatSummary = {
+  id: string
+  title: string | null
+  at: number
+  /** The chat this bot has in every Hermes app. */
+  main: boolean
+  /** Whether Qamra can write in it. */
+  open: boolean
 }
 export type ChatAsk = {
   kind: 'approval' | 'clarify'
@@ -273,15 +288,39 @@ export type ChatAsk = {
   command: string
   choices: string[]
 }
-/** What a run sends while it works, as Server-Sent Events with a number each. */
+/** An answer while the bot works on it, wherever the question came from. */
+export type LiveTurn = {
+  submission: string | null
+  text: string
+  at: number
+  generation: number
+  parts: ChatStep[]
+  reply: string
+  ask: ChatAsk | null
+}
+export type TurnEnd = { status: 'done' | 'stopped' | 'failed'; error: string; at: number }
+/** One open conversation as Server-Sent Events, read live from Hermes and never stored. */
 export type ChatEvent =
+  | {
+      /** Everything, always first. */
+      type: 'page'
+      /** Null until the first message. */
+      conversation: string | null
+      open: boolean
+      conversations: ChatSummary[]
+      /** Oldest first. */
+      messages: ChatMessage[]
+      more: boolean
+      turn: LiveTurn | null
+      ended?: TurnEnd
+    }
+  /** New or changed messages. `turn` is present only when it changes with them. */
+  | { type: 'add'; messages: ChatMessage[]; conversations: ChatSummary[]; turn?: LiveTurn | null; ended?: TurnEnd }
+  | { type: 'turn'; turn: LiveTurn }
   | { type: 'text'; text: string }
-  | { type: 'step'; id: string; tool: string; detail: string }
-  | { type: 'step-end'; id: string; tool: string; failed: boolean }
-  | ({ type: 'ask' } & ChatAsk)
-  | { type: 'asked' }
-  | { type: 'queued' }
-  | { type: 'end'; status: 'completed' | 'failed' | 'cancelled' | 'interrupted'; text: string; error: string }
+  | { type: 'work'; parts: ChatStep[]; reply: string; ask: ChatAsk | null }
+export type OlderMessagesDto = { messages: ChatMessage[]; more: boolean }
+export type ChatSentDto = { conversation: string; submission: string }
 /** An approval is answered with `once` or `deny`. */
 export type ChatAnswerDto = Pick<ChatAsk, 'kind' | 'promptId' | 'generation'> & { answer: string }
 export type CreateDto = {
@@ -305,11 +344,12 @@ export type CreateDto = {
  * GET    /api/items/:id/question           { question: QuestionDto | null }   read live from T3 Code
  * GET    /api/items/:id/content            { content: ContentDto | null }   read live from the source
  * POST   /api/items/:id/answer             { requestId, answers }
- * GET    /api/items/:id/chat?conversation=  BotChatDto   (bots only, read live)
- * POST   /api/items/:id/chat               { conversation, text, requestId } -> 202 { runId }
- * GET    /api/items/:id/chat/runs/:run/events?after=   text/event-stream of ChatEvent
- * POST   /api/items/:id/chat/runs/:run/stop
- * POST   /api/items/:id/chat/runs/:run/respond   ChatAnswerDto
+ * GET    /api/items/:id/chat/live?conversation=   text/event-stream of ChatEvent (bots only)
+ * GET    /api/items/:id/chat?conversation=&before=   OlderMessagesDto
+ * POST   /api/items/:id/chat               { conversation, text, requestId } -> 202 ChatSentDto
+ * POST   /api/items/:id/chat/stop          { conversation, generation }
+ * POST   /api/items/:id/chat/respond       { conversation } & ChatAnswerDto
+ *          an empty conversation is the main chat
  * POST   /api/create                       CreateDto
  * GET    /api/today?date=YYYY-MM-DD        TodayDto
  * GET    /api/projects                     ProjectsDto

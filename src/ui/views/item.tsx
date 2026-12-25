@@ -1,13 +1,13 @@
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, Pin } from 'lucide-react'
-import { type ReactNode, useId } from 'react'
+import { ExternalLink, Info, Pin } from 'lucide-react'
+import { type ReactNode, useId, useState } from 'react'
 import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../domain/labels'
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
 import { ItemActions } from '../components/actions'
 import { IconButton, Select } from '../components/button'
-import { BotChat } from '../components/bot-chat'
+import { BotChat, ChatMenu } from '../components/bot-chat'
 import { Chat } from '../components/chat'
-import { Face, moodOf } from '../components/face'
+import { Face, MOOD_LABEL, botName, moodOf } from '../components/face'
 import { Markdown } from '../components/markdown'
 import { EventRow } from '../components/history'
 import { ItemList } from '../components/item-row'
@@ -200,12 +200,91 @@ function BotJobs({ bot }: { bot: ItemDto }) {
   )
 }
 
+function PinButton({ item }: { item: ItemDto }) {
+  const pin = usePin()
+  return (
+    <IconButton
+      label={item.pinned ? 'Unpin' : 'Pin'}
+      pressed={item.pinned}
+      onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
+    >
+      <Pin aria-hidden="true" className={item.pinned ? 'size-4 fill-current' : 'size-4'} />
+    </IconButton>
+  )
+}
+
+function Reasons({ item }: { item: ItemDto }) {
+  if (item.reasons.length === 0) return null
+  return (
+    <section aria-label="Why it needs you">
+      <ul className="space-y-2">
+        {item.reasons.map((reason) => (
+          <li key={reason}>
+            <ReasonMark reason={reason} />
+            <p className="text-sm text-ink-soft">{explainReason(reason, item)}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** A bot is a chat first. Its jobs, actions and facts wait behind one button. */
+function BotDetail({ detail }: { detail: ItemDetailDto }) {
+  const { item, actions } = detail
+  const zone = useSettings().data?.ownerZone ?? 'UTC'
+  const [about, setAbout] = useState(false)
+  const panel = useId()
+  const mood = moodOf(item)
+  return (
+    <article className="flex min-h-full flex-1 flex-col bg-inherit">
+      <header className="chat-head z-10 border-b border-line bg-inherit pb-2 pt-1">
+        <div className="flex items-center gap-3">
+          <Face name={item.title} mood={mood} size={44} />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-lg font-semibold" title={item.title}>
+              {botName(item.title)}
+              {mood === 'awake' ? null : <span className="text-sm font-normal text-warn"> {MOOD_LABEL[mood]}</span>}
+            </h2>
+            <ChatMenu item={item} zone={zone} />
+          </div>
+          <IconButton
+            label={about ? 'Close jobs and details' : 'Jobs and details'}
+            pressed={about}
+            aria-expanded={about}
+            aria-controls={panel}
+            onClick={() => setAbout(!about)}
+          >
+            <Info aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+          </IconButton>
+          <PinButton item={item} />
+        </div>
+      </header>
+      <div id={panel} hidden={!about} className="space-y-4 border-b border-line py-4">
+        {about ? (
+          <>
+            <ItemActions key={item.id} detail={detail} chat />
+            <BotJobs bot={item} />
+            <Facts detail={detail} zone={zone} />
+          </>
+        ) : null}
+      </div>
+      {item.reasons.length > 0 ? (
+        <div className="py-3">
+          <Reasons item={item} />
+        </div>
+      ) : null}
+      <BotChat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
+    </article>
+  )
+}
+
 function Detail({ detail }: { detail: ItemDetailDto }) {
   const { item, actions } = detail
   const settings = useSettings().data
   const zone = settings?.ownerZone ?? 'UTC'
   const pin = usePin()
-  const chat = !item.retired && (item.kind === 'thread' || item.kind === 'bot')
+  const chat = !item.retired && item.kind === 'thread'
   return (
     <article className={chat ? 'flex min-h-full flex-1 flex-col gap-4 bg-inherit' : 'space-y-5'}>
       <header className="flex items-start gap-3">
@@ -245,34 +324,18 @@ function Detail({ detail }: { detail: ItemDetailDto }) {
       </header>
       {pin.isError ? <ErrorState error={pin.error} /> : null}
 
-      {item.reasons.length > 0 ? (
-        <section aria-label="Why it needs you">
-          <ul className="space-y-2">
-            {item.reasons.map((reason) => (
-              <li key={reason}>
-                <ReasonMark reason={reason} />
-                <p className="text-sm text-ink-soft">{explainReason(reason, item)}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <Reasons item={item} />
 
       {/* A question belongs under the conversation that led to it. */}
       {detail.asksQuestion && chat ? null : <ItemActions key={item.id} detail={detail} chat={chat} />}
 
       {chat ? (
         <>
-          {item.kind === 'bot' ? <BotJobs bot={item} /> : null}
           <details>
             <summary className="min-h-11 py-3 text-sm font-medium">Details</summary>
             <Facts detail={detail} zone={zone} />
           </details>
-          {item.kind === 'bot' ? (
-            <BotChat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
-          ) : (
-            <Chat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
-          )}
+          <Chat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
           {detail.asksQuestion ? <ItemActions key={`${item.id}:ask`} detail={detail} chat /> : null}
         </>
       ) : (
@@ -309,7 +372,10 @@ export function ItemDetail({ id }: { id: string }) {
       </div>
     )
   }
-  if (query.data) return <Detail detail={query.data} />
+  if (query.data) {
+    const { item } = query.data
+    return item.kind === 'bot' && !item.retired ? <BotDetail detail={query.data} /> : <Detail detail={query.data} />
+  }
   return query.isError ? (
     <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   ) : (

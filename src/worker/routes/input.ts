@@ -64,11 +64,17 @@ export const answerBody = z.strictObject({
   requestId: z.string().min(1).max(200),
   answers: z.record(z.string().max(200), z.union([answerText, z.array(answerText).max(50)])),
 })
-const conversation = z.string().regex(/^qamra-[0-9a-f-]{36}$/)
-export const chatQuery = z.object({ conversation: conversation.optional() })
+/** Empty means the bot's main chat. */
+const conversation = z.string().regex(/^([A-Za-z0-9][A-Za-z0-9._:-]{0,127})?$/)
+export const chatQuery = z.object({ conversation: conversation.default('') })
+export const olderQuery = z.object({
+  conversation: conversation.default(''),
+  before: z.coerce.number().int().positive().max(9_999_999_999_999),
+})
 export const chatBody = z.strictObject({ conversation, text: z.string().trim().min(1).max(12_000), requestId })
-export const eventsQuery = z.object({ after: z.coerce.number().int().nonnegative().optional() })
+export const stopBody = z.strictObject({ conversation, generation: z.number().int() })
 export const respondBody = z.strictObject({
+  conversation,
   kind: z.enum(['approval', 'clarify']),
   promptId: z.string().min(1).max(256),
   generation: z.number().int(),
@@ -123,12 +129,6 @@ export function readId(context: Context<AppEnv>): string {
   const parsed = localId.safeParse(context.req.param('id'))
   if (!parsed.success) throw notFound()
   return parsed.data
-}
-
-export function readRun(context: Context<AppEnv>): string {
-  const run = context.req.param('run') ?? ''
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(run)) throw notFound()
-  return run
 }
 
 export function readProvider(context: Context<AppEnv>, parameter: string): Provider {

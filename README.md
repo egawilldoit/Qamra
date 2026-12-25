@@ -95,12 +95,13 @@ Run `t3 mcp url` on the machine that runs T3 Code and set the result as `T3_MCP_
 
 ### Hermes gateway
 
-`gateway/hermes_gateway.py` listens on loopback only. It publishes four read tools and seven actions, and live conversations under `/chat`. Only conversations that started in Qamra can be read there. A bot with a run budget cannot be used in live chat, because only the bridge's own runs enforce it. The gateway refuses to start if its policy file grants the admin tier. Set `allowed_tiers` to `["read"]` to turn the actions off.
+`gateway/hermes_gateway.py` listens on loopback only. It publishes four read tools and seven actions, and live conversations under `/chat`. It reads the bot's main chat, which every Hermes app shares, the chats started in other apps, and the newest job reports. New messages appear whichever app they came from. The live words come from Hermes's own local viewer connection, so the gateway must run as the same user as Hermes. Chats that belong to another messaging app can only be read. A bot with a run budget cannot be used in live chat, because only the bridge's own runs enforce it. The gateway refuses to start if its policy file grants the admin tier. Set `allowed_tiers` to `["read"]` to turn the actions off.
 
 1. Write a policy file from `gateway/policy.example.json` that names the bots Qamra may use. `allowed_models` and `allowed_destinations` limit what jobs may run with and deliver to.
 2. Write a random token to a file that only you can read.
-3. Copy `gateway/qamra-hermes-gateway.service.example` to your user units, fill in the paths, and enable it.
-4. Create a Workers VPC service of type HTTP that points at `127.0.0.1:8765` through your existing tunnel, and add its ID to `vpc_services`.
+3. Install `websockets` 15 into a folder of its own with `pip install --target` and set `PYTHONPATH` to it. Keep `hermes_gateway.py` and `hermes_chat.py` in one folder.
+4. Copy `gateway/qamra-hermes-gateway.service.example` to your user units, fill in the paths, and enable it.
+5. Create a Workers VPC service of type HTTP that points at `127.0.0.1:8765` through your existing tunnel, and add its ID to `vpc_services`.
 
 An empty incident list does not prove health. Hermes evaluates alerts elsewhere, and Qamra never triggers that.
 

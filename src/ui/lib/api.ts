@@ -130,8 +130,8 @@ async function request(path: string, init: ApiInit, accept: string): Promise<{ r
 }
 
 /** An answer that arrives while it is written. An error is still a normal JSON answer. */
-export async function openStream(path: string): Promise<ReadableStream<Uint8Array>> {
-  const { response, isJson } = await request(path, {}, 'text/event-stream')
+export async function openStream(path: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  const { response, isJson } = await request(path, { signal }, 'text/event-stream')
   if (response.ok && response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
     return response.body
   }
