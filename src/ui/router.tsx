@@ -1,0 +1,89 @@
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  Link,
+  Outlet,
+  useNavigate,
+} from '@tanstack/react-router'
+import { useCallback } from 'react'
+import { ErrorState, SkeletonRows } from './components/states'
+import { DetailPanel } from './detail-panel'
+import { parseSearch, type Search, useAppSearch } from './lib/search'
+import { Shell } from './shell'
+import { ItemDetail } from './views/item'
+import { OverviewView } from './views/overview'
+
+/** The list stays mounted under an open item, so its place is never lost. */
+function Root() {
+  const { item } = useAppSearch()
+  const navigate = useNavigate()
+  const close = useCallback(() => {
+    void navigate({
+      to: '.',
+      search: ({ item: _closed, ...rest }: Search) => rest,
+      replace: true,
+      resetScroll: false,
+    })
+  }, [navigate])
+  return (
+    <Shell>
+      <div className="flex min-w-0 gap-6">
+        <div className={item ? 'min-w-0 max-w-[760px] flex-1 max-[1099px]:hidden' : 'min-w-0 max-w-[760px] flex-1'}>
+          <Outlet />
+        </div>
+        {item ? (
+          <DetailPanel key={item} itemId={item} label="Item detail" onClose={close}>
+            <ItemDetail id={item} />
+          </DetailPanel>
+        ) : null}
+      </div>
+    </Shell>
+  )
+}
+
+function NotFound() {
+  return (
+    <div className="py-6">
+      <h1 className="text-xl font-semibold">Page not found</h1>
+      <p className="mt-2 text-ink-soft">This address does not match a page in Qamra.</p>
+      <Link to="/" className="mt-2 inline-flex min-h-11 items-center font-medium">
+        Go to the overview
+      </Link>
+    </div>
+  )
+}
+
+const root = createRootRoute({
+  component: Root,
+  notFoundComponent: NotFound,
+  validateSearch: parseSearch,
+})
+
+const page = (path: string, component: Parameters<typeof createRoute>[0]['component']) =>
+  createRoute({ getParentRoute: () => root, path, component })
+
+const routes = [
+  page('/', OverviewView),
+  page('/needs-me', lazyRouteComponent(() => import('./views/items'), 'NeedsMeView')),
+  page('/running', lazyRouteComponent(() => import('./views/items'), 'RunningView')),
+  page('/pinned', lazyRouteComponent(() => import('./views/items'), 'PinnedView')),
+  page('/today', lazyRouteComponent(() => import('./views/today'), 'TodayView')),
+  page('/projects', lazyRouteComponent(() => import('./views/projects'), 'ProjectsView')),
+  page('/projects/$id', lazyRouteComponent(() => import('./views/projects'), 'ProjectView')),
+  page('/completed', lazyRouteComponent(() => import('./views/completed'), 'CompletedView')),
+  page('/activity', lazyRouteComponent(() => import('./views/activity'), 'ActivityView')),
+  page('/items/$id', lazyRouteComponent(() => import('./views/item-page'), 'ItemPage')),
+  page('/settings', lazyRouteComponent(() => import('./views/settings'), 'SettingsView')),
+  page('/settings/connections', lazyRouteComponent(() => import('./views/connections'), 'ConnectionsView')),
+  page('/settings/projects', lazyRouteComponent(() => import('./views/project-settings'), 'ProjectSettingsView')),
+]
+
+export const router = createRouter({
+  routeTree: root.addChildren(routes),
+  scrollRestoration: true,
+  defaultPreload: 'intent',
+  defaultPendingComponent: () => <SkeletonRows />,
+  defaultErrorComponent: ({ error, reset }) => <ErrorState error={error} onRetry={reset} />,
+})

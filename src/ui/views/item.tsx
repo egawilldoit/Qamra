@@ -1,0 +1,215 @@
+import { ExternalLink, Pin } from 'lucide-react'
+import { type ReactNode, useId } from 'react'
+import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../domain/labels'
+import type { ItemDetailDto, ItemDto } from '../../shared/api'
+import { Button, Select } from '../components/button'
+import { EventRow } from '../components/history'
+import { ItemList } from '../components/item-row'
+import { Age } from '../components/moon-phase'
+import { ErrorState, SkeletonRows } from '../components/states'
+import { ReasonMark, SourceMark, StateMark } from '../components/state-mark'
+import { ApiRequestError } from '../lib/api'
+import { formatInstant, formatPlanDate } from '../lib/format'
+import { useAssignItemProject, useItem, usePin, useProjects, useSettings } from '../lib/queries'
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-2">
+      <dt className="text-sm text-ink-soft">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-sm">{children}</dd>
+    </div>
+  )
+}
+
+function evidenceFacts(item: ItemDto, zone: string): [string, string][] {
+  const { evidence } = item
+  const at = (value: number | null | undefined) => (value ? formatInstant(value, zone) : null)
+  const facts: [string, string | null][] = [
+    ['Due', item.dueDate ? formatPlanDate(item.dueDate) : null],
+    ['Priority', evidence.priority ?? null],
+    ['Planned for', evidence.plannedFor ? formatPlanDate(evidence.plannedFor) : null],
+    ['Blocked reason', evidence.hasBlockedReason ? `Recorded in ${SOURCE_LABEL[item.source]}` : null],
+    ['Schedule', evidence.schedule ?? null],
+    ['Next run', at(evidence.nextRunAt)],
+    ['Last run', at(evidence.lastRunAt)],
+    ['Last success', at(evidence.lastSuccessAt)],
+    ['Work still pending', evidence.pendingWork ? String(evidence.pendingWork) : null],
+    [
+      'Heartbeat',
+      evidence.heartbeatFresh === undefined ? null : evidence.heartbeatFresh ? 'Fresh' : 'Not fresh',
+    ],
+    ['Served by the gateway', evidence.served == null ? null : evidence.served ? 'Yes' : 'No'],
+  ]
+  return facts.filter((fact): fact is [string, string] => fact[1] !== null)
+}
+
+function ProjectPicker({ detail }: { detail: ItemDetailDto }) {
+  const id = useId()
+  const projects = useProjects().data?.data ?? []
+  const assign = useAssignItemProject()
+  const { item, projectOverride } = detail
+  const choose = (value: string) =>
+    assign.mutate(
+      value === 'inherit'
+        ? { id: item.id, projectId: null, inherit: true }
+        : { id: item.id, projectId: value === 'none' ? null : value },
+    )
+  return (
+    <div className="py-3">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
+        Project
+      </label>
+      <Select
+        id={id}
+        disabled={assign.isPending}
+        value={projectOverride ? (item.projectId ?? 'none') : 'inherit'}
+        onChange={(event) => choose(event.target.value)}
+      >
+        <option value="inherit">
+          From the source{projectOverride ? '' : `: ${item.projectName ?? 'Unmapped'}`}
+        </option>
+        <option value="none">Unmapped</option>
+        {projects
+          .filter((project) => !project.archived || project.id === item.projectId)
+          .map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.name}
+            </option>
+          ))}
+      </Select>
+      {assign.isError ? <ErrorState error={assign.error} /> : null}
+    </div>
+  )
+}
+
+function Detail({ detail }: { detail: ItemDetailDto }) {
+  const { item, parent, children, history } = detail
+  const settings = useSettings().data
+  const zone = settings?.ownerZone ?? 'UTC'
+  const pin = usePin()
+  return (
+    <article className="space-y-5">
+      <header className="space-y-2">
+        <h2 className="break-words text-xl font-semibold">{item.title}</h2>
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <StateMark item={item} />
+          <SourceMark source={item.source} />
+          <Age at={item.observedAt} freshness={item.freshness} zone={zone} />
+        </p>
+        {item.retired ? (
+          <p className="text-sm text-warn">
+            {SOURCE_LABEL[item.source]} no longer lists this. The details are the last ones Qamra saw.
+          </p>
+        ) : null}
+        {item.titleIsAlias ? (
+          <p className="text-xs text-ink-soft">
+            {settings?.titlePolicy === 'titles'
+              ? 'No title is stored for this item.'
+              : 'Titles are off in Settings, so this is an alias.'}
+          </p>
+        ) : null}
+      </header>
+
+      {item.reasons.length > 0 ? (
+        <section aria-label="Why it needs you">
+          <ul className="space-y-2">
+            {item.reasons.map((reason) => (
+              <li key={reason}>
+                <ReasonMark reason={reason} />
+                <p className="text-sm text-ink-soft">{explainReason(reason, item)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        {item.openUrl ? (
+          <a
+            href={item.openUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center gap-2 rounded-control bg-accent px-3 text-sm font-medium text-accent-ink no-underline hover:bg-accent/90"
+          >
+            <ExternalLink aria-hidden="true" className="size-4" />
+            Open in {SOURCE_LABEL[item.source]}
+          </a>
+        ) : null}
+        <Button
+          variant="quiet"
+          size="sm"
+          aria-pressed={item.pinned}
+          onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
+        >
+          <Pin aria-hidden="true" className={item.pinned ? 'size-4 fill-current' : 'size-4'} />
+          {item.pinned ? 'Unpin' : 'Pin'}
+        </Button>
+      </div>
+      {pin.isError ? <ErrorState error={pin.error} /> : null}
+
+      <dl className="divide-y divide-line border-y border-line">
+        <Fact label="Kind">{KIND_LABEL[item.kind].one}</Fact>
+        <Fact label={`Status in ${SOURCE_LABEL[item.source]}`}>{item.nativeState.replaceAll('_', ' ')}</Fact>
+        {item.delivery ? <Fact label="Delivery">{DELIVERY_LABEL[item.delivery]}</Fact> : null}
+        {evidenceFacts(item, zone).map(([label, value]) => (
+          <Fact key={label} label={label}>
+            {value}
+          </Fact>
+        ))}
+        <Fact label="Changed at the source">
+          {item.sourceUpdatedAt === null ? 'Not reported' : formatInstant(item.sourceUpdatedAt, zone)}
+        </Fact>
+        {item.completedAt === null ? null : (
+          <Fact label="Completed">{formatInstant(item.completedAt, zone)}</Fact>
+        )}
+        <Fact label="Last observed by Qamra">{formatInstant(item.observedAt, zone)}</Fact>
+      </dl>
+
+      <ProjectPicker detail={detail} />
+
+      {parent ? (
+        <section>
+          <h3 className="pb-1 text-sm font-semibold">Belongs to</h3>
+          <ItemList items={[parent]} label="Belongs to" flat />
+        </section>
+      ) : null}
+      {children.length > 0 ? (
+        <section>
+          <h3 className="pb-1 text-sm font-semibold">Related work</h3>
+          <ItemList items={children} label="Related work" flat />
+        </section>
+      ) : null}
+      {history.length > 0 ? (
+        <section>
+          <h3 className="pb-1 text-sm font-semibold">Observed changes</h3>
+          <ol className="divide-y divide-line">
+            {history.map((event) => (
+              <EventRow key={event.seq} event={event} zone={zone} />
+            ))}
+          </ol>
+        </section>
+      ) : null}
+    </article>
+  )
+}
+
+export function ItemDetail({ id }: { id: string }) {
+  const query = useItem(id)
+  // Lost access wins over anything still held in memory.
+  if (query.error instanceof ApiRequestError && query.error.status === 404) {
+    return (
+      <div className="py-4">
+        <h2 className="text-lg font-semibold">Not available</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          Qamra can no longer read this item. Its source may be disconnected, or the item was removed.
+        </p>
+      </div>
+    )
+  }
+  if (query.data) return <Detail detail={query.data} />
+  return query.isError ? (
+    <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+  ) : (
+    <SkeletonRows rows={4} />
+  )
+}
