@@ -14,7 +14,8 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self' data:",
+  // blob: is for the preview of an image that is not sent yet.
+  "img-src 'self' data: blob:",
   "connect-src 'self'",
   "manifest-src 'self'",
   "base-uri 'none'",
@@ -33,7 +34,11 @@ function withSecurityHeaders(response: Response, isPrivate: boolean): Response {
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()')
   headers.set('strict-transport-security', 'max-age=31536000')
   headers.set('x-robots-tag', 'noindex, nofollow')
-  if (isPrivate) headers.set('cache-control', 'private, no-store')
+  if (isPrivate) {
+    // An image in a chat never changes, so the owner's browser may keep it for a day.
+    const image = response.ok && headers.get('content-type')?.startsWith('image/')
+    headers.set('cache-control', image ? 'private, max-age=86400, immutable' : 'private, no-store')
+  }
   return secured
 }
 

@@ -10,7 +10,7 @@ import {
 } from '../../db/rows'
 import { connect, connectError, disconnect, purge, requestRefresh } from '../connections'
 import { answer, create, runAction, syncAfterAction } from '../actions'
-import { markSeen, respondInChat, sendChat, stopChat } from '../chat'
+import { addFile, arrangeQueue, manageChat, markSeen, respondInChat, sendChat, stopChat } from '../chat'
 import { ApiError, conflict, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
 import { remapItems } from '../sync/projects'
@@ -23,11 +23,15 @@ import {
   chatBody,
   createBody,
   createProject,
+  fileQuery,
+  manageBody,
   patchSettings,
+  queueBody,
   readBody,
   readId,
   readPosition,
   readProvider,
+  readQuery,
   respondBody,
   runItemAction,
   seenBody,
@@ -204,6 +208,20 @@ writeRoutes.post('/items/:id/answer', async (c) => {
 writeRoutes.post('/items/:id/chat', async (c) =>
   c.json(await sendChat(c.env, readId(c), await readBody(c, chatBody, ACTION_BYTES)), 202),
 )
+
+writeRoutes.post('/items/:id/chat/files', async (c) =>
+  c.json(await addFile(c.env, readId(c), readQuery(c, fileQuery).name, c.req.raw), 201),
+)
+
+writeRoutes.post('/items/:id/chat/queue', async (c) => {
+  await arrangeQueue(c.env, readId(c), await readBody(c, queueBody))
+  return c.json({ ok: true })
+})
+
+writeRoutes.post('/items/:id/chat/manage', async (c) => {
+  await manageChat(c.env, readId(c), await readBody(c, manageBody))
+  return c.json({ ok: true })
+})
 
 writeRoutes.put('/items/:id/chat/seen', async (c) => {
   await markSeen(c.env, readId(c), await readBody(c, seenBody))

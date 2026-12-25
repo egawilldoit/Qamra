@@ -21,7 +21,7 @@ import type {
   TodayDto,
 } from '../../shared/api'
 import { type Env, endpointFor } from '../env'
-import { openChat, readChats, readOlder } from '../chat'
+import { openChat, readChats, readImage, readOlder, searchChats } from '../chat'
 import { notFound } from '../errors'
 import {
   ATTENTION_SCOPES,
@@ -48,6 +48,8 @@ import {
   type AppEnv,
   activityQuery,
   chatQuery,
+  imageQuery,
+  searchQuery,
   itemQuery,
   olderQuery,
   outcomeQuery,
@@ -250,7 +252,11 @@ readRoutes.get('/items/:id/content', async (c) => c.json({ content: await getCon
 
 readRoutes.get('/chats', async (c) => c.json(await readChats(c.env)))
 
-readRoutes.get('/items/:id/chat', async (c) => c.json(await readOlder(c.env, readId(c), readQuery(c, olderQuery))))
+readRoutes.get('/items/:id/chat', (c) => readOlder(c.env, readId(c), readQuery(c, olderQuery)))
+
+readRoutes.get('/items/:id/chat/search', (c) => searchChats(c.env, readId(c), readQuery(c, searchQuery).q))
+
+readRoutes.get('/items/:id/chat/image', (c) => readImage(c.env, readId(c), readQuery(c, imageQuery)))
 
 readRoutes.get('/items/:id/chat/live', async (c) =>
   openChat(c.env, readId(c), readQuery(c, chatQuery).conversation),

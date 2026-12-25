@@ -70,9 +70,35 @@ export const chatQuery = z.object({ conversation: conversation.default('') })
 export const olderQuery = z.object({
   conversation: conversation.default(''),
   before: z.coerce.number().int().positive().max(9_999_999_999_999),
+  since: z.coerce.number().int().nonnegative().max(9_999_999_999_999).optional(),
   reports: z.literal('1').optional(),
 })
-export const chatBody = z.strictObject({ conversation, text: z.string().trim().min(1).max(12_000), requestId })
+export const searchQuery = z.object({ q: z.string().trim().min(2).max(100) })
+export const imageQuery = z.object({
+  conversation: conversation.default(''),
+  message: z.string().regex(/^(m[0-9]{1,15}|j[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/),
+  n: z.coerce.number().int().min(0).max(99),
+})
+export const fileQuery = z.object({ name: z.string().max(300).default('') })
+export const chatBody = z
+  .strictObject({
+    conversation,
+    text: z.string().trim().max(12_000),
+    files: z.array(z.uuid()).max(10).default([]),
+    requestId,
+  })
+  .refine((body) => body.text !== '' || body.files.length > 0)
+export const queueBody = z.strictObject({
+  conversation,
+  action: z.enum(['remove', 'join', 'resume']),
+  id: z.string().min(1).max(256).optional(),
+})
+const named = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/)
+export const manageBody = z.union([
+  z.strictObject({ conversation: named, title: z.string().trim().min(1).max(100) }),
+  z.strictObject({ conversation: named, pinned: z.boolean() }),
+  z.strictObject({ conversation: named, archived: z.boolean() }),
+])
 export const seenBody = z.strictObject({ conversation, at: z.number().int().positive().max(9_999_999_999_999) })
 export const stopBody = z.strictObject({ conversation, generation: z.number().int() })
 export const respondBody = z.strictObject({

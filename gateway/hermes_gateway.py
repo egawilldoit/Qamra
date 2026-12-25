@@ -20,11 +20,13 @@ import hmac
 import importlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 import uvicorn
 from hermes_chat import Chat
+from hermes_files import MAX_FILE
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -43,6 +45,7 @@ ACTIONS = (
 TIERS = {"read", "operate"}
 POLICY_KEYS = {"allowed_bots", "allowed_tiers", "allowed_models", "allowed_destinations"}
 MAX_BODY_BYTES = 64 * 1024
+UPLOAD = re.compile(r"/chat/[^/]+/files\Z")
 
 
 def required(name: str) -> str:
@@ -88,7 +91,8 @@ class Guard:
         if len(supplied) != 1 or not hmac.compare_digest(supplied[0], self.expected):
             return await refuse(send, 401)
         length = next((value for key, value in headers if key == b"content-length"), b"0")
-        if not length.isdigit() or int(length) > MAX_BODY_BYTES:
+        limit = MAX_FILE if UPLOAD.match(scope["path"]) else MAX_BODY_BYTES
+        if not length.isdigit() or int(length) > limit:
             return await refuse(send, 413)
         return await self.app(scope, receive, send)
 

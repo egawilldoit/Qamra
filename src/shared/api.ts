@@ -270,6 +270,10 @@ export type ChatMessage = {
   job: string | null
   /** Work without a final answer yet. */
   open?: boolean
+  /** How many images belong to it. They are read one by one, see the image route. */
+  images?: number
+  /** Names of the files that were sent with it. */
+  files?: string[]
 }
 export type ChatSummary = {
   id: string
@@ -279,6 +283,8 @@ export type ChatSummary = {
   main: boolean
   /** Whether Qamra can write in it. */
   open: boolean
+  pinned: boolean
+  archived: boolean
   /** How often a person wrote in it. */
   asked: number
   /** When the bot last said something in it. */
@@ -302,11 +308,27 @@ export type ChatAsk = {
 export type LiveTurn = {
   submission: string | null
   text: string
+  /** Names of the files that came with the question. */
+  files: string[]
   at: number
   generation: number
   parts: ChatStep[]
   reply: string
   ask: ChatAsk | null
+}
+/** Messages that Hermes keeps until the bot is free, in their order. */
+export type ChatQueue = {
+  /** Someone stopped the bot and nothing goes on until it is resumed. */
+  held: boolean
+  items: {
+    id: string
+    submission: string
+    text: string
+    files: string[]
+    /** It can join the running answer instead of waiting for its end. */
+    canJoin: boolean
+    joining: boolean
+  }[]
 }
 export type TurnEnd = { status: 'done' | 'stopped' | 'failed'; error: string; at: number }
 /** One open conversation as Server-Sent Events, read live from Hermes and never stored. */
@@ -324,14 +346,29 @@ export type ChatEvent =
       /** Older job reports load on their own, so they never push the conversation out. */
       moreReports: boolean
       turn: LiveTurn | null
+      queue: ChatQueue
       ended?: TurnEnd
     }
   /** New or changed messages. `turn` is present only when it changes with them. */
   | { type: 'add'; messages: ChatMessage[]; conversations: ChatSummary[]; turn?: LiveTurn | null; ended?: TurnEnd }
   | { type: 'turn'; turn: LiveTurn }
+  | { type: 'queue'; queue: ChatQueue }
   | { type: 'text'; text: string }
   | { type: 'work'; parts: ChatStep[]; reply: string; ask: ChatAsk | null }
 export type OlderMessagesDto = { messages: ChatMessage[]; more: boolean }
+/** A message or job report that holds the words. The main chat has the empty name. */
+export type ChatHit = {
+  conversation: string
+  id: string
+  at: number
+  mine: boolean
+  job: string | null
+  before: string
+  match: string
+  after: string
+}
+export type ChatFileDto = { id: string; name: string; image: boolean }
+export type ChatChange = { title: string } | { pinned: boolean } | { archived: boolean }
 export type ChatSentDto = { conversation: string; submission: string }
 /** An approval is answered with `once` or `deny`. */
 export type ChatAnswerDto = Pick<ChatAsk, 'kind' | 'promptId' | 'generation'> & { answer: string }
@@ -357,11 +394,16 @@ export type CreateDto = {
  * GET    /api/items/:id/content            { content: ContentDto | null }   read live from the source
  * POST   /api/items/:id/answer             { requestId, answers }
  * GET    /api/items/:id/chat/live?conversation=   text/event-stream of ChatEvent (bots only)
- * GET    /api/items/:id/chat?conversation=&before=   OlderMessagesDto
- * GET    /api/items/:id/chat?reports=1&before=       OlderMessagesDto of job reports
+ * GET    /api/items/:id/chat?conversation=&before=&since=   OlderMessagesDto, with since all from then on
+ * GET    /api/items/:id/chat?reports=1&before=&since=       OlderMessagesDto of job reports
+ * GET    /api/items/:id/chat/search?q=     { hits: ChatHit[] }
+ * GET    /api/items/:id/chat/image?conversation=&message=&n=   the image itself
+ * POST   /api/items/:id/chat/files?name=   the bytes of one file, at most 8 MB -> 201 ChatFileDto
  * PUT    /api/items/:id/chat/seen          { conversation, at }
  * GET    /api/chats                        ChatsDto
- * POST   /api/items/:id/chat               { conversation, text, requestId } -> 202 ChatSentDto
+ * POST   /api/items/:id/chat               { conversation, text, files: id[], requestId } -> 202 ChatSentDto
+ * POST   /api/items/:id/chat/queue         { conversation, action: remove | join | resume, id? }
+ * POST   /api/items/:id/chat/manage        { conversation } & ChatChange
  * POST   /api/items/:id/chat/stop          { conversation, generation }
  * POST   /api/items/:id/chat/respond       { conversation } & ChatAnswerDto
  *          an empty conversation is the main chat

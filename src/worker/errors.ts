@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503
+  readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 503
   readonly code: string
   readonly retryAt: number | undefined
   constructor(status: ApiError['status'], code: string, message: string, retryAt?: number) {

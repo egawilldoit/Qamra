@@ -14,6 +14,7 @@ The policy file decides which bots can be read (tier read) and written to (tier 
 """
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -21,11 +22,13 @@ import socket
 import sqlite3
 import struct
 import time
+import unicodedata
 from contextlib import suppress
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
-from starlette.responses import JSONResponse, StreamingResponse
+from hermes_files import MARK, MAX_FILE, MAX_FILES, Uploads, answered, inline, load_image, sent
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
@@ -43,7 +46,17 @@ PAGE = 50
 REPORTS = 10
 FAR = 86_400
 WS_PROTOCOL = "hermes-gateway-v1"
-JSON_CONTENT = "\x00json:"
+HITS = 40
+# Messages with attachments are stored as a list of parts behind a zero byte, where text functions stop.
+# Only their text parts are read, never the image data.
+WORDS = (
+    "CASE WHEN substr(CAST(content AS BLOB), 1, 1) = x'00' THEN "
+    "(SELECT group_concat(CASE WHEN type = 'object' THEN json_extract(value, '$.text') END, char(10)) FROM json_each("
+    "CASE WHEN json_valid(CAST(substr(CAST(content AS BLOB), 7) AS TEXT)) "
+    "THEN CAST(substr(CAST(content AS BLOB), 7) AS TEXT) ELSE '[]' END)) "
+    "ELSE substr(COALESCE(content, ''), 1, 300000) END")
+# Words that joined a running answer are stored inside a note to the model.
+JOINED = re.compile(r"\[OUT-OF-BAND USER MESSAGE[^\]]*\](.*?)\[/OUT-OF-BAND USER MESSAGE\]", re.DOTALL)
 
 
 class Refused(Exception):
@@ -64,27 +77,48 @@ class ViewerRefused(Exception):
 # ------------------------------------------------------------------ the store
 
 
-def plain(content: str | bytes) -> str:
-    """Stored text as shown. Messages with attachments are stored as a list of parts."""
-    if isinstance(content, bytes):
-        content = content.decode("utf-8", "replace")
-    if content.startswith(JSON_CONTENT):
-        try:
-            parts = json.loads(content[len(JSON_CONTENT):])
-        except ValueError:
-            return "[attachment]"
-        if isinstance(parts, list):
-            texts = [part.get("text") or "" if part.get("type") == "text" else "[attachment]"
-                     for part in parts if isinstance(part, dict)]
-            return "\n".join(text for text in texts if text)
+def plain(content: str | None) -> str:
+    """Stored text as shown."""
+    if content is None:
+        return "[attachment]"
     skill = re.match(r'\[IMPORTANT: The user has invoked the "([^"\n]{1,80})" skill', content)
     return f"Used the skill {skill[1]}" if skill else content
 
 
 def message(key: str, mine: bool, text: str, at: float, steps=None, job=None) -> dict:
+    files = []
+    if mine:
+        text, images, files = sent(text)
+    else:
+        text, images = answered(text)
     return {
         "id": key, "mine": mine, "text": text[:MAX_SHOWN], "at": int(at * 1000),
-        "cut": len(text) > MAX_SHOWN, "steps": steps or [], "job": job}
+        "cut": len(text) > MAX_SHOWN, "steps": steps or [], "job": job,
+        **({"images": len(images)} if images else {}), **({"files": files} if files else {})}
+
+
+def fold(char: str) -> str:
+    """Letters without case or accents, so "resume" finds "Résumé"."""
+    return "".join(part for part in unicodedata.normalize("NFKD", char) if not unicodedata.combining(part)).casefold()
+
+
+def snippet(text: str, wanted: str) -> dict | None:
+    """The words around the first match, or None."""
+    if wanted not in fold(text):
+        return None
+    folded, places = "", []
+    for index, char in enumerate(text):
+        part = fold(char)
+        folded += part
+        places += [index] * len(part)
+    start = folded.find(wanted)
+    if start < 0:
+        return None
+    first, last = places[start], places[start + len(wanted) - 1] + 1
+    begin = max(0, first - 40)
+    return {
+        "before": ("… " if begin else "") + re.sub(r"\s+", " ", text[begin:first]),
+        "match": re.sub(r"\s+", " ", text[first:last]), "after": re.sub(r"\s+", " ", text[last:last + 120])}
 
 
 def signature(home: Path) -> tuple:
@@ -104,37 +138,57 @@ class Store:
         self.bridge = bridge
         self.bot = bot
 
-    def chats(self, db) -> list[dict]:
+    def groups(self, db) -> dict[str, list]:
+        """The stored sessions of every conversation, newest first."""
         marks = ",".join("?" for _ in INTERNAL)
         rows = db.execute(
-            "SELECT id, title, source, chat_id, hidden, started_at, "
+            "SELECT id, title, source, chat_id, hidden, archived, pinned, started_at, "
             "COALESCE(last_activity_at, started_at) AS last_at FROM sessions "
-            f"WHERE archived = 0 AND source NOT IN ({marks}) AND (message_count > 0 OR title = ?) "
-            "ORDER BY last_at DESC LIMIT 300", (*INTERNAL, MAIN_TITLE)).fetchall()
+            f"WHERE source NOT IN ({marks}) AND (message_count > 0 OR title = ?) "
+            "ORDER BY archived, last_at DESC LIMIT 400", (*INTERNAL, MAIN_TITLE)).fetchall()
         # Hermes continues a long or cleared chat in a new row that names the first one as its chat.
         ids = {row["id"] for row in rows}
-        said = self.said(db, list(ids))
         groups: dict[str, list] = {}
         for row in rows:
             chat = str(row["chat_id"] or "")
             groups.setdefault(chat if chat.startswith("local-") or chat in ids else row["id"], []).append(row)
+        # Live ones come first, so an archived piece never hides the rest of its chat.
+        return {
+            key: [row for row in pieces if not row["archived"]] or pieces
+            for key, pieces in groups.items() if CONVERSATION.match(key)}
+
+    def chats(self, db) -> list[dict]:
+        groups = self.groups(db)
+        said = self.said(db, [row["id"] for pieces in groups.values() for row in pieces])
         chats = []
         for key, pieces in groups.items():
             first = next((row for row in pieces if row["id"] == key), pieces[0])
-            main = any(row["title"] == MAIN_TITLE for row in pieces)
-            if (first["hidden"] and not main) or not CONVERSATION.match(key):
+            archived = bool(pieces[0]["archived"])
+            main = not archived and any(row["title"] == MAIN_TITLE for row in pieces)
+            if first["hidden"] and not main:
                 continue
             chats.append({
                 "id": key, "title": first["title"] or next((row["title"] for row in pieces if row["title"]), None),
                 "at": int(pieces[0]["last_at"] * 1000), "main": main,
-                "open": main or key.startswith("local-") or first["source"] == "api_server",
+                "open": not archived and (main or key.startswith("local-") or first["source"] == "api_server"),
+                "pinned": bool(first["pinned"]), "archived": archived,
                 "asked": sum(said.get(row["id"], (0, 0))[0] for row in pieces),
                 "spoke": int(max(said.get(row["id"], (0, 0))[1] for row in pieces) * 1000)})
             if main:
                 # Job reports are shown in the main chat.
                 newest, _ = self.reports(db, time.time() + FAR, 1)
                 chats[-1]["spoke"] = max(chats[-1]["spoke"], *(entry["at"] for entry in newest), 0)
-        return sorted(chats, key=lambda chat: not chat["main"])[:60]
+        return sorted(chats, key=lambda chat: (chat["archived"], not chat["main"], not chat["pinned"], -chat["at"]))[:80]
+
+    def pieces(self, conversation: str) -> tuple[list[str], bool]:
+        """The sessions behind one chat, the one that names it first, and whether it is the main chat."""
+        with self.bridge._read_store(self.bot) as (_, db):
+            rows = self.groups(db).get(conversation, [])
+        ids = [row["id"] for row in rows]
+        if conversation in ids:
+            ids.remove(conversation)
+            ids.insert(0, conversation)
+        return ids, any(row["title"] == MAIN_TITLE for row in rows)
 
     def said(self, db, ids: list[str]) -> dict[str, tuple[int, float]]:
         """How often a person wrote in each session, and when the bot last answered there."""
@@ -149,29 +203,31 @@ class Store:
     def lineage(self, db, conversation: str) -> list[str]:
         """Every stored piece of one conversation."""
         pieces = set(self.bridge._continuation(db, conversation) or [conversation])
-        row = db.execute("SELECT chat_id FROM sessions WHERE id = ?", (conversation,)).fetchone()
+        row = db.execute("SELECT chat_id, archived FROM sessions WHERE id = ?", (conversation,)).fetchone()
         chat = str(row["chat_id"] or "") if row else ""
         if chat and (chat.startswith("local-") or chat == conversation):
             pieces.update(piece["id"] for piece in db.execute(
-                "SELECT id FROM sessions WHERE chat_id = ? AND archived = 0 LIMIT 100", (chat,)))
+                "SELECT id FROM sessions WHERE chat_id = ? AND archived = ? LIMIT 100", (chat, row["archived"])))
         return sorted(pieces)
 
-    def spoken(self, db, conversation: str, before: float) -> tuple[list[dict], bool]:
-        """Messages before a time, oldest first. Work between two answers becomes steps of the next one."""
+    def spoken(self, db, conversation: str, before: float, since: float = 0) -> tuple[list[dict], bool]:
+        """Messages before a time, oldest first. Work between two answers becomes steps of the next one.
+
+        With `since` they are all messages from then on, so a search result joins what is on screen."""
         pieces = self.lineage(db, conversation)
         marks = ",".join("?" for _ in pieces)
+        limit = 4000 if since else 400
         # A shortened chat keeps its older messages as compacted, and copies carry the same order.
         rows = db.execute(
             "SELECT MAX(id) AS id, COALESCE(display_order, id) AS place, role, timestamp, "
-            # Text functions stop at the zero byte that marks a stored list of parts.
-            "CASE WHEN substr(CAST(content AS BLOB), 1, 1) = x'00' THEN substr(CAST(content AS BLOB), 1, 200000) "
-            "ELSE substr(COALESCE(content, ''), 1, ?) END AS content, "
+            f"{WORDS} AS content, display_kind, CASE WHEN display_kind = 'steer' THEN api_content END AS sidecar, "
             "CASE WHEN json_valid(tool_calls) THEN (SELECT group_concat(json_extract(value, '$.function.name'), '|') "
             "FROM json_each(tool_calls)) END AS tools FROM messages "
             f"WHERE session_id IN ({marks}) AND (active = 1 OR compacted = 1) AND _compressed_summary = 0 "
-            "AND role IN ('user', 'assistant') AND display_kind IS NULL AND timestamp < ? "
-            "GROUP BY session_id, COALESCE(display_order, id) ORDER BY timestamp DESC, id DESC LIMIT 400",
-            (MAX_SHOWN + 200, *pieces, before)).fetchall()
+            "AND role IN ('user', 'assistant') AND (display_kind IS NULL OR (display_kind = 'steer' AND role = 'user')) "
+            "AND timestamp < ? AND timestamp >= ? "
+            "GROUP BY session_id, COALESCE(display_order, id) ORDER BY timestamp DESC, id DESC LIMIT ?",
+            (*pieces, before, since, limit)).fetchall()
         messages: list[dict] = []
         steps: list[dict] = []
         last = None
@@ -190,6 +246,12 @@ class Store:
             if identity in seen:
                 continue
             seen.add(identity)
+            if row["display_kind"]:
+                joined = JOINED.search(row["content"] or "") or JOINED.search(row["sidecar"] or "")
+                if joined:
+                    # The answer went on, so its steps stay together.
+                    messages.append(message(f"m{row['place']}", True, joined[1].strip(), row["timestamp"]))
+                continue
             text = plain(row["content"])
             if row["role"] == "user":
                 close()
@@ -206,34 +268,89 @@ class Store:
         close()
         for entry in messages[:-1]:
             entry.pop("open", None)
-        return messages[-PAGE:], len(messages) > PAGE or len(rows) == 400
+        if since:
+            return messages, True
+        return messages[-PAGE:], len(messages) > PAGE or len(rows) == limit
 
-    def reports(self, db, before: float, limit: int = REPORTS) -> tuple[list[dict], bool]:
+    def reports(self, db, before: float, limit: int = REPORTS, since: float = 0) -> tuple[list[dict], bool]:
         """Answers of the bot's scheduled jobs before a time, oldest first, and whether there are more."""
         rows = db.execute(
             "SELECT s.id, s.title, m.timestamp, substr(m.content, 1, ?) AS content FROM sessions s "
             "JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE session_id = s.id "
             "AND role = 'assistant' AND active = 1 AND tool_calls IS NULL AND trim(COALESCE(content, '')) <> '') "
-            "WHERE s.source = 'cron' AND s.end_reason = 'cron_complete' AND m.timestamp < ? "
+            "WHERE s.source = 'cron' AND s.end_reason = 'cron_complete' AND m.timestamp < ? AND m.timestamp >= ? "
             # A job that had nothing to say is not a report.
             "AND ltrim(m.content, char(9, 10, 13, 32)) NOT LIKE '[SILENT]%' "
-            "ORDER BY m.timestamp DESC LIMIT ?", (MAX_SHOWN + 200, before, limit + 1)).fetchall()
+            "ORDER BY m.timestamp DESC LIMIT ?", (MAX_SHOWN + 200, before, since, limit + 1)).fetchall()
         return [
             message(f"j{row['id']}", False, plain(row["content"]), row["timestamp"],
                     job=str(row["title"] or "Scheduled job").rsplit(" · ", 1)[0])
             for row in reversed(rows[:limit])], len(rows) > limit
 
-    def older_reports(self, before: float) -> dict:
+    def older_reports(self, before: float, since: float = 0) -> dict:
         with self.bridge._read_store(self.bot) as (_, db):
-            messages, more = self.reports(db, before)
-        return {"messages": messages, "more": more}
+            messages, more = self.reports(db, before, 200 if since else REPORTS, since)
+        return {"messages": messages, "more": more or since > 0}
+
+    def search(self, words: str) -> list[dict]:
+        """Messages and job reports of this bot that hold the words, newest first."""
+        wanted = "".join(fold(char) for char in words)
+        with self.bridge._read_store(self.bot) as (_, db):
+            names = {chat["id"]: "" if chat["main"] else chat["id"] for chat in self.chats(db)}
+            owner = {row["id"]: names[key] for key, pieces in self.groups(db).items() if key in names for row in pieces}
+            marks = ",".join("?" for _ in owner)
+            rows = db.execute(
+                "SELECT MAX(id) AS id, COALESCE(display_order, id) AS place, session_id, role, timestamp, "
+                f"{WORDS} AS content FROM messages WHERE session_id IN ({marks}) AND (active = 1 OR compacted = 1) "
+                "AND _compressed_summary = 0 AND role IN ('user', 'assistant') AND display_kind IS NULL "
+                "AND tool_calls IS NULL GROUP BY session_id, COALESCE(display_order, id) "
+                "ORDER BY timestamp DESC, id DESC LIMIT 20000", list(owner)).fetchall()
+            reports = self.reports(db, time.time() + FAR, 300)[0] if "" in names.values() else []
+        found: dict[tuple, dict] = {}
+        for row in rows:
+            entry = message(f"m{row['place']}", row["role"] == "user", plain(row["content"]), row["timestamp"])
+            if len(found) >= HITS and entry["at"] < min(hit["at"] for hit in found.values()):
+                break
+            if part := snippet(entry["text"], wanted):
+                # Copies of a message: the one the conversation shows is the last here.
+                found[(row["role"], row["timestamp"], entry["text"])] = {
+                    "conversation": owner[row["session_id"]], "id": entry["id"], "at": entry["at"],
+                    "mine": entry["mine"], "job": None, **part}
+        hits = list(found.values())
+        for entry in reports:
+            if part := snippet(entry["text"], wanted):
+                hits.append({"conversation": "", "id": entry["id"], "at": entry["at"], "mine": False, "job": entry["job"], **part})
+        return sorted(hits, key=lambda hit: -hit["at"])[:HITS]
+
+    def image(self, conversation: str, key: str, number: int) -> str | None:
+        """The path of an image that a stored message names."""
+        with self.bridge._read_store(self.bot) as (_, db):
+            if key[0] == "j":
+                row = db.execute(
+                    f"SELECT role, {WORDS} AS content FROM messages WHERE session_id = ? AND role = 'assistant' "
+                    "AND active = 1 AND tool_calls IS NULL AND trim(COALESCE(content, '')) <> '' "
+                    "ORDER BY id DESC LIMIT 1", (key[1:],)).fetchone()
+            else:
+                if not conversation:
+                    conversation = next((chat["id"] for chat in self.chats(db) if chat["main"]), "")
+                pieces = self.lineage(db, conversation)
+                marks = ",".join("?" for _ in pieces)
+                row = db.execute(
+                    f"SELECT role, {WORDS} AS content FROM messages WHERE session_id IN ({marks}) "
+                    "AND COALESCE(display_order, id) = ? AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT 1",
+                    (*pieces, int(key[1:]))).fetchone()
+        if row is None or row["content"] is None:
+            return None
+        paths = sent(row["content"])[1] if row["role"] == "user" else answered(row["content"])[1]
+        return paths[number] if number < len(paths) else None
 
     def spoke(self) -> dict[str, int]:
         """When the bot last said something, by chat. The main chat has the empty name."""
         with self.bridge._read_store(self.bot) as (_, db):
-            return {"" if chat["main"] else chat["id"]: chat["spoke"] for chat in self.chats(db) if chat["spoke"]}
+            return {"" if chat["main"] else chat["id"]: chat["spoke"]
+                    for chat in self.chats(db) if chat["spoke"] and not chat["archived"]}
 
-    def page(self, conversation: str, before: float | None = None) -> dict:
+    def page(self, conversation: str, before: float | None = None, since: float = 0) -> dict:
         """The latest messages of a conversation, or those before a time. Empty means the main chat."""
         until = before if before is not None else time.time() + FAR
         with self.bridge._read_store(self.bot) as (_, db):
@@ -242,7 +359,7 @@ class Store:
             if chat is None and conversation and not STARTED_HERE.match(conversation):
                 raise Refused(404, "gone")
             current = chat["id"] if chat else conversation
-            messages, more = self.spoken(db, current, until) if chat else ([], False)
+            messages, more = self.spoken(db, current, until, since) if chat else ([], False)
             more_reports = False
             if before is None and (not conversation or (chat and chat["main"])):
                 reports, more_reports = self.reports(db, until)
@@ -348,6 +465,10 @@ class Room:
         self.listeners: set[asyncio.Queue] = set()
         self.view: dict | None = None
         self.turn: dict | None = None
+        # Messages Hermes keeps until the bot is free, in their order.
+        self.queue: dict = {"held": False, "items": []}
+        # What was sent from here, because Hermes names neither the files nor the words of every waiting message.
+        self.sent: dict[str, dict] = {}
         self.viewer: Viewer | None = None
         self.session = ""
         self.seen = 0
@@ -387,7 +508,7 @@ class Room:
             lost = any(entry["id"] not in fresh and entry["at"] >= start and not entry["job"] and not entry.get("open")
                        for entry in old["messages"])
             if lost or old["conversation"] != page["conversation"]:
-                self.tell({"type": "page", **page, "turn": self.snapshot(), **extra})
+                self.tell({**self.picture(), **extra})
                 return
             added = [entry for entry in page["messages"] if before.get(entry["id"]) != entry]
             unfinished = any(entry.get("open") for entry in old["messages"])
@@ -434,12 +555,40 @@ class Room:
             await self.refresh()
         queue: asyncio.Queue = asyncio.Queue(4000)
         # No await between the snapshot and joining, so nothing is lost or told twice.
-        queue.put_nowait({"type": "page", **self.view, "turn": self.snapshot()})
+        queue.put_nowait(self.picture())
         self.listeners.add(queue)
         return queue
 
+    def picture(self) -> dict:
+        return {"type": "page", **self.view, "turn": self.snapshot(), "queue": self.queue}
+
     def snapshot(self) -> dict | None:
         return json.loads(json.dumps(self.turn)) if self.turn else None
+
+    # -- what waits
+
+    def remember(self, submission: str, text: str, uploads: list[dict]) -> None:
+        self.sent[submission] = {"text": text, "files": [entry["name"] for entry in uploads]}
+        while len(self.sent) > 100:
+            del self.sent[next(iter(self.sent))]
+
+    def line_up(self, state: dict, told: bool = True) -> None:
+        items = []
+        for row in state["pending"]:
+            waits = row.get("status") == "queued" or row.get("steering")
+            if not waits or row.get("automation") or row.get("display_kind") == "hidden":
+                continue
+            submission = str(row.get("input_id") or "")
+            text, images, files = sent(str(row.get("text") or ""))
+            known = self.sent.get(submission) or {"text": text, "files": files + ["Image"] * len(images)}
+            items.append({
+                "id": str(row["admission_id"]), "submission": submission, "text": known["text"][:MAX_SHOWN],
+                "files": known["files"], "canJoin": "steer" in (row.get("controls") or []), "joining": bool(row.get("steering"))})
+        queue = {"held": bool(state.get("queue_held")) and bool(items), "items": items}
+        if queue != self.queue:
+            self.queue = queue
+            if told:
+                self.tell({"type": "queue", "queue": queue})
 
     # -- the running answer
 
@@ -485,9 +634,14 @@ class Room:
 
             listening = asyncio.create_task(viewer.listen(on_event))
             try:
+                # Tells Hermes that files are always named with their message, so none is added by itself.
+                with suppress(ViewerRefused):
+                    await viewer.call("runtime.describe")
                 state = await viewer.call("session.resume", session_id=target, omit_messages=True)
                 self.session, self.seen, self.epoch = state["stored_session_id"], 0, state["replay_epoch"]
                 had, self.turn = self.turn, None
+                if isinstance(state.get("pending"), list):
+                    self.line_up(state)
                 if state.get("running"):
                     self.turn = self.blank(state.get("execution_generation"))
                     back = await viewer.call(
@@ -515,7 +669,7 @@ class Room:
 
     def blank(self, generation) -> dict:
         return {
-            "submission": None, "text": "", "at": int(time.time() * 1000), "generation": generation or 0,
+            "submission": None, "text": "", "files": [], "at": int(time.time() * 1000), "generation": generation or 0,
             "parts": [], "reply": "", "ask": None}
 
     def began(self, turn: dict) -> int:
@@ -547,11 +701,16 @@ class Room:
         kind = event.get("type")
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
         out: dict | None = None
+        if kind == "session.info" and told and isinstance(payload.get("pending"), list):
+            self.line_up(payload)
         if kind == "message.start":
             self.turn = self.blank(event.get("execution_generation"))
-            self.turn["submission"] = payload.get("user_submission_id")
-            if not payload.get("display_kind"):
-                self.turn["text"] = str(payload.get("user_text") or "")
+            submission = self.turn["submission"] = payload.get("user_submission_id")
+            if submission in self.sent:
+                self.turn.update(self.sent[submission])
+            elif not payload.get("display_kind"):
+                self.turn["text"], images, files = sent(str(payload.get("user_text") or ""))
+                self.turn["files"] = files + ["Image"] * len(images)
             out = {"type": "turn", "turn": self.snapshot()}
         elif kind in ("message.complete", "session.info"):
             if self.turn is None or (kind == "session.info" and payload.get("running") is not False):
@@ -622,6 +781,22 @@ class Room:
         self.hurry = time.monotonic() + 20
         self.nudge.set()
 
+    async def stage(self, uploads: list[dict]) -> tuple[str, dict]:
+        """Hands the files to Hermes. Gives the lines for the message and its image attachments."""
+        for entry in uploads:
+            if entry["staged"]:
+                continue
+            data = base64.b64encode(entry["data"]).decode()
+            if entry["kind"]:
+                put = await self.call("image.attach_bytes", content_base64=data, filename=entry["name"])
+                entry["staged"] = {"path": put["path"], "mime": put["mime"]}
+            else:
+                put = await self.call("file.attach", name=entry["name"], data_url=f"data:application/octet-stream;base64,{data}")
+                entry["staged"] = put["ref_text"]
+        lines = [entry["staged"] for entry in uploads if not entry["kind"]]
+        images = [entry["staged"] for entry in uploads if entry["kind"]]
+        return f"\n\n{MARK}\n" + "\n".join(lines) if lines else "", {"attachments": images} if images else {}
+
     async def call(self, method: str, **params) -> dict:
         """An action through the viewer connection, waiting for it to come up if it must."""
         self.held += 1
@@ -649,10 +824,15 @@ class Room:
 
 class Chat:
     """GET  /chats                              when each bot last said something, by chat
-    GET  /chat/{bot}?conversation=&before=   older messages
-    GET  /chat/{bot}?reports=1&before=       older job reports
+    GET  /chat/{bot}?conversation=&before=&since=   older messages, with `since` all from then on
+    GET  /chat/{bot}?reports=1&before=&since=       older job reports
+    GET  /chat/{bot}/search?q=               messages and reports that hold the words
+    GET  /chat/{bot}/image?conversation=&message=&n=   an image that a message names
     GET  /chat/{bot}/live?conversation=      Server-Sent Events, the whole picture first
-    POST /chat/{bot}                         {conversation, text, requestId} -> {conversation, submission}
+    POST /chat/{bot}                         {conversation, text, files, requestId} -> {conversation, submission}
+    POST /chat/{bot}/files?name=             the bytes of one file -> {id, name, image}
+    POST /chat/{bot}/queue                   {conversation, action: remove | join | resume, id}
+    POST /chat/{bot}/manage                  {conversation, title | pinned | archived}
     POST /chat/{bot}/stop                    {conversation, generation}
     POST /chat/{bot}/respond                 {conversation, kind, promptId, generation, answer}
 
@@ -663,13 +843,19 @@ class Chat:
         self.bridge = bridge
         self.rooms: dict[tuple[str, str], Room] = {}
         self.known: dict[str, tuple[tuple, dict]] = {}
+        self.uploads = Uploads()
 
     def routes(self) -> list[Route]:
         return [
             Route("/chats", self.overview, methods=["GET"]),
             Route("/chat/{bot}", self.guarded(self.read, "read"), methods=["GET"]),
             Route("/chat/{bot}/live", self.guarded(self.live, "read"), methods=["GET"]),
+            Route("/chat/{bot}/search", self.guarded(self.search, "read"), methods=["GET"]),
+            Route("/chat/{bot}/image", self.guarded(self.image, "read"), methods=["GET"]),
             Route("/chat/{bot}", self.guarded(self.send, "operate"), methods=["POST"]),
+            Route("/chat/{bot}/files", self.guarded(self.upload, "operate"), methods=["POST"]),
+            Route("/chat/{bot}/queue", self.guarded(self.arrange, "operate"), methods=["POST"]),
+            Route("/chat/{bot}/manage", self.guarded(self.manage, "operate"), methods=["POST"]),
             Route("/chat/{bot}/stop", self.guarded(self.stop, "operate"), methods=["POST"]),
             Route("/chat/{bot}/respond", self.guarded(self.respond, "operate"), methods=["POST"]),
         ]
@@ -748,17 +934,42 @@ class Chat:
     async def read(self, request, bot, home):
         wanted = self.conversation(request.query_params.get("conversation"))
         before = request.query_params.get("before", "")
-        if not before.isdigit() or len(before) > 15:
+        since = request.query_params.get("since", "0")
+        if not all(value.isascii() and value.isdigit() and len(value) <= 15 for value in (before, since)):
             raise Refused(400, "invalid")
         try:
             store = Store(self.bridge, bot)
             if request.query_params.get("reports") == "1":
-                page = await asyncio.to_thread(store.older_reports, int(before) / 1000)
+                page = await asyncio.to_thread(store.older_reports, int(before) / 1000, int(since) / 1000)
             else:
-                page = await asyncio.to_thread(store.page, wanted, int(before) / 1000)
+                page = await asyncio.to_thread(store.page, wanted, int(before) / 1000, int(since) / 1000)
         except (self.bridge.BridgeError, sqlite3.Error, OSError, ValueError):
             raise Refused(503, "unreadable") from None
         return JSONResponse({"messages": page["messages"], "more": page["more"]})
+
+    async def search(self, request, bot, home):
+        words = " ".join(request.query_params.get("q", "").split())
+        if not 2 <= len(words) <= 100:
+            raise Refused(400, "invalid")
+        try:
+            hits = await asyncio.to_thread(Store(self.bridge, bot).search, words)
+        except (self.bridge.BridgeError, sqlite3.Error, OSError, ValueError):
+            raise Refused(503, "unreadable") from None
+        return JSONResponse({"hits": hits})
+
+    async def image(self, request, bot, home):
+        key, number = request.query_params.get("message", ""), request.query_params.get("n", "")
+        if not re.fullmatch(r"m[0-9]{1,15}|j[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", key) or not re.fullmatch(r"[0-9]{1,2}", number):
+            raise Refused(400, "invalid")
+        wanted = self.conversation(request.query_params.get("conversation"))
+        try:
+            path = await asyncio.to_thread(Store(self.bridge, bot).image, wanted, key, int(number))
+        except (self.bridge.BridgeError, sqlite3.Error, OSError, ValueError):
+            raise Refused(503, "unreadable") from None
+        found = await asyncio.to_thread(load_image, home, path) if path else None
+        if found is None:
+            raise Refused(404, "gone")
+        return Response(found[0], media_type=found[1])
 
     async def live(self, request, bot, home):
         room = await self.room(bot, home, self.conversation(request.query_params.get("conversation")))
@@ -784,11 +995,17 @@ class Chat:
         body = await self.body(request)
         conversation, text, request_id = (body.get(key) for key in ("conversation", "text", "requestId"))
         conversation = self.conversation(conversation)
+        files = body.get("files") or []
         if not (
             isinstance(request_id, str) and REQUEST.match(request_id)
-            and isinstance(text, str) and text.strip() and len(text) <= MAX_MESSAGE
+            and isinstance(text, str) and (text.strip() or files) and len(text) <= MAX_MESSAGE
+            and isinstance(files, list) and len(files) <= MAX_FILES
+            and all(isinstance(key, str) and REQUEST.match(key) for key in files)
         ):
             raise Refused(400, "invalid")
+        uploads = self.uploads.find(bot, files)
+        if uploads is None:
+            raise Refused(409, "files_gone")
         try:
             # A budget is enforced by the bridge's own runs only, so it must not be bypassed here.
             if self.bridge.run_budgets.resolve_budget(bot).get("configured"):
@@ -809,12 +1026,15 @@ class Chat:
             if not room.view["open"]:
                 raise Refused(409, "read_only")
             if STARTED_HERE.match(target) or not await asyncio.to_thread(self.is_local, bot, target):
-                submission = await self.start_run(bot, target, text, request_id)
+                submission = await self.start_run(bot, target, text, request_id, uploads)
+                room.remember(submission, text, uploads)
                 room.hasten()
             else:
-                # Hermes recognises a repeated submission ID and does not run it again.
-                await room.call("prompt.submit", text=text, submission_id=request_id)
+                lines, attachments = await room.stage(uploads)
                 submission = request_id
+                room.remember(submission, text, uploads)
+                # Hermes recognises a repeated submission ID and does not run it again.
+                await room.call("prompt.submit", text=text + lines, submission_id=request_id, **attachments)
             outcome = "started"
         finally:
             self.bridge.wave1.record_audit(bot, "qamra_chat", "operate", outcome=outcome)
@@ -828,10 +1048,26 @@ class Chat:
             raise Refused(503, "unreadable") from None
         return row is not None and row["source"] != "api_server"
 
-    async def start_run(self, bot: str, conversation: str, text: str, request_id: str) -> str:
-        """Chats that began over the Hermes API continue there."""
+    async def start_run(self, bot: str, conversation: str, text: str, request_id: str, uploads: list[dict]) -> str:
+        """Chats that began over the Hermes API continue there. It takes images, but no other files."""
+        images = [entry for entry in uploads if entry["kind"]]
+        documents = [entry for entry in uploads if not entry["kind"]]
+        if documents:
+            words = inline(documents)
+            if words is None:
+                raise Refused(409, "text_files_only")
+            text += words
+        message_input: str | list = text
+        if images:
+            # The API takes 10 MB, and an image grows by a third on its way.
+            if sum(len(entry["data"]) for entry in images) > 7_000_000:
+                raise Refused(409, "too_large")
+            message_input = [{"role": "user", "content": [
+                *([{"type": "text", "text": text}] if text.strip() else []),
+                *({"type": "image_url", "image_url": {
+                    "url": f"data:{entry['kind']};base64,{base64.b64encode(entry['data']).decode()}"}} for entry in images)]}]
         result = await self.bridge._api(
-            bot, "POST", "/v1/runs", payload={"input": text, "session_id": conversation},
+            bot, "POST", "/v1/runs", payload={"input": message_input, "session_id": conversation},
             request_id=request_id, existing_only=True)
         run_id = result.get("run_id")
         if isinstance(run_id, str) and RUN.match(run_id):
@@ -843,6 +1079,68 @@ class Chat:
         if status == 429:
             raise Refused(429, "busy")
         raise Refused(503 if status >= 500 else 409, "refused")
+
+    async def upload(self, request, bot, home):
+        if "content-length" not in request.headers:
+            raise Refused(411, "invalid")
+        data = await request.body()
+        if not data or len(data) > MAX_FILE:
+            raise Refused(400, "invalid")
+        return JSONResponse(self.uploads.add(bot, request.query_params.get("name", ""), data), status_code=201)
+
+    async def arrange(self, request, bot, home):
+        """Changes what waits. The row must be known to wait, because Hermes would stop one that runs."""
+        body = await self.body(request)
+        action, wanted = body.get("action"), body.get("id")
+        if action not in ("remove", "join", "resume"):
+            raise Refused(400, "invalid")
+        room = await self.room(bot, home, self.conversation(body.get("conversation")))
+        if action == "resume":
+            await room.call("prompt.resume_queue")
+        elif not any(item["id"] == wanted and not item["joining"] for item in room.queue["items"]):
+            raise Refused(409, "started")
+        else:
+            await room.call("prompt.cancel" if action == "remove" else "prompt.steer_queued", admission_id=wanted)
+        self.bridge.wave1.record_audit(bot, "qamra_chat_queue", "operate", outcome="requested")
+        return JSONResponse({"ok": True})
+
+    async def manage(self, request, bot, home):
+        """Renames, pins or archives a chat. The main chat is found by its name, so it keeps it."""
+        body = await self.body(request)
+        conversation = self.conversation(body.pop("conversation", None))
+        title = body.get("title")
+        if not (
+            conversation and len(body) == 1
+            and (type(body.get("pinned")) is bool or type(body.get("archived")) is bool
+                 or (isinstance(title, str) and 0 < len(title.strip()) <= 100))
+        ):
+            raise Refused(400, "invalid")
+        if title is not None:
+            body["title"] = " ".join(title.split())
+            if body["title"].casefold() == MAIN_TITLE.casefold():
+                raise Refused(409, "title")
+        try:
+            pieces, main = await asyncio.to_thread(Store(self.bridge, bot).pieces, conversation)
+        except (self.bridge.BridgeError, sqlite3.Error, OSError, ValueError):
+            raise Refused(503, "unreadable") from None
+        if not pieces:
+            raise Refused(404, "gone")
+        if main:
+            raise Refused(409, "main")
+        for piece in pieces if "archived" in body else pieces[:1]:
+            result = await self.bridge._api(
+                bot, "PATCH", f"/api/sessions/{quote(piece, safe='')}", payload=body, existing_only=True)
+            if "error" in result:
+                status = result.get("http_status")
+                if status == 400 and title is not None:
+                    raise Refused(409, "title")
+                raise Refused(503 if status is None or status >= 500 else 409, "unconfirmed" if status is None else "refused")
+        self.bridge.wave1.record_audit(bot, "qamra_chat_manage", "operate", outcome="done")
+        for (owner, _), room in list(self.rooms.items()):
+            if owner == bot:
+                room.later(room.refresh())
+                room.hasten()
+        return JSONResponse({"ok": True})
 
     async def stop(self, request, bot, home):
         body = await self.body(request)
