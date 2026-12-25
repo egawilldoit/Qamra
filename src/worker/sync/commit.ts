@@ -9,6 +9,8 @@ import { sha256 } from '../crypto'
 import { scopeId } from './scopes'
 
 const PARTIAL_TOUCH_MS = 6 * 3_600_000
+/** Allows for clock differences and one missed read. */
+const NEWS_MARGIN_MS = 15 * 60_000
 
 export type CommitInput = {
   db: D1Database
@@ -200,7 +202,10 @@ export async function commitScope(input: CommitInput): Promise<CommitSummary> {
 
     const after = transitionOf(next)
     const before = previous ? transitionOf(previous) : null
-    if (before === null ? !baseline : before !== after) {
+    // Something first listed now but last changed before the previous read is old, not news.
+    const isNews =
+      !baseline && (observation.sourceUpdatedAt ?? observedAt) > (scope.last_success_at ?? 0) - NEWS_MARGIN_MS
+    if (before === null ? isNews : before !== after) {
       transitions.push({
         key: `${id}:${previous?.revision ?? 0}:${digestOf(after)}`,
         item_id: id,
