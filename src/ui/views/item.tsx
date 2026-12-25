@@ -1,9 +1,13 @@
+import { Link } from '@tanstack/react-router'
 import { ExternalLink, Pin } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../domain/labels'
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
 import { ItemActions } from '../components/actions'
-import { Button, Select } from '../components/button'
+import { IconButton, Select } from '../components/button'
+import { Chat } from '../components/chat'
+import { Face, moodOf } from '../components/face'
+import { Markdown } from '../components/markdown'
 import { EventRow } from '../components/history'
 import { ItemList } from '../components/item-row'
 import { Age } from '../components/moon-phase'
@@ -11,7 +15,7 @@ import { ErrorState, SkeletonRows } from '../components/states'
 import { ReasonMark, SourceMark, StateMark } from '../components/state-mark'
 import { ApiRequestError } from '../lib/api'
 import { formatInstant, formatPlanDate } from '../lib/format'
-import { useAssignItemProject, useContent, useItem, usePin, useProjects, useSettings } from '../lib/queries'
+import { useAssignItemProject, useContent, useItem, useItems, usePin, useProjects, useSettings } from '../lib/queries'
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -83,10 +87,10 @@ function ProjectPicker({ detail }: { detail: ItemDetailDto }) {
   )
 }
 
-function Content({ item, zone }: { item: ItemDto; zone: string }) {
+function Content({ item }: { item: ItemDto }) {
   const query = useContent(item.id, item.sourceUpdatedAt ?? 0)
   const content = query.data?.content
-  const title = item.kind === 'thread' ? 'Conversation' : 'Details'
+  const title = 'Details'
   if (query.isPending) return <SkeletonRows rows={3} />
   if (!content) {
     return query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : null
@@ -108,18 +112,12 @@ function Content({ item, zone }: { item: ItemDto; zone: string }) {
         ) : null}
       </div>
       {content.messages.length === 0 ? (
-        <p className="text-sm text-ink-soft">
-          {item.kind === 'thread' ? 'No messages yet.' : 'This task has no description.'}
-        </p>
+        <p className="text-sm text-ink-soft">This task has no description.</p>
       ) : (
         <ol className="space-y-4">
           {content.messages.map((message, index) => (
             <li key={`${index}:${message.at ?? ''}`}>
-              <p className="flex flex-wrap justify-between gap-x-3 text-xs text-ink-soft">
-                <span className="font-semibold text-ink">{message.from}</span>
-                {message.at === null ? null : <span>{formatInstant(message.at, zone)}</span>}
-              </p>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm">{message.text}</p>
+              <Markdown text={message.text} />
               {message.cut ? (
                 <p className="mt-1 text-xs text-ink-soft">Shortened. The rest is in {SOURCE_LABEL[item.source]}.</p>
               ) : null}
@@ -140,77 +138,10 @@ function Content({ item, zone }: { item: ItemDto; zone: string }) {
   )
 }
 
-function Detail({ detail }: { detail: ItemDetailDto }) {
+function Facts({ detail, zone }: { detail: ItemDetailDto; zone: string }) {
   const { item, parent, children, history } = detail
-  const settings = useSettings().data
-  const zone = settings?.ownerZone ?? 'UTC'
-  const pin = usePin()
   return (
-    <article className="space-y-5">
-      <header className="space-y-2">
-        <h2 className="break-words text-xl font-semibold">{item.title}</h2>
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <StateMark item={item} />
-          <SourceMark source={item.source} />
-          <Age at={item.observedAt} freshness={item.freshness} zone={zone} />
-        </p>
-        {item.retired ? (
-          <p className="text-sm text-warn">
-            {SOURCE_LABEL[item.source]} no longer lists this. The details are the last ones Qamra saw.
-          </p>
-        ) : null}
-        {item.titleIsAlias ? (
-          <p className="text-xs text-ink-soft">
-            {settings?.titlePolicy === 'titles'
-              ? 'No title is stored for this item.'
-              : 'Titles are off in Settings, so this is an alias.'}
-          </p>
-        ) : null}
-      </header>
-
-      {item.reasons.length > 0 ? (
-        <section aria-label="Why it needs you">
-          <ul className="space-y-2">
-            {item.reasons.map((reason) => (
-              <li key={reason}>
-                <ReasonMark reason={reason} />
-                <p className="text-sm text-ink-soft">{explainReason(reason, item)}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <ItemActions key={item.id} detail={detail} />
-
-      {item.retired || (item.kind !== 'task' && item.kind !== 'thread') ? null : (
-        <Content item={item} zone={zone} />
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {item.openUrl ? (
-          <a
-            href={item.openUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-11 items-center gap-2 rounded-control border border-line px-3 text-sm font-medium text-ink no-underline hover:bg-line/35"
-          >
-            <ExternalLink aria-hidden="true" className="size-4" />
-            Open in {SOURCE_LABEL[item.source]}
-          </a>
-        ) : null}
-        <Button
-          variant="quiet"
-          size="sm"
-          aria-pressed={item.pinned}
-          onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
-        >
-          <Pin aria-hidden="true" className={item.pinned ? 'size-4 fill-current' : 'size-4'} />
-          {item.pinned ? 'Unpin' : 'Pin'}
-        </Button>
-      </div>
-      {pin.isError ? <ErrorState error={pin.error} /> : null}
-
+    <div className="space-y-5">
       <dl className="divide-y divide-line border-y border-line">
         <Fact label="Kind">{KIND_LABEL[item.kind].one}</Fact>
         <Fact label={`Status in ${SOURCE_LABEL[item.source]}`}>{item.nativeState.replaceAll('_', ' ')}</Fact>
@@ -228,9 +159,7 @@ function Detail({ detail }: { detail: ItemDetailDto }) {
         )}
         <Fact label="Last observed by Qamra">{formatInstant(item.observedAt, zone)}</Fact>
       </dl>
-
       <ProjectPicker detail={detail} />
-
       {parent ? (
         <section>
           <h3 className="pb-1 text-sm font-semibold">Belongs to</h3>
@@ -253,6 +182,111 @@ function Detail({ detail }: { detail: ItemDetailDto }) {
           </ol>
         </section>
       ) : null}
+    </div>
+  )
+}
+
+/** Jobs name their bot only by the key Qamra files them under. */
+function BotJobs({ bot }: { bot: ItemDto }) {
+  const jobs = useItems({ view: 'all', source: 'hermes', kind: 'job' }).data?.pages.flatMap((page) => page.data) ?? []
+  const own = jobs.filter((job) => job.botName === bot.title)
+  if (own.length === 0) return null
+  return (
+    <section>
+      <h3 className="pb-1 text-sm font-semibold">Jobs</h3>
+      <ItemList items={own} label="Jobs" showProject={false} flat />
+    </section>
+  )
+}
+
+function Detail({ detail }: { detail: ItemDetailDto }) {
+  const { item, actions } = detail
+  const settings = useSettings().data
+  const zone = settings?.ownerZone ?? 'UTC'
+  const pin = usePin()
+  const chat = !item.retired && (item.kind === 'thread' || item.kind === 'bot')
+  return (
+    <article className={chat ? 'flex min-h-full flex-1 flex-col gap-4 bg-inherit' : 'space-y-5'}>
+      <header className="flex items-start gap-3">
+        {item.kind === 'bot' ? <Face name={item.title} mood={moodOf(item)} size={48} /> : null}
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <h2 className="break-words text-xl font-semibold">{item.title}</h2>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <StateMark item={item} />
+            {item.projectId && item.projectName ? (
+              <Link to="/projects/$id" params={{ id: item.projectId }} className="text-sm">
+                {item.projectName}
+              </Link>
+            ) : null}
+            <SourceMark source={item.source} />
+            <Age at={item.observedAt} freshness={item.freshness} zone={zone} />
+          </p>
+          {item.retired ? (
+            <p className="text-sm text-warn">
+              {SOURCE_LABEL[item.source]} no longer lists this. The details are the last ones Qamra saw.
+            </p>
+          ) : null}
+          {item.titleIsAlias ? (
+            <p className="text-xs text-ink-soft">
+              {settings?.titlePolicy === 'titles'
+                ? 'No title is stored for this item.'
+                : 'Titles are off in Settings, so this is an alias.'}
+            </p>
+          ) : null}
+        </div>
+        <IconButton
+          label={item.pinned ? 'Unpin' : 'Pin'}
+          pressed={item.pinned}
+          onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
+        >
+          <Pin aria-hidden="true" className={item.pinned ? 'size-4 fill-current' : 'size-4'} />
+        </IconButton>
+      </header>
+      {pin.isError ? <ErrorState error={pin.error} /> : null}
+
+      {item.reasons.length > 0 ? (
+        <section aria-label="Why it needs you">
+          <ul className="space-y-2">
+            {item.reasons.map((reason) => (
+              <li key={reason}>
+                <ReasonMark reason={reason} />
+                <p className="text-sm text-ink-soft">{explainReason(reason, item)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {/* A question belongs under the conversation that led to it. */}
+      {detail.asksQuestion && chat ? null : <ItemActions key={item.id} detail={detail} chat={chat} />}
+
+      {chat ? (
+        <>
+          {item.kind === 'bot' ? <BotJobs bot={item} /> : null}
+          <details>
+            <summary className="min-h-11 py-3 text-sm font-medium">Details</summary>
+            <Facts detail={detail} zone={zone} />
+          </details>
+          <Chat key={item.id} item={item} zone={zone} action={actions.find((action) => action.input)} />
+          {detail.asksQuestion ? <ItemActions key={`${item.id}:ask`} detail={detail} chat /> : null}
+        </>
+      ) : (
+        <>
+          {item.retired || item.kind !== 'task' ? null : <Content item={item} />}
+          {item.openUrl ? (
+            <a
+              href={item.openUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-control border border-line px-3 text-sm font-medium text-ink no-underline hover:bg-line/35"
+            >
+              <ExternalLink aria-hidden="true" className="size-4" />
+              Open in {SOURCE_LABEL[item.source]}
+            </a>
+          ) : null}
+          <Facts detail={detail} zone={zone} />
+        </>
+      )}
     </article>
   )
 }

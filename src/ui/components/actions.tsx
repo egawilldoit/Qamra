@@ -200,8 +200,10 @@ function Question({ id }: { id: string }) {
   )
 }
 
-export function ItemActions({ detail }: { detail: ItemDetailDto }) {
-  const { item, actions, asksQuestion, needsAccess } = detail
+/** `chat` leaves the text action to the message box under the conversation. */
+export function ItemActions({ detail, chat = false }: { detail: ItemDetailDto; chat?: boolean }) {
+  const { item, asksQuestion, needsAccess } = detail
+  const actions = chat ? detail.actions.filter((action) => !action.input) : detail.actions
   const run = useItemAction()
   const announce = useAnnounce()
   const navigate = useNavigate()
@@ -248,7 +250,7 @@ export function ItemActions({ detail }: { detail: ItemDetailDto }) {
             <Button
               key={action.id}
               size="sm"
-              variant={index === 0 && !asksQuestion ? 'primary' : 'quiet'}
+              variant={index === 0 && !asksQuestion && !chat ? 'primary' : 'quiet'}
               disabled={run.isPending}
               pending={run.isPending && run.variables.action === action.id}
               onClick={() => press(action)}

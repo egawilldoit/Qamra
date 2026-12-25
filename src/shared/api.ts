@@ -33,11 +33,15 @@ export type ItemDto = {
   parentId: string | null
   childCount: number
   pinned: boolean
+  /** The bot that owns a job or incident. */
+  botName: string | null
   /** 'stale' active rows must be shown as last known. */
   freshness: Freshness
   observedAt: number
   sourceUpdatedAt: number | null
   completedAt: number | null
+  /** When Qamra first saw the current run. Sources do not report its start. */
+  runningSince: number | null
   attentionSince: number | null
   openUrl: string | null
   retired: boolean

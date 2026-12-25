@@ -2,24 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
-import {
-  Activity,
-  Bot,
-  CalendarClock,
-  CircleCheck,
-  Ellipsis,
-  FolderKanban,
-  House,
-  Inbox,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pin,
-  Play,
-  Settings,
-  Timer,
-  X,
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { Bot, House, Inbox, Menu, PanelLeftClose, PanelLeftOpen, Timer, X } from 'lucide-react'
 import type { ConnectionDto, TimerDto } from '../shared/api'
 import { localDate } from '../domain/time'
 import {
@@ -40,7 +23,11 @@ import {
 } from './lib/format'
 import { Age } from './components/moon-phase'
 import { SourceMark } from './components/state-mark'
-import { Button, IconButton } from './components/button'
+import { Button } from './components/button'
+import { Palette } from './components/palette'
+import { Sidebar } from './components/sidebar'
+import { storeFlag, storedFlag } from './lib/flags'
+import { useWideLayout } from './detail-panel'
 import { CreateButton } from './components/create'
 import { Announcer, useAnnounce } from './components/live-region'
 
@@ -48,96 +35,12 @@ function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
 }
 
-type NavItem = {
-  to: string
-  label: string
-  icon: LucideIcon
-  needsCount?: boolean
-}
-
-const RAIL_NAV: readonly NavItem[] = [
+const TABS = [
   { to: '/', label: 'Overview', icon: House },
-  { to: '/needs-me', label: 'Needs me', icon: Inbox, needsCount: true },
-  { to: '/running', label: 'Running', icon: Play },
-  { to: '/today', label: 'Today', icon: CalendarClock },
-  { to: '/projects', label: 'Projects', icon: FolderKanban },
+  { to: '/needs-me', label: 'Needs me', icon: Inbox },
   { to: '/bots', label: 'Bots', icon: Bot },
-  { to: '/activity', label: 'Activity', icon: Activity },
-  { to: '/completed', label: 'Completed', icon: CircleCheck },
-  { to: '/pinned', label: 'Pinned', icon: Pin },
-]
-
-const MORE_NAV: readonly NavItem[] = [
-  { to: '/needs-me', label: 'Needs me', icon: Inbox, needsCount: true },
-  { to: '/running', label: 'Running', icon: Play },
-  { to: '/today', label: 'Today', icon: CalendarClock },
-  { to: '/bots', label: 'Bots', icon: Bot },
-  { to: '/completed', label: 'Completed', icon: CircleCheck },
-  { to: '/pinned', label: 'Pinned', icon: Pin },
-  { to: '/settings', label: 'Settings', icon: Settings },
-]
-
-const SETTINGS_NAV: NavItem = {
-  to: '/settings',
-  label: 'Settings',
-  icon: Settings,
-}
-
-function isActivePath(pathname: string, to: string): boolean {
-  if (to === '/') return pathname === '/'
-  return pathname === to || pathname.startsWith(`${to}/`)
-}
-
-function RailLink({
-  item,
-  active,
-  expanded,
-  countText,
-}: {
-  item: NavItem
-  active: boolean
-  expanded: boolean
-  countText?: string | null
-}) {
-  const Icon = item.icon
-  const linkLayout = expanded
-    ? 'gap-3 px-3'
-    : 'justify-center gap-0 px-0 min-[1100px]:justify-start min-[1100px]:gap-3 min-[1100px]:px-3'
-  const labelClass = expanded ? 'inline' : 'hidden min-[1100px]:inline'
-  const countClass = expanded ? 'inline' : 'hidden min-[1100px]:inline'
-  return (
-    <Link
-      to={item.to}
-      aria-current={active ? 'page' : undefined}
-      aria-label={countText ? `${item.label}, ${countText}` : item.label}
-      title={item.label}
-      className={cx(
-        'flex min-h-11 w-full min-w-0 items-center rounded-control text-sm font-medium no-underline transition-colors duration-[160ms] ease-out',
-        linkLayout,
-        active
-          ? 'bg-rail-ink text-rail'
-          : 'text-rail-ink hover:bg-rail-ink/10',
-      )}
-    >
-      <Icon
-        aria-hidden="true"
-        className="size-[18px] shrink-0"
-        strokeWidth={active ? 2 : 1.75}
-      />
-      <span aria-hidden="true" className={cx('min-w-0 flex-1 truncate', labelClass)}>
-        {item.label}
-      </span>
-      {countText ? (
-        <span
-          aria-hidden="true"
-          className={cx('shrink-0 tabular-nums text-xs', countClass)}
-        >
-          {countText}
-        </span>
-      ) : null}
-    </Link>
-  )
-}
+] as const
+const TAB = 'flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-xs no-underline'
 
 function TimerMark({ timer }: { timer: NonNullable<TimerDto> }) {
   const now = useNow(1000)
@@ -207,7 +110,7 @@ function SourceFreshness({ connection }: { connection: ConnectionDto }) {
       to="/settings/connections"
       className="inline-flex min-h-11 min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-ink-soft no-underline hover:text-ink"
     >
-      <SourceMark source={connection.id} />
+      <SourceMark source={connection.id} compact="narrow" />
       {connected ? (
         <Age at={connection.lastSuccessAt} freshness={connection.freshness} />
       ) : (
@@ -226,8 +129,17 @@ export function Shell({ children }: { children: ReactNode }) {
   const settings = useSettings()
   const now = useNow()
   const announce = useAnnounce()
-  const [railExpanded, setRailExpanded] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
+  const wide = useWideLayout()
+  // Null until the owner chooses. Then the choice wins over the window width.
+  const [rail, setRailState] = useState<boolean | null>(() => storedFlag('qamra-rail'))
+  const setRail = (open: boolean) => {
+    setRailState(open)
+    storeFlag('qamra-rail', open)
+  }
+  const slim = !(rail ?? wide)
+  const [searching, setSearching] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  useEffect(() => setMenuOpen(false), [pathname])
 
   const connections =
     connectionsQuery.data?.data ?? overview.data?.connections ?? []
@@ -288,13 +200,6 @@ export function Shell({ children }: { children: ReactNode }) {
     )
   }
 
-  const railWidthClass = railExpanded
-    ? 'min-[760px]:w-[216px]'
-    : 'min-[760px]:w-16 min-[1100px]:w-[216px]'
-  const brandClass = railExpanded ? 'block' : 'hidden min-[1100px]:block'
-  const moreActive = MORE_NAV.some((item) => isActivePath(pathname, item.to))
-  const railSettingsActive = isActivePath(pathname, SETTINGS_NAV.to)
-
   return (
     <div className="flex min-h-dvh bg-ground text-ink">
       <a
@@ -307,71 +212,28 @@ export function Shell({ children }: { children: ReactNode }) {
       <aside
         data-rail
         className={cx(
-          'hidden shrink-0 flex-col overflow-y-auto bg-rail pt-safe pb-safe text-rail-ink transition-[width] duration-[160ms] ease-out min-[760px]:sticky min-[760px]:top-0 min-[760px]:flex min-[760px]:h-dvh',
-          railWidthClass,
+          'hidden h-dvh shrink-0 flex-col bg-rail pt-safe pb-safe text-rail-ink min-[760px]:sticky min-[760px]:top-0 min-[760px]:flex',
+          slim ? 'w-16' : 'w-[264px]',
         )}
       >
-        <div
-          className={cx(
-            'flex min-h-11 items-center gap-2 px-2 pt-2',
-            railExpanded
-              ? 'justify-between'
-              : 'justify-center min-[1100px]:justify-start',
-          )}
-        >
-          <span
-            className={cx(
-              'min-w-0 truncate text-base font-semibold text-rail-ink',
-              brandClass,
-            )}
-          >
-            Qamra
-          </span>
+        <div className={cx('flex min-h-14 shrink-0 items-center px-2', slim ? 'justify-center' : 'justify-between pl-4.5')}>
+          {slim ? null : <span className="text-lg font-semibold">Qamra</span>}
           <button
             type="button"
-            onClick={() => setRailExpanded((value) => !value)}
-            aria-expanded={railExpanded}
-            aria-label={railExpanded ? 'Collapse navigation' : 'Expand navigation'}
-            title={railExpanded ? 'Collapse navigation' : 'Expand navigation'}
-            className="hidden min-h-11 min-w-11 shrink-0 items-center justify-center rounded-control text-rail-ink transition-colors duration-[160ms] ease-out hover:bg-rail-ink/10 min-[760px]:inline-flex min-[1100px]:hidden"
+            onClick={() => setRail(slim)}
+            aria-expanded={!slim}
+            aria-label={slim ? 'Open the sidebar' : 'Close the sidebar'}
+            title={slim ? 'Open the sidebar' : 'Close the sidebar'}
+            className="inline-flex size-11 items-center justify-center rounded-control text-rail-ink/80 transition-colors duration-[160ms] ease-out hover:bg-rail-ink/8 hover:text-rail-ink"
           >
-            {railExpanded ? (
-              <PanelLeftClose
-                aria-hidden="true"
-                className="size-[18px]"
-                strokeWidth={1.75}
-              />
+            {slim ? (
+              <PanelLeftOpen aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
             ) : (
-              <PanelLeftOpen
-                aria-hidden="true"
-                className="size-[18px]"
-                strokeWidth={1.75}
-              />
+              <PanelLeftClose aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
             )}
           </button>
         </div>
-
-        <nav
-          aria-label="Primary"
-          className="flex min-h-0 flex-1 flex-col gap-1 px-2 pb-2 pt-2"
-        >
-          {RAIL_NAV.map((item) => (
-            <RailLink
-              key={item.to}
-              item={item}
-              active={isActivePath(pathname, item.to)}
-              expanded={railExpanded}
-              countText={item.needsCount ? countText : null}
-            />
-          ))}
-          <div className="mt-auto border-t border-rail-ink/15 pt-2">
-            <RailLink
-              item={SETTINGS_NAV}
-              active={railSettingsActive}
-              expanded={railExpanded}
-            />
-          </div>
-        </nav>
+        <Sidebar slim={slim} needs={countText} onSearch={() => setSearching(true)} />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -410,129 +272,57 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <nav
         data-rail
-        aria-label="Primary"
+        aria-label="Quick"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-rail-ink/15 bg-rail pb-safe text-rail-ink min-[760px]:hidden"
       >
         <ul className="grid grid-cols-4">
-          <li>
-            <Link
-              to="/"
-              aria-current={pathname === '/' ? 'page' : undefined}
-              className={cx(
-                'flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-xs no-underline transition-colors duration-[160ms] ease-out',
-                pathname === '/'
-                  ? 'bg-rail-ink/15 font-semibold text-rail-ink'
-                  : 'text-rail-ink hover:bg-rail-ink/10',
-              )}
-            >
-              <House aria-hidden="true" className="size-5" strokeWidth={1.75} />
-              <span>Overview</span>
-            </Link>
-          </li>
-          <li>
-            <Link
-              to="/projects"
-              aria-current={
-                isActivePath(pathname, '/projects') ? 'page' : undefined
-              }
-              className={cx(
-                'flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-xs no-underline transition-colors duration-[160ms] ease-out',
-                isActivePath(pathname, '/projects')
-                  ? 'bg-rail-ink/15 font-semibold text-rail-ink'
-                  : 'text-rail-ink hover:bg-rail-ink/10',
-              )}
-            >
-              <FolderKanban
-                aria-hidden="true"
-                className="size-5"
-                strokeWidth={1.75}
-              />
-              <span>Projects</span>
-            </Link>
-          </li>
-          <li>
-            <Link
-              to="/activity"
-              aria-current={
-                isActivePath(pathname, '/activity') ? 'page' : undefined
-              }
-              className={cx(
-                'flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-xs no-underline transition-colors duration-[160ms] ease-out',
-                isActivePath(pathname, '/activity')
-                  ? 'bg-rail-ink/15 font-semibold text-rail-ink'
-                  : 'text-rail-ink hover:bg-rail-ink/10',
-              )}
-            >
-              <Activity aria-hidden="true" className="size-5" strokeWidth={1.75} />
-              <span>Activity</span>
-            </Link>
-          </li>
-          <li>
-            <Dialog.Root open={moreOpen} onOpenChange={setMoreOpen}>
-              <Dialog.Trigger asChild>
-                <button
-                  type="button"
-                  className={cx(
-                    'flex min-h-14 w-full flex-col items-center justify-center gap-0.5 px-1 text-xs transition-colors duration-[160ms] ease-out',
-                    moreActive || moreOpen
-                      ? 'bg-rail-ink/15 font-semibold text-rail-ink'
-                      : 'text-rail-ink hover:bg-rail-ink/10',
-                  )}
+          {TABS.map(({ to, label, icon: Icon }) => {
+            const active = to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)
+            const count = to === '/needs-me' ? countText : null
+            return (
+              <li key={to}>
+                <Link
+                  to={to}
+                  aria-current={active ? 'page' : undefined}
+                  className={cx(TAB, active ? 'font-semibold text-rail-ink' : 'text-rail-ink/75')}
                 >
-                  <Ellipsis aria-hidden="true" className="size-5" strokeWidth={1.75} />
-                  <span>More</span>
+                  <Icon aria-hidden="true" className="size-5" strokeWidth={active ? 2.2 : 1.75} />
+                  <span className="max-w-full truncate">{count && overview.data?.attention.count.value ? `${label} ${overview.data.attention.count.value}` : label}</span>
+                </Link>
+              </li>
+            )
+          })}
+          <li>
+            <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
+              <Dialog.Trigger asChild>
+                <button type="button" className={cx(TAB, 'w-full text-rail-ink/75')}>
+                  <Menu aria-hidden="true" className="size-5" strokeWidth={1.75} />
+                  <span>Menu</span>
                 </button>
               </Dialog.Trigger>
               <Dialog.Portal>
-                <Dialog.Overlay className="fixed inset-0 z-40 bg-rail/60 transition-opacity duration-[160ms] ease-out data-[state=closed]:opacity-0 data-[state=open]:opacity-100 min-[760px]:hidden" />
-                <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 rounded-t-panel border-t border-line bg-surface px-4 pb-[calc(1rem_+_env(safe-area-inset-bottom))] pt-4 text-ink shadow-overlay transition-transform duration-[160ms] ease-out data-[state=closed]:translate-y-4 data-[state=open]:translate-y-0 min-[760px]:hidden">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <Dialog.Title className="text-lg font-semibold text-ink">
-                      More
-                    </Dialog.Title>
-                    <Dialog.Close asChild>
-                      <IconButton label="Close">
-                        <X aria-hidden="true" className="size-4" strokeWidth={1.8} />
-                      </IconButton>
+                <Dialog.Overlay className="fixed inset-0 z-40 bg-rail/60 min-[760px]:hidden" />
+                <Dialog.Content
+                  data-rail
+                  aria-describedby={undefined}
+                  className="fixed inset-0 z-50 flex flex-col bg-rail pt-safe pb-safe text-rail-ink outline-none min-[760px]:hidden"
+                >
+                  <div className="flex min-h-14 shrink-0 items-center justify-between pl-4.5 pr-2">
+                    <Dialog.Title className="text-lg font-semibold">Qamra</Dialog.Title>
+                    <Dialog.Close
+                      aria-label="Close"
+                      className="inline-flex size-11 items-center justify-center rounded-control text-rail-ink/80 hover:bg-rail-ink/8"
+                    >
+                      <X aria-hidden="true" className="size-5" strokeWidth={1.8} />
                     </Dialog.Close>
                   </div>
-                  <Dialog.Description className="sr-only">
-                    Views and settings
-                  </Dialog.Description>
-                  <ul className="divide-y divide-line">
-                    {MORE_NAV.map((item) => {
-                      const Icon = item.icon
-                      const active = isActivePath(pathname, item.to)
-                      const itemCount = item.needsCount ? countText : null
-                      return (
-                        <li key={item.to}>
-                          <Link
-                            to={item.to}
-                            aria-current={active ? 'page' : undefined}
-                            onClick={() => setMoreOpen(false)}
-                            className={cx(
-                              'flex min-h-11 items-center gap-3 py-2 text-base no-underline',
-                              active
-                                ? 'font-semibold text-accent'
-                                : 'text-ink hover:text-accent',
-                            )}
-                          >
-                            <Icon
-                              aria-hidden="true"
-                              className="size-[18px] shrink-0"
-                              strokeWidth={1.75}
-                            />
-                            <span className="min-w-0 flex-1">{item.label}</span>
-                            {itemCount ? (
-                              <span className="tabular-nums text-xs text-ink-soft">
-                                {itemCount}
-                              </span>
-                            ) : null}
-                          </Link>
-                        </li>
-                      )
-                    })}
-                  </ul>
+                  <Sidebar
+                    needs={countText}
+                    onSearch={() => {
+                      setMenuOpen(false)
+                      setSearching(true)
+                    }}
+                  />
                 </Dialog.Content>
               </Dialog.Portal>
             </Dialog.Root>
@@ -540,6 +330,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </ul>
       </nav>
 
+      <Palette open={searching} onOpenChange={setSearching} />
       <Announcer />
     </div>
   )

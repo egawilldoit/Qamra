@@ -96,6 +96,16 @@ export function formatDuration(seconds: number): string {
   return `${minutes}:${ss}`
 }
 
+/** Compact, for narrow columns: 40s, 36m, 2h 5m, 3d. */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`
+}
+
 export function useNow(intervalMs = 15000): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {

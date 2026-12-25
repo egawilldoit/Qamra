@@ -24,6 +24,7 @@ import {
   Undo2,
   Wifi,
 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { ItemDto } from '../../shared/api'
 import type { Provider, Reason } from '../../domain/types'
 import { REASON_LABEL, SOURCE_LABEL, describeState } from '../../domain/labels'
@@ -115,6 +116,38 @@ function stateIcon(item: StateMarkItem) {
   return CircleQuestionMark
 }
 
+type GlyphItem = StateMarkItem & Pick<ItemDto, 'reasons'>
+
+/** The icon alone, for places that already say the state in words nearby or in a title. */
+export function StateGlyph({ item, className = 'size-4' }: { item: GlyphItem; className?: string }) {
+  const reason = item.reasons[0]
+  const Icon = reason ? reasonIcon(reason) : stateIcon(item)
+  const spin = !reason && item.state === 'running' ? ' motion-safe:animate-[spin_2.4s_linear_infinite]' : ''
+  return <Icon role="img" aria-label={reason ? REASON_LABEL[reason] : describeState(item)} className={className + spin} strokeWidth={1.8} />
+}
+
+const TILE: Record<Tone, string> = {
+  danger: 'bg-danger-soft text-danger',
+  warn: 'bg-warn-soft text-warn',
+  neutral: 'bg-line/40 text-ink-soft',
+}
+
+/** Leads a list row, so the state is found by scanning one edge. */
+export function StateTile({ item }: { item: GlyphItem }) {
+  const reason = item.reasons[0]
+  const Icon = reason ? reasonIcon(reason) : stateIcon(item)
+  return (
+    <span className={cx('flex size-9 shrink-0 items-center justify-center rounded-control', TILE[reason ? reasonTone(reason) : stateTone(item)])}>
+      <Icon aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+    </span>
+  )
+}
+
+export function StateText({ item, children }: { item: GlyphItem; children: ReactNode }) {
+  const reason = item.reasons[0]
+  return <span className={cx('text-sm font-medium', toneClass(reason ? reasonTone(reason) : stateTone(item)))}>{children}</span>
+}
+
 export function StateMark({ item }: { item: StateMarkItem }) {
   const Icon = stateIcon(item)
   const tone = stateTone(item)
@@ -182,13 +215,13 @@ export function ReasonMark({ reason }: { reason: Reason }) {
   )
 }
 
-export function SourceMark({ source }: { source: Provider }) {
+export function SourceMark({ source, compact = false }: { source: Provider; compact?: boolean | 'narrow' }) {
   const Icon =
     source === 'ega' ? Building : source === 't3' ? SquareTerminal : Bot
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-xs text-ink-soft">
       <Icon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.75} />
-      <span>{SOURCE_LABEL[source]}</span>
+      <span className={compact === 'narrow' ? 'max-[759px]:sr-only' : compact ? 'sr-only' : undefined}>{SOURCE_LABEL[source]}</span>
     </span>
   )
 }

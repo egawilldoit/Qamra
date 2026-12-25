@@ -197,6 +197,33 @@ body[data-scroll-locked] {
   }
 }
 
+/* The message box stays in reach: above the phone tabs, else at the edge of its scroller. */
+.chat-dock {
+  bottom: calc(3.5rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 760px) {
+  .chat-dock {
+    bottom: 0;
+  }
+}
+
+/* A bot that is awake blinks when it is pointed at. */
+.face-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.face-host:hover .face-eyes {
+  animation: face-blink 320ms ease-out;
+}
+
+@keyframes face-blink {
+  50% {
+    transform: scaleY(0.12);
+  }
+}
+
 @media (min-width: 760px) {
   .pb-nav {
     padding-bottom: 0;

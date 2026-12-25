@@ -30,7 +30,7 @@ function Root() {
   return (
     <Shell>
       <div className="flex min-w-0 gap-6">
-        <div className={item ? 'min-w-0 max-w-[760px] flex-1 max-[1100px]:hidden' : 'min-w-0 max-w-[760px] flex-1'}>
+        <div className={item ? 'min-w-0 max-w-[760px] flex-1 max-[1099px]:hidden' : 'mx-auto min-w-0 max-w-[760px] flex-1'}>
           <Outlet />
         </div>
         {item ? (

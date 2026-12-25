@@ -3,6 +3,7 @@ import {
   useInfiniteQuery,
   useMutation,
   useQuery,
+  skipToken,
   useQueryClient,
   type InfiniteData,
   type QueryKey,
@@ -159,6 +160,10 @@ export function useItems(filters: ItemFilters = {}) {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: !expired,
   })
+}
+
+export function useBots(): ItemDto[] {
+  return useItems({ view: 'all', source: 'hermes', kind: 'bot' }).data?.pages.flatMap((page) => page.data) ?? []
 }
 
 export function useItem(id: string | null | undefined) {
@@ -543,14 +548,56 @@ export function useItemAction() {
   })
 }
 
+export type ChatEntry = {
+  requestId: string
+  text: string
+  at: number
+  status: 'sending' | 'sent' | 'failed'
+  reply: string | null
+  repliedAt: number | null
+  error?: unknown
+}
+const chatKey = (id: string) => ['chat', id] as const
+
+/** What was sent from this page. It lives in memory, never in the database. */
+export function useChat(id: string): ChatEntry[] {
+  return useQuery<ChatEntry[]>({ queryKey: chatKey(id), queryFn: skipToken }).data ?? []
+}
+
+/** The callbacks belong to the hook, so an answer still arrives after the owner looks elsewhere. */
+export function useChatSend(id: string) {
+  const client = useQueryClient()
+  const change = (requestId: string, next: Partial<ChatEntry>) =>
+    client.setQueryData<ChatEntry[]>(chatKey(id), (all = []) =>
+      all.map((entry) => (entry.requestId === requestId ? { ...entry, ...next } : entry)),
+    )
+  return useMutation({
+    mutationFn: ({ id: item, ...body }: ItemActionVariables & { text: string }) =>
+      api<{ reply: string | null }>(`/api/items/${encodeURIComponent(item)}/actions`, { method: 'POST', body }),
+    onMutate: ({ text, requestId }) => {
+      client.setQueryData<ChatEntry[]>(chatKey(id), (all = []) => [
+        ...all.filter((entry) => entry.requestId !== requestId),
+        { requestId, text, at: Date.now(), status: 'sending', reply: null, repliedAt: null },
+      ])
+    },
+    onSuccess: ({ reply }, { requestId }) => {
+      change(requestId, { status: 'sent', reply, repliedAt: reply ? Date.now() : null })
+      followAction(client)
+    },
+    onError: (error, { requestId }) => change(requestId, { status: 'failed', error }),
+  })
+}
+
 /** The task text or the conversation, read live each time the item opens. */
-export function useContent(id: string, version: number) {
+export function useContent(id: string, version: number, { enabled = true, live = false } = {}) {
   const expired = useSessionExpired()
   return useQuery({
     queryKey: ['content', id, version],
     queryFn: ({ signal }) =>
       api<{ content: ContentDto | null }>(`/api/items/${encodeURIComponent(id)}/content`, { signal }),
-    enabled: !expired,
+    enabled: enabled && !expired,
+    // Only the open thread is followed, and only while its agent works.
+    refetchInterval: live ? 30_000 : false,
     staleTime: 60_000,
     gcTime: 60_000,
     placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),

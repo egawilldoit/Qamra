@@ -138,6 +138,7 @@ type JoinedItem = ItemRow & {
   complete_at: number | null
   eff_rank: number | null
   eff_since: number | null
+  running_since: number | null
 }
 
 const OPEN_TASK = "i.kind = 'task' AND i.state IN ('todo','in_progress','review','blocked')"
@@ -155,7 +156,10 @@ const SELECT_ITEMS = `SELECT i.*, p.name AS project_name, parent.id AS parent_id
     EXISTS (SELECT 1 FROM pins WHERE pins.item_id = i.id) AS pinned,
     (SELECT MAX(s.last_complete_at) FROM memberships m JOIN sync_scopes s ON s.id = m.scope_id
        WHERE m.item_id = i.id AND s.extent = 'complete') AS complete_at,
-    ${EFFECTIVE_RANK} AS eff_rank, ${EFFECTIVE_SINCE} AS eff_since
+    ${EFFECTIVE_RANK} AS eff_rank, ${EFFECTIVE_SINCE} AS eff_since,
+    CASE WHEN i.state = 'running' THEN (SELECT MAX(e.observed_at) FROM events e WHERE e.item_id = i.id
+      AND json_extract(e.after, '$.state') = 'running'
+      AND json_extract(e.before, '$.state') IS NOT 'running') END AS running_since
   ${FROM_ITEMS}
   LEFT JOIN projects p ON p.id = i.project_id
   LEFT JOIN items parent ON parent.connection_id = i.connection_id AND parent.native_key = i.parent_key
@@ -203,10 +207,15 @@ export function toItem(view: View, row: JoinedItem): ItemDto {
     parentId: row.parent_id,
     childCount: row.child_count,
     pinned: row.pinned === 1,
+    botName:
+      row.connection_id === 'hermes' && row.kind !== 'bot' && view.settings.title_policy === 'titles'
+        ? row.container_key
+        : null,
     freshness: freshnessOf(observedAt, staleMs, view.now),
     observedAt,
     sourceUpdatedAt: row.source_updated_at,
     completedAt: row.completed_at,
+    runningSince: row.running_since,
     attentionSince: reasons.length > 0 ? row.eff_since || null : null,
     openUrl: row.url,
     retired: row.retired_at !== null,
@@ -357,10 +366,12 @@ export async function missingPins(view: View): Promise<ItemDto[]> {
     parentId: null,
     childCount: 0,
     pinned: true,
+    botName: null,
     freshness: 'never',
     observedAt: row.pinned_at,
     sourceUpdatedAt: null,
     completedAt: null,
+    runningSince: null,
     attentionSince: null,
     openUrl: null,
     retired: true,

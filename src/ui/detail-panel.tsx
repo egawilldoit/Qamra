@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, X } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { ArrowLeft, Maximize2, X } from 'lucide-react'
 import { Button, IconButton } from './components/button'
 
 type ListPosition = { scrollY: number }
@@ -13,7 +14,7 @@ export function rememberListPosition(itemId: string, scrollY?: number): void {
   })
 }
 
-function useWideLayout(): boolean {
+export function useWideLayout(): boolean {
   const [wide, setWide] = useState(() =>
     typeof window === 'undefined'
       ? true
@@ -88,14 +89,23 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
         ref={panelRef}
         tabIndex={-1}
         aria-label={label}
-        className="outline-none sticky top-16 flex max-h-[calc(100dvh_-_5rem)] w-[380px] min-[1360px]:w-[480px] shrink-0 flex-col self-start overflow-y-auto rounded-panel border border-line bg-surface text-ink"
+        className="outline-none sticky top-16 flex h-[calc(100dvh_-_5rem)] w-[400px] min-[1360px]:w-[520px] shrink-0 flex-col self-start overflow-y-auto rounded-panel border border-line bg-surface text-ink"
       >
-        <div className="flex justify-end px-2 pt-2">
+        <div className="flex shrink-0 justify-end px-2 pt-2">
+          <Link
+            to="/items/$id"
+            params={{ id: itemId }}
+            aria-label="Open as a page"
+            title="Open as a page"
+            className="inline-flex size-11 items-center justify-center rounded-control text-ink-soft hover:bg-line/35 hover:text-ink"
+          >
+            <Maximize2 aria-hidden="true" className="size-4" strokeWidth={1.8} />
+          </Link>
           <IconButton label="Close detail" onClick={onClose}>
             <X aria-hidden="true" className="size-4" strokeWidth={1.8} />
           </IconButton>
         </div>
-        <div className="min-w-0 px-4 pb-6">{children}</div>
+        <div className="flex min-w-0 flex-1 flex-col bg-inherit px-4 pb-3">{children}</div>
       </aside>
     )
   }
@@ -113,7 +123,7 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
           Back
         </Button>
       </div>
-      <div className="min-w-0 py-4">{children}</div>
+      <div className="min-w-0 bg-inherit py-4">{children}</div>
     </section>
   )
 }

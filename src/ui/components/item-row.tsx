@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, Pin } from 'lucide-react'
+import { REASON_LABEL, describeState } from '../../domain/labels'
+import { daysBetween } from '../../domain/time'
 import type { ItemDto } from '../../shared/api'
 import { plural } from '../lib/format'
-import { usePin } from '../lib/queries'
+import { useOverview, usePin } from '../lib/queries'
 import type { Search } from '../lib/search'
 import { rememberListPosition } from '../detail-panel'
 import { Age } from './moon-phase'
-import { ReasonMark, SourceMark, StateMark } from './state-mark'
+import { SourceMark, StateText, StateTile } from './state-mark'
+import { Face, moodOf } from './face'
 import { IconButton } from './button'
 
 function cx(...values: Array<string | false | null | undefined>): string {
@@ -29,58 +32,58 @@ export function ItemRow({
   const pin = usePin()
   const [expanded, setExpanded] = useState(false)
   const canExpand = nested.length > 0
+  const today = useOverview().data?.date
   const primaryReason = item.reasons[0]
+  const late = item.dueDate && today ? daysBetween(item.dueDate, today) : 0
+  const state =
+    primaryReason === 'overdue' && late > 0
+      ? `Overdue ${plural(late, 'day', 'days')}`
+      : primaryReason
+        ? REASON_LABEL[primaryReason]
+        : describeState(item)
 
   return (
     <>
-      <li className="min-h-14">
-        <div className="flex min-w-0 items-start">
+      <li className="group/row">
+        <div className="flex min-w-0 items-center rounded-control transition-colors duration-[160ms] ease-out hover:bg-surface">
           <Link
             to="."
             search={(previous: Search) => ({ ...previous, item: item.id })}
             resetScroll={false}
             data-item-id={item.id}
             onClick={() => rememberListPosition(item.id)}
-            className="flex min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 px-3 py-2.5 text-left text-ink no-underline transition-colors duration-[160ms] ease-out hover:bg-surface min-[760px]:px-4"
+            className="face-host flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-control px-2 py-2.5 text-left text-ink no-underline min-[760px]:px-3"
           >
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              {showProject && item.projectName ? (
-                <span className="max-w-full shrink-0 break-words text-xs font-medium text-ink-soft">
-                  {item.projectName}
-                </span>
-              ) : null}
-              <span className="min-w-0 flex-1 truncate text-base font-medium text-ink">
-                {item.title}
+            {item.kind === 'bot' ? <Face name={item.title} mood={moodOf(item)} size={36} /> : <StateTile item={item} />}
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 break-words text-base font-medium">{item.title}</span>
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                <StateText item={item}>
+                  {state}
+                  {item.reasons.length > 1 ? `, and ${item.reasons.length - 1} more` : ''}
+                </StateText>
+                {showProject && item.projectName ? (
+                  <span className="min-w-0 truncate text-sm text-ink-soft">{item.projectName}</span>
+                ) : null}
               </span>
-            </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              {primaryReason ? (
-                <ReasonMark reason={primaryReason} />
-              ) : (
-                <StateMark item={item} />
-              )}
-              {item.reasons.length > 1 ? (
-                <span className="text-xs text-ink-soft">
-                  +{item.reasons.length - 1}
-                </span>
-              ) : null}
-              <SourceMark source={item.source} />
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              <SourceMark source={item.source} compact />
               <Age at={item.observedAt} freshness={item.freshness} />
-            </div>
+            </span>
           </Link>
-          <div className="shrink-0 pr-1 pt-1">
-            <IconButton
-              label={item.pinned ? 'Unpin' : 'Pin'}
-              pressed={item.pinned}
-              onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
-            >
-              <Pin
-                aria-hidden="true"
-                className={cx('size-4', item.pinned && 'fill-current')}
-                strokeWidth={1.75}
-              />
-            </IconButton>
-          </div>
+          <IconButton
+            label={item.pinned ? 'Unpin' : 'Pin'}
+            pressed={item.pinned}
+            onClick={() => pin.mutate({ id: item.id, pinned: !item.pinned })}
+            className={
+              item.pinned
+                ? undefined
+                : 'pointer-fine:opacity-0 focus-visible:opacity-100 pointer-fine:group-hover/row:opacity-100'
+            }
+          >
+            <Pin aria-hidden="true" className={cx('size-4', item.pinned && 'fill-current')} strokeWidth={1.75} />
+          </IconButton>
         </div>
         {canExpand ? (
           <div className="-mt-1 px-3 pb-1 min-[760px]:px-4">
@@ -132,7 +135,7 @@ export function ItemList({
   )
   const top = items.filter((item) => item.parentId === null || !listed.has(item.parentId))
   return (
-    <ul aria-label={label} className="divide-y divide-line">
+    <ul aria-label={label} className="space-y-0.5">
       {top.map((item) => (
         <ItemRow
           key={item.id}

@@ -28,6 +28,20 @@ function runningGroups(items: ItemDto[]): Group[] {
   ].filter((group) => group.items.length > 0)
 }
 
+/** Sorted by what the owner has to do, so late tasks do not bury a failure. */
+function attentionGroups(items: ItemDto[]): Group[] {
+  const first = (item: ItemDto) => item.reasons[0]
+  const asks = items.filter((item) => first(item) === 'input_requested')
+  const blocked = items.filter((item) => first(item) === 'blocked')
+  const late = items.filter((item) => first(item) === 'overdue')
+  return [
+    { title: 'Waiting for your answer', items: asks },
+    { title: 'Went wrong', items: items.filter((item) => ![asks, blocked, late].some((group) => group.includes(item))) },
+    { title: 'Blocked', items: blocked },
+    { title: 'Overdue', items: late },
+  ].filter((group) => group.items.length > 0)
+}
+
 export function ItemsList({
   view,
   label,
@@ -94,11 +108,11 @@ export function ItemsList({
                 />
               ) : items.length === 0 ? (
                 <p className="py-6 text-ink-soft">No loaded row has that text.</p>
-              ) : view === 'running' ? (
+              ) : view === 'running' || view === 'attention' ? (
                 <div className="space-y-6">
-                  {runningGroups(items).map((group) => (
+                  {(view === 'running' ? runningGroups : attentionGroups)(items).map((group) => (
                     <Section key={group.title} title={group.title}>
-                      <ItemList items={group.items} label={group.title} />
+                      <ItemList items={group.items} label={group.title} flat={view === 'attention'} />
                     </Section>
                   ))}
                 </div>

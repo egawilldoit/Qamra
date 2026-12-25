@@ -115,6 +115,10 @@ export function isPlanDate(value: string): boolean {
   return parsePlanDate(value) !== null
 }
 
+/** Whole days from one plan date to a later one. Negative when it lies before. */
+export const daysBetween = (from: string, to: string): number =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
+
 export function addDays(date: string, days: number): string {
   const parsed = parsePlanDate(date)
   if (!parsed) throw new RangeError(`Invalid plan date: ${date}`)

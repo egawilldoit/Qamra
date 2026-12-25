@@ -1,4 +1,5 @@
-import { useId } from 'react'
+import { ListFilter } from 'lucide-react'
+import { useId, useState } from 'react'
 import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, STATE_LABEL } from '../../domain/labels'
 import { DELIVERY_STATES, type ItemKind, type ItemState, PROVIDERS } from '../../domain/types'
 import { useProjects } from '../lib/queries'
@@ -69,7 +70,9 @@ export function Filters({
   blankState?: string
 }) {
   const dateId = useId()
+  const panelId = useId()
   const { active, clear } = useFilters(keys)
+  const [open, setOpen] = useState(active)
   const projects = useProjects()
   const { date } = useAppSearch()
   const setSearch = useSetSearch()
@@ -85,7 +88,12 @@ export function Filters({
   }
   const labels = { project: 'Project', source: 'Source', kind: 'Kind', state: 'Status', delivery: 'Delivery' }
   return (
-    <search className="flex flex-wrap items-center gap-2 pb-3" aria-label="Filters">
+    <search className="block pb-2" aria-label="Filters">
+      <Button variant="quiet" size="sm" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
+        <ListFilter aria-hidden="true" className="size-4" />
+        {active ? 'Filters on' : 'Filter'}
+      </Button>
+      <div id={panelId} className={open ? 'flex flex-wrap items-center gap-2 pt-2' : 'hidden'}>
       {keys.map((key) =>
         key === 'date' ? (
           <div key={key} className="min-w-0 flex-1 basis-36">
@@ -108,6 +116,7 @@ export function Filters({
           Clear
         </Button>
       ) : null}
+      </div>
     </search>
   )
 }
