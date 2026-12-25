@@ -28,7 +28,6 @@ export type View = {
   settings: SettingsRow
   /** Today in the planning zone, which decides date-only deadlines. */
   planningToday: string
-  overdueSince: number
   connections: ConnectionRow[]
   scopes: ScopeRow[]
 }
@@ -48,7 +47,6 @@ export async function loadView(db: D1Database): Promise<View> {
     now,
     settings: row,
     planningToday,
-    overdueSince: startOfLocalDay(planningToday, row.planning_zone),
     connections: (connections?.results ?? []) as ConnectionRow[],
     scopes: (scopes?.results ?? []) as ScopeRow[],
   }
