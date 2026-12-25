@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ConnectorError, parseRetryAfter } from './errors'
+import { ConnectorError, parseRetryAfter, safeDetail } from './errors'
 import { type Budget, readText } from './http'
 
 /**
@@ -123,7 +123,7 @@ export class McpClient {
       throw new ConnectorError('contract_mismatch')
     }
     const payload = structuredContent ?? parseTextContent(content)
-    if (isError) throw classifyToolError(payload)
+    if (isError) throw classifyToolError(payload, content?.find((part) => part.type === 'text')?.text)
     if (payload === undefined) throw new ConnectorError('contract_mismatch')
     return payload
   }
@@ -253,16 +253,20 @@ const errorPayload = z.object({ error: z.union([z.string(), z.object({ code: z.s
 const FORBIDDEN_CODES = new Set(['FORBIDDEN', 'PERMISSION_DENIED', 'INSUFFICIENT_SCOPE', 'access_denied'])
 const UNAUTHORIZED_CODES = new Set(['UNAUTHENTICATED', 'UNAUTHORIZED'])
 
-function classifyToolError(payload: unknown): ConnectorError {
+function classifyToolError(payload: unknown, text: string | undefined): ConnectorError {
+  let reported: unknown
   const parsed = errorPayload.safeParse(payload)
   if (parsed.success) {
     const { error } = parsed.data
     const code = typeof error === 'string' ? error : error.code
+    reported = code
     if (FORBIDDEN_CODES.has(code)) return new ConnectorError('forbidden')
     if (UNAUTHORIZED_CODES.has(code)) return new ConnectorError('unauthorized')
     if (code === 'RATE_LIMITED') return new ConnectorError('rate_limited', Date.now() + 60_000)
   }
-  return new ConnectorError('tool_error')
+  const failure = new ConnectorError('tool_error')
+  failure.detail = safeDetail(reported, text)
+  return failure
 }
 
 function parseTextContent(content: { type: string; text?: string | undefined }[] | undefined): unknown {

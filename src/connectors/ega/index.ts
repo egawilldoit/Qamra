@@ -11,6 +11,7 @@ import {
   parsePayload,
   parseRows,
 } from '../contract'
+import { ConnectorError } from '../errors'
 import type { McpClient } from '../mcp'
 import type { ContentDto } from '../../shared/api'
 
@@ -80,19 +81,43 @@ function toObservation(row: TaskRow, request: ScopeRequest): Observation {
   }
 }
 
+const SPLITS: Record<string, unknown>[][] = [
+  ['low', 'medium', 'high', 'urgent'].map((priority) => ({ priority })),
+  [{ planned: true }, { planned: false }],
+]
+
+/**
+ * EGA House rejects its own answer when one task in it has an ID outside RFC 9562,
+ * and then sends none of the list. Smaller lists keep such a task from hiding the rest.
+ */
+async function listTasks(
+  client: McpClient,
+  filter: Record<string, unknown>,
+  depth = 0,
+): Promise<{ tasks: unknown[]; incomplete: boolean }> {
+  try {
+    const page = parsePayload(
+      taskList,
+      await client.callTool('ega_list_tasks', { ...filter, includeArchived: false, limit: PAGE_LIMIT }),
+    )
+    return { tasks: page.tasks, incomplete: page.tasks.length >= PAGE_LIMIT }
+  } catch (error) {
+    if (!(error instanceof ConnectorError) || !error.detail?.startsWith('invalid_output')) throw error
+    const split = SPLITS[depth]
+    if (!split) return { tasks: [], incomplete: true }
+    const tasks: unknown[] = []
+    for (const part of split) tasks.push(...(await listTasks(client, { ...filter, ...part }, depth + 1)).tasks)
+    return { tasks, incomplete: true }
+  }
+}
+
 async function readTasks(client: McpClient, request: ScopeRequest, filters: Record<string, unknown>[]) {
   const byId = new Map<string, Observation>()
   let rowsSeen = 0
   let complete = true
   for (const filter of filters) {
-    const page = parsePayload(
-      taskList,
-      await client.callTool('ega_list_tasks', {
-        ...filter,
-        includeArchived: false,
-        limit: PAGE_LIMIT,
-      }),
-    )
+    const page = await listTasks(client, filter)
+    if (page.incomplete) complete = false
     const parsed = parseRows(listedTask, page.tasks)
     rowsSeen += page.tasks.length
     if (page.tasks.length >= PAGE_LIMIT || parsed.dropped > 0) complete = false
@@ -238,7 +263,7 @@ export const ega: ConnectorDefinition = {
   oauthScopes: [],
   operations: {
     ega_get_today_plan: { label: "Today's plan and timer", arguments: [] },
-    ega_list_tasks: { label: 'Tasks', arguments: ['status', 'hasDueDate', 'includeArchived', 'limit'] },
+    ega_list_tasks: { label: 'Tasks', arguments: ['status', 'hasDueDate', 'priority', 'planned', 'includeArchived', 'limit'] },
     ega_list_projects: { label: 'Projects', arguments: ['limit'] },
   },
   actionOperations: {
@@ -280,6 +305,7 @@ export const ega: ConnectorDefinition = {
     },
   },
   limits: [
+    'EGA House cannot send a task whose ID is not a standard UUID. Such a task and a few beside it can be missing.',
     'Each task list stops at 100 rows. A full list is shown as partial.',
   ],
   scopes: [

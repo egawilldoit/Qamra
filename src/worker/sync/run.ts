@@ -181,6 +181,7 @@ async function runScope(env: Env, pool: ClientPool, scope: DueScope, titlesAllow
     scope: scope.scope,
     connection: provider,
     outcome: failure?.code ?? 'ok',
+    detail: failure?.detail,
     duration_ms: Date.now() - startedAt,
     // Shared by concurrent scopes, so these are upper bounds.
     calls: pool.budget.calls - before.calls,

@@ -18,12 +18,38 @@ export type FailureCode =
 export class ConnectorError extends Error {
   readonly code: FailureCode
   readonly retryAt: number | undefined
+  /** For logs: identifiers from `safeDetail`, never source text. */
+  detail: string | undefined
   constructor(code: FailureCode, retryAt?: number) {
     super(code)
     this.name = 'ConnectorError'
     this.code = code
     this.retryAt = retryAt
   }
+}
+
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,39}$/
+
+/**
+ * Why a source refused, reduced to identifiers: an error code, or the schema
+ * paths and issue codes of a validation message. Values are never included.
+ */
+export function safeDetail(code: unknown, text: string | undefined): string | undefined {
+  if (typeof code === 'string' && IDENTIFIER.test(code)) return code
+  if (!text) return undefined
+  // Zod writes paths as JSON arrays, as `at tasks[3].title`, or as `tasks.3.title`.
+  const paths = [
+    ...text.matchAll(/"path"\s*:\s*\[([^\]]{0,200})\]/g),
+    ...text.matchAll(/((?:[A-Za-z]{1,40})(?:(?:\[\d+\]|[./]\d+)(?:[./][A-Za-z]{1,40})?)+)/g),
+  ].map((match) =>
+    (match[1] ?? '')
+      .split(/[^A-Za-z0-9_]+/)
+      .filter((part) => IDENTIFIER.test(part))
+      .join('.'),
+  )
+  const codes = [...text.matchAll(/"code"\s*:\s*"([a-z_]{1,40})"/g)].map((match) => match[1] ?? '')
+  const kind = /output validation|structured content/i.test(text) ? 'invalid_output' : 'unparsed_text'
+  return [kind, ...new Set([...paths, ...codes])].slice(0, 8).join(' ')
 }
 
 export function toFailure(error: unknown): ConnectorError {
