@@ -1,0 +1,42 @@
+{
+  // Copy to wrangler.local.jsonc (ignored by Git) and fill in the placeholders.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "qamra",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Both alternate URLs stay off. Access only covers the custom domain.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Uncomment only after the Access application for this hostname exists.
+  // "routes": [{ "pattern": "qamra.example.com", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "qamra",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "./migrations"
+    }
+  ],
+  // "vpc_services": [{ "binding": "HERMES_VPC", "service_id": "<vpc service id>" }],
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": {
+    "enabled": true,
+    // Invocation logs would record request URLs.
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
+  "vars": {
+    "APP_ORIGIN": "https://qamra.example.com",
+    "ACCESS_TEAM_DOMAIN": "https://team.cloudflareaccess.com",
+    "ACCESS_AUD": "",
+    "EGA_MCP_URL": "",
+    "T3_MCP_URL": "",
+    "HERMES_MCP_URL": "http://hermes-gateway.internal/mcp"
+  }
+  // Secrets: OWNER_EMAIL, GRANT_KEYS, HERMES_GATEWAY_TOKEN
+}

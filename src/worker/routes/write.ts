@@ -1,0 +1,276 @@
+import { Hono } from 'hono'
+import { toFailure } from '../../connectors/errors'
+import {
+  type ItemRow,
+  type ProjectLinkRow,
+  type ProjectRow,
+  all,
+  bumpRevision,
+  readSettings,
+} from '../../db/rows'
+import { connect, connectError, disconnect, purge, requestRefresh } from '../connections'
+import { ApiError, conflict, notFound } from '../errors'
+import { runPass } from '../sync/run'
+import {
+  type AppEnv,
+  assignItem,
+  assignLink,
+  createProject,
+  patchSettings,
+  readBody,
+  readId,
+  readPosition,
+  readProvider,
+  updateProject,
+} from './input'
+import { linkDto, projectDto, settingsDto } from './read'
+
+export const writeRoutes = new Hono<AppEnv>()
+
+// ------------------------------------------------------ pins and read state
+
+writeRoutes.put('/pins/:id', async (c) => {
+  const id = readId(c)
+  const [inserted] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO pins (item_id, connection_id, kind, pinned_at)
+       SELECT i.id, i.connection_id, i.kind, ?1 FROM items i
+       JOIN connections c ON c.id = i.connection_id AND c.auth_state = 'connected' WHERE i.id = ?2
+       ON CONFLICT (item_id) DO UPDATE SET kind = excluded.kind`,
+    ).bind(Date.now(), id),
+    bumpRevision(c.env.DB),
+  ])
+  if (!inserted?.meta.changes) throw notFound()
+  return c.json({ ok: true })
+})
+
+writeRoutes.delete('/pins/:id', async (c) => {
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM pins WHERE item_id = ?').bind(readId(c)),
+    bumpRevision(c.env.DB),
+  ])
+  return c.json({ ok: true })
+})
+
+writeRoutes.put('/read-position', async (c) => {
+  const { feed, seq } = await readBody(c, readPosition)
+  // Monotonic, and never past an event that exists.
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO read_positions (feed, seq)
+       VALUES (?1, MIN(?2, COALESCE((SELECT MAX(seq) FROM events), 0)))
+       ON CONFLICT (feed) DO UPDATE SET seq = MAX(read_positions.seq, excluded.seq)`,
+    ).bind(feed, seq),
+    bumpRevision(c.env.DB),
+  ])
+  return c.json({ ok: true })
+})
+
+// ----------------------------------------------------------------- projects
+
+const findProject = async (db: D1Database, id: string) => {
+  const row = await db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first<ProjectRow>()
+  if (!row) throw notFound()
+  return row
+}
+
+/** Re-resolves current rows. History keeps the project it was recorded under. */
+const remapItems = (db: D1Database, connectionId: string) => {
+  const link = (type: string, key: string) =>
+    `(SELECT l.project_id FROM project_links l WHERE l.connection_id = items.connection_id
+       AND l.identity_type = ${type} AND l.native_id = ${key})`
+  const container = "CASE items.kind WHEN 'task' THEN 'ega_project' WHEN 'thread' THEN 't3_project' ELSE 'hermes_bot' END"
+  const jobKey = "CASE items.kind WHEN 'job' THEN items.native_key WHEN 'incident' THEN items.parent_key END"
+  const itemKey = "items.kind || ':' || items.native_key"
+  const resolved = `CASE WHEN EXISTS (SELECT 1 FROM project_links o WHERE o.connection_id = items.connection_id
+        AND o.identity_type = 'item' AND o.native_id = ${itemKey} AND (o.explicit = 1 OR o.project_id IS NOT NULL))
+      THEN ${link("'item'", itemKey)}
+      ELSE COALESCE(${link("'hermes_job'", jobKey)}, ${link(container, 'items.container_key')}) END`
+  return db
+    .prepare(
+      `UPDATE items SET project_id = ${resolved} WHERE connection_id = ?1 AND project_id IS NOT (${resolved})`,
+    )
+    .bind(connectionId)
+}
+
+writeRoutes.post('/projects', async (c) => {
+  const { name } = await readBody(c, createProject)
+  const [created] = await c.env.DB.batch<ProjectRow>([
+    c.env.DB.prepare(
+      `INSERT INTO projects (id, name, sort_order)
+       VALUES (?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects)) RETURNING *`,
+    ).bind(`p_${crypto.randomUUID()}`, name),
+    bumpRevision(c.env.DB),
+  ])
+  const row = created?.results[0]
+  if (!row) throw new Error('project_not_created')
+  return c.json(projectDto(row), 201)
+})
+
+writeRoutes.put('/projects/:id', async (c) => {
+  const id = readId(c)
+  const input = await readBody(c, updateProject)
+  await findProject(c.env.DB, id)
+  const [updated] = await c.env.DB.batch<ProjectRow>([
+    c.env.DB.prepare(
+      `UPDATE projects SET name = COALESCE(?1, name), sort_order = COALESCE(?2, sort_order),
+         archived = COALESCE(?3, archived), revision = revision + 1
+       WHERE id = ?4 AND revision = ?5 RETURNING *`,
+    ).bind(
+      input.name ?? null,
+      input.sortOrder ?? null,
+      input.archived === undefined ? null : Number(input.archived),
+      id,
+      input.revision,
+    ),
+    bumpRevision(c.env.DB),
+  ])
+  const row = updated?.results[0]
+  if (!row) throw conflict()
+  return c.json(projectDto(row))
+})
+
+writeRoutes.put('/project-links/:id', async (c) => {
+  const id = readId(c)
+  const { projectId, revision } = await readBody(c, assignLink)
+  const db = c.env.DB
+  const link = await db
+    .prepare("SELECT * FROM project_links WHERE id = ? AND identity_type <> 'item'")
+    .bind(id)
+    .first<ProjectLinkRow>()
+  if (!link) throw notFound()
+  if (projectId) await findProject(db, projectId)
+  if (link.revision !== revision) throw conflict()
+  const [updated] = await db.batch<ProjectLinkRow>([
+    db
+      .prepare(
+        `UPDATE project_links SET project_id = ?1, revision = revision + 1
+         WHERE id = ?2 AND revision = ?3 RETURNING *`,
+      )
+      .bind(projectId, id, revision),
+    remapItems(db, link.connection_id),
+    bumpRevision(db),
+  ])
+  const row = updated?.results[0]
+  if (!row) throw conflict()
+  return c.json(linkDto(row, await all<ProjectRow>(db.prepare('SELECT * FROM projects'))))
+})
+
+writeRoutes.put('/items/:id/project', async (c) => {
+  const id = readId(c)
+  const { projectId, inherit } = await readBody(c, assignItem)
+  const db = c.env.DB
+  const item = await db
+    .prepare(
+      `SELECT i.* FROM items i JOIN connections c ON c.id = i.connection_id AND c.auth_state = 'connected'
+       WHERE i.id = ?`,
+    )
+    .bind(id)
+    .first<ItemRow>()
+  if (!item) throw notFound()
+  if (projectId) await findProject(db, projectId)
+  const nativeId = `${item.kind}:${item.native_key}`
+  await db.batch([
+    inherit
+      ? db
+          .prepare(
+            "DELETE FROM project_links WHERE connection_id = ? AND identity_type = 'item' AND native_id = ?",
+          )
+          .bind(item.connection_id, nativeId)
+      : db
+          .prepare(
+            `INSERT INTO project_links (id, connection_id, identity_type, native_id, project_id, explicit)
+             VALUES (?1, ?2, 'item', ?3, ?4, 1)
+             ON CONFLICT (connection_id, identity_type, native_id) DO UPDATE SET
+               project_id = excluded.project_id, explicit = 1, revision = project_links.revision + 1`,
+          )
+          .bind(`l_${crypto.randomUUID()}`, item.connection_id, nativeId, projectId),
+    remapItems(db, item.connection_id),
+    bumpRevision(db),
+  ])
+  return c.json({ ok: true })
+})
+
+// -------------------------------------------------------------- connections
+
+writeRoutes.post('/connections/:id/connect', async (c) => {
+  const provider = readProvider(c, 'id')
+  try {
+    const authorizeUrl = await connect(c.env, provider, c.get('subject'))
+    if (authorizeUrl === null) c.executionCtx.waitUntil(runPass(c.env, provider))
+    return c.json({ authorizeUrl })
+  } catch (error) {
+    throw connectError(error)
+  }
+})
+
+writeRoutes.post('/connections/:id/refresh', async (c) => {
+  const provider = readProvider(c, 'id')
+  const nextEligibleAt = await requestRefresh(c.env, provider)
+  c.executionCtx.waitUntil(runPass(c.env, provider))
+  return c.json({ nextEligibleAt }, 202)
+})
+
+writeRoutes.post('/connections/:id/disconnect', async (c) =>
+  c.json(await disconnect(c.env, readProvider(c, 'id'))),
+)
+
+writeRoutes.delete('/connections/:id/cache', async (c) => {
+  try {
+    return c.json({
+      remaining: await purge(c.env, readProvider(c, 'id')),
+      backupNote: 'Cloudflare D1 keeps recovery history for up to 7 days on this plan.',
+    })
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    throw new ApiError(503, toFailure(error).code, 'The data was not deleted. Try again.')
+  }
+})
+
+// ----------------------------------------------------------------- settings
+
+writeRoutes.patch('/settings', async (c) => {
+  const input = await readBody(c, patchSettings)
+  const db = c.env.DB
+  const current = await readSettings(db)
+  if (current.revision !== input.revision) throw conflict()
+  const policyChanged = input.titlePolicy !== undefined && input.titlePolicy !== current.title_policy
+  const statements = [
+    db
+      .prepare(
+        `UPDATE settings SET owner_zone = COALESCE(?1, owner_zone), planning_zone = COALESCE(?2, planning_zone),
+           theme = COALESCE(?3, theme), title_policy = COALESCE(?4, title_policy),
+           revision = revision + 1, projection_revision = projection_revision + 1
+         WHERE id = 1 AND revision = ?5`,
+      )
+      .bind(
+        input.ownerZone ?? null,
+        input.planningZone ?? null,
+        input.theme ?? null,
+        input.titlePolicy ?? null,
+        input.revision,
+      ),
+  ]
+  if (policyChanged) {
+    // The new epoch discards any pass that started under the old policy.
+    statements.push(db.prepare('UPDATE connections SET epoch = epoch + 1'))
+    statements.push(
+      ...(input.titlePolicy === 'alias'
+        ? [
+            db.prepare('UPDATE items SET title = NULL WHERE title IS NOT NULL'),
+            db.prepare('UPDATE project_links SET label = NULL WHERE label IS NOT NULL'),
+          ]
+        : [
+            db
+              .prepare(
+                `UPDATE sync_scopes SET next_attempt_at = ?1, lease_expires_at = 0
+                 WHERE scope <> 'contract' AND error_code IS NULL`,
+              )
+              .bind(Date.now()),
+          ]),
+    )
+  }
+  const [updated] = await db.batch(statements)
+  if (!updated?.meta.changes) throw conflict()
+  return c.json(settingsDto({ settings: await readSettings(db) }))
+})

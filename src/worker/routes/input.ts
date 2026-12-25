@@ -1,0 +1,94 @@
+import type { Context } from 'hono'
+import { z } from 'zod'
+import { ITEM_KINDS, ITEM_STATES, DELIVERY_STATES, PROVIDERS, type Provider } from '../../domain/types'
+import { isPlanDate, isValidZone } from '../../domain/time'
+import type { Env } from '../env'
+import { invalid, notFound } from '../errors'
+
+export type AppEnv = { Bindings: Env; Variables: { requestId: string; subject: string } }
+
+export const localId = z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/)
+const limit = z.coerce.number().int().min(1).max(100).default(50)
+const cursor = z.string().max(400).optional()
+const project = localId.optional()
+
+export const planDate = z.string().refine(isPlanDate)
+
+export const itemQuery = z.object({
+  view: z.enum(['attention', 'running', 'pinned', 'all']).default('all'),
+  project,
+  source: z.enum(PROVIDERS).optional(),
+  kind: z.enum(ITEM_KINDS).optional(),
+  state: z.enum(ITEM_STATES).optional(),
+  cursor,
+  limit,
+})
+export const outcomeQuery = z.object({
+  project,
+  source: z.enum(PROVIDERS).optional(),
+  state: z.enum(ITEM_STATES).optional(),
+  delivery: z.enum(DELIVERY_STATES).optional(),
+  date: planDate.optional(),
+  cursor,
+  limit,
+})
+export const activityQuery = z.object({ project, cursor, limit })
+export const todayQuery = z.object({ date: planDate.optional() })
+
+const name = z.string().trim().min(1).max(80)
+const revision = z.number().int().positive()
+export const createProject = z.strictObject({ name })
+export const updateProject = z.strictObject({
+  name: name.optional(),
+  sortOrder: z.number().int().min(0).max(10_000).optional(),
+  archived: z.boolean().optional(),
+  revision,
+})
+export const assignLink = z.strictObject({ projectId: localId.nullable(), revision })
+export const assignItem = z.strictObject({
+  projectId: localId.nullable(),
+  inherit: z.boolean().optional(),
+})
+export const readPosition = z.strictObject({
+  feed: z.string().regex(/^(all|project:[A-Za-z0-9_-]{1,80})$/),
+  seq: z.number().int().nonnegative(),
+})
+const zone = z.string().max(64).refine(isValidZone)
+export const patchSettings = z.strictObject({
+  ownerZone: zone.optional(),
+  planningZone: zone.optional(),
+  theme: z.enum(['system', 'light', 'dark']).optional(),
+  titlePolicy: z.enum(['alias', 'titles']).optional(),
+  revision,
+})
+
+export function readQuery<T>(context: Context<AppEnv>, schema: z.ZodType<T>): T {
+  const parsed = schema.safeParse(context.req.query())
+  if (!parsed.success) throw invalid('One of the filters is not valid.')
+  return parsed.data
+}
+
+export async function readBody<T>(context: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> {
+  if (Number(context.req.header('content-length') ?? 0) > 10_000) throw invalid('That request is too large.')
+  let body: unknown
+  try {
+    body = await context.req.json()
+  } catch {
+    throw invalid('That request is not valid.')
+  }
+  const parsed = schema.safeParse(body)
+  if (!parsed.success) throw invalid('One of the values is not valid.')
+  return parsed.data
+}
+
+export function readId(context: Context<AppEnv>): string {
+  const parsed = localId.safeParse(context.req.param('id'))
+  if (!parsed.success) throw notFound()
+  return parsed.data
+}
+
+export function readProvider(context: Context<AppEnv>, parameter: string): Provider {
+  const parsed = z.enum(PROVIDERS).safeParse(context.req.param(parameter))
+  if (!parsed.success) throw notFound()
+  return parsed.data
+}
