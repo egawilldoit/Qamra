@@ -15,6 +15,8 @@ import { isPlanDate } from '../../domain/time'
 /** Everything the URL may hold: identifiers and fixed words, never titles. */
 export type Search = {
   item?: string
+  /** The chat key of a bot's chat that is open next to its main one. */
+  chat?: string
   project?: string
   source?: Provider
   kind?: ItemKind
@@ -36,6 +38,7 @@ const matching = (pattern: RegExp, value: unknown): string | undefined =>
 export function parseSearch(raw: Record<string, unknown>): Search {
   const parsed = {
     item: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.item),
+    chat: matching(/^[A-Za-z0-9_.-]{1,80}~[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, raw.chat),
     project: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.project),
     source: oneOf(PROVIDERS, raw.source),
     kind: oneOf(ITEM_KINDS, raw.kind),

@@ -17,7 +17,9 @@ import { OverviewView } from './views/overview'
 
 /** The list stays mounted under an open item, so its place is never lost. */
 function Root() {
-  const { item } = useAppSearch()
+  const { item, chat } = useAppSearch()
+  // Two chats of a bot side by side need the whole width.
+  const page = chat && !item ? 'min-w-0 flex-1' : 'mx-auto min-w-0 max-w-[760px] flex-1'
   const navigate = useNavigate()
   const close = useCallback(() => {
     void navigate({
@@ -30,7 +32,7 @@ function Root() {
   return (
     <Shell>
       <div className="flex min-w-0 gap-6">
-        <div className={item ? 'min-w-0 max-w-[760px] flex-1 max-[1099px]:hidden' : 'mx-auto min-w-0 max-w-[760px] flex-1'}>
+        <div className={item ? 'min-w-0 max-w-[760px] flex-1 max-[1099px]:hidden' : page}>
           <Outlet />
         </div>
         {item ? (

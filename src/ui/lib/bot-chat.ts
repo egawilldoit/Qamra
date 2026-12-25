@@ -12,7 +12,8 @@ import type {
 import { ApiRequestError, SESSION_EXPIRED_CODE, api, openStream, subscribeSessionExpired } from './api'
 
 /**
- * Open bot chats. Each has one live connection that starts with the whole
+ * Open bot chats, by chat key, so two chats of one bot never mix.
+ * Each has one live connection that starts with the whole
  * picture and then carries what changes, from Qamra or any other Hermes app.
  * They live outside React, so a bot keeps writing while the owner looks at
  * something else. Hermes keeps the conversation, this only shows it.
@@ -28,9 +29,14 @@ export type Pending = {
   error: unknown
 }
 
+/** The bot's item ID and the conversation. An empty conversation is the main chat. */
+export const chatKey = (itemId: string, conversation = '') => `${itemId}~${conversation}`
+export function splitKey(key: string): { itemId: string; conversation: string } {
+  const at = key.indexOf('~')
+  return { itemId: key.slice(0, at), conversation: key.slice(at + 1) }
+}
+
 export type BotChatState = {
-  /** What the owner chose. Empty means the main chat. */
-  chosen: string
   link: 'connecting' | 'live' | 'lost'
   error: unknown
   /** Null until the first picture arrives. */
@@ -45,7 +51,6 @@ export type BotChatState = {
 }
 
 const FIRST: BotChatState = {
-  chosen: '',
   link: 'connecting',
   error: null,
   page: null,
@@ -89,9 +94,15 @@ function change(id: string, next: Partial<BotChatState>) {
 export const useBotChat = (id: string): BotChatState => useSyncExternalStore(subscribe, () => get(id))
 
 const answering = (state: BotChatState) => state.turn !== null || state.pending.some((entry) => !entry.error)
-export const useBotBusy = (id: string): boolean => useSyncExternalStore(subscribe, () => answering(get(id)))
+export const useChatBusy = (id: string): boolean => useSyncExternalStore(subscribe, () => answering(get(id)))
+/** Whether the bot answers in any of its open chats. */
+export const useBotBusy = (itemId: string): boolean =>
+  useSyncExternalStore(subscribe, () => {
+    for (const [key, state] of states) if (answering(state) && splitKey(key).itemId === itemId) return true
+    return false
+  })
 
-const path = (id: string, rest = '') => `/api/items/${encodeURIComponent(id)}/chat${rest}`
+const path = (id: string, rest = '') => `/api/items/${encodeURIComponent(splitKey(id).itemId)}/chat${rest}`
 export const newChatId = () => `qamra-${crypto.randomUUID()}`
 
 // ------------------------------------------------------------- the connection
@@ -134,8 +145,8 @@ async function connect(id: string, line: Line) {
     stop.signal.addEventListener('abort', end)
     let silence = setTimeout(end, SILENCE_MS)
     try {
-      const { chosen } = get(id)
-      const body = await openStream(path(id, `/live?conversation=${encodeURIComponent(chosen)}`), attempt.signal)
+      const { conversation } = splitKey(id)
+      const body = await openStream(path(id, `/live?conversation=${encodeURIComponent(conversation)}`), attempt.signal)
       await readEvents(body, attempt.signal, (event) => {
         clearTimeout(silence)
         silence = setTimeout(end, SILENCE_MS)
@@ -298,32 +309,22 @@ function apply(id: string, event: ChatEvent) {
 
 // ---------------------------------------------------------------- the actions
 
-/** Shows another chat of this bot. Empty is the main one. */
-export function chooseChat(id: string, chosen: string) {
-  states.set(id, { ...FIRST, chosen, page: null })
-  notify()
-  const line = lines.get(id)
-  line?.stop?.abort()
-  if (line && line.watchers > 0) void connect(id, line)
-}
-
 export async function sendToBot(id: string, text: string, key: string = crypto.randomUUID()) {
-  const { chosen, pending } = get(id)
+  const { conversation } = splitKey(id)
+  const { pending } = get(id)
   const entry: Pending = { key, submission: null, text, at: Date.now(), error: null }
   change(id, { pending: [...pending.filter((other) => other.key !== key), entry], ended: null })
   const update = (next: Partial<Pending>) => {
-    const state = get(id)
-    if (state.chosen !== chosen) return
-    change(id, { pending: state.pending.map((other) => (other.key === key ? { ...other, ...next } : other)) })
+    change(id, { pending: get(id).pending.map((other) => (other.key === key ? { ...other, ...next } : other)) })
   }
   try {
     const { submission } = await api<ChatSentDto>(path(id), {
       method: 'POST',
-      body: { conversation: chosen, text, requestId: key },
+      body: { conversation, text, requestId: key },
     })
     update({ submission })
     const state = get(id)
-    if (state.chosen === chosen) change(id, { pending: stillPending(state.pending, state.turn, state.page?.messages ?? []) })
+    change(id, { pending: stillPending(state.pending, state.turn, state.page?.messages ?? []) })
   } catch (error) {
     update({ error })
   }
@@ -334,30 +335,30 @@ export function dropPending(id: string, key: string) {
 }
 
 export async function stopBot(id: string) {
-  const { chosen, turn } = get(id)
+  const { turn } = get(id)
   if (!turn) return
   change(id, { stopping: true, problem: null })
   try {
-    await api(path(id, '/stop'), { method: 'POST', body: { conversation: chosen, generation: turn.generation } })
+    await api(path(id, '/stop'), { method: 'POST', body: { conversation: splitKey(id).conversation, generation: turn.generation } })
   } catch (problem) {
     if (get(id).turn?.generation === turn.generation) change(id, { stopping: false, problem })
   }
 }
 
 export const answerBot = (id: string, body: ChatAnswerDto) =>
-  api(path(id, '/respond'), { method: 'POST', body: { conversation: get(id).chosen, ...body } })
+  api(path(id, '/respond'), { method: 'POST', body: { conversation: splitKey(id).conversation, ...body } })
 
 export async function loadOlder(id: string, kind: 'messages' | 'reports' = 'messages') {
   const reports = kind === 'reports'
-  const { chosen, page, loadingOlder } = get(id)
+  const { page, loadingOlder } = get(id)
   const first = page?.messages.find((entry) => (entry.job !== null) === reports)
   if (!(reports ? page?.moreReports : page?.more) || !first || loadingOlder) return
   change(id, { loadingOlder: kind, problem: null })
   try {
-    const query = new URLSearchParams({ conversation: chosen, before: String(first.at), ...(reports ? { reports: '1' } : {}) })
+    const query = new URLSearchParams({ conversation: splitKey(id).conversation, before: String(first.at), ...(reports ? { reports: '1' } : {}) })
     const older = await api<OlderMessagesDto>(path(id, `?${query}`))
     const state = get(id)
-    if (state.chosen !== chosen || !state.page) return
+    if (!state.page) return change(id, { loadingOlder: null })
     const known = new Set(state.page.messages.map((entry) => entry.id))
     const added = older.messages.filter((entry) => !known.has(entry.id)).map(({ open: _, ...entry }) => entry)
     change(id, {
@@ -369,6 +370,6 @@ export async function loadOlder(id: string, kind: 'messages' | 'reports' = 'mess
       },
     })
   } catch (problem) {
-    if (get(id).chosen === chosen) change(id, { loadingOlder: null, problem })
+    change(id, { loadingOlder: null, problem })
   }
 }

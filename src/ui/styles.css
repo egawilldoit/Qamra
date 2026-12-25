@@ -243,6 +243,10 @@ aside .chat-page {
   display: none;
 }
 
+.side-head {
+  background-color: var(--chat-ground);
+}
+
 @media (min-width: 760px) {
   .chat-head {
     position: sticky;
@@ -253,6 +257,15 @@ aside .chat-page {
   .chat-name {
     grid-column: 2;
     justify-content: center;
+  }
+
+  .side-head {
+    position: sticky;
+    top: calc(45px + env(safe-area-inset-top));
+  }
+
+  aside .side-head {
+    top: 0;
   }
 
   .chat-word {

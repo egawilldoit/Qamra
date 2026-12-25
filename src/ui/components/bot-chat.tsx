@@ -1,12 +1,14 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowDown, CalendarClock, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, MessagesSquare, SquarePen } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import { ArrowDown, ArrowLeft, CalendarClock, Check, ChevronDown, CircleAlert, Copy, LoaderCircle, MessagesSquare, SquarePen, X } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ActionDto, ChatAsk, ChatMessage, ChatStep, ChatSummary, ItemDto, LiveTurn } from '../../shared/api'
 import {
+  type BotChatState,
   type Pending,
   answerBot,
-  chooseChat,
+  chatKey,
   dropPending,
   loadOlder,
   newChatId,
@@ -16,10 +18,12 @@ import {
   stopBot,
   useBotBusy,
   useBotChat,
+  useChatBusy,
   watchChat,
 } from '../lib/bot-chat'
 import { formatClock, formatDay, formatElapsed, formatInstant, useNow } from '../lib/format'
 import { markChatSeen, useUnread } from '../lib/queries'
+import { type Search, useAppSearch } from '../lib/search'
 import { Button, IconButton, TextArea } from './button'
 import { Composer } from './chat'
 import { Face, MOOD_LABEL, botName, moodOf } from './face'
@@ -311,7 +315,7 @@ function Progress({ turn, stopping }: { turn: LiveTurn; stopping: boolean }) {
   )
 }
 
-function Running({ item, turn, stopping }: { item: ItemDto; turn: LiveTurn; stopping: boolean }) {
+function Running({ id, item, turn, stopping }: { id: string; item: ItemDto; turn: LiveTurn; stopping: boolean }) {
   const notes = notesOf(turn.parts)
   return (
     <div className="space-y-1">
@@ -337,7 +341,7 @@ function Running({ item, turn, stopping }: { item: ItemDto; turn: LiveTurn; stop
       ) : null}
       {turn.ask ? (
         <div className="max-w-[36rem]">
-          <Ask key={turn.ask.promptId} id={item.id} ask={turn.ask} />
+          <Ask key={turn.ask.promptId} id={id} ask={turn.ask} />
         </div>
       ) : null}
       <Progress turn={turn} stopping={stopping} />
@@ -381,75 +385,101 @@ const isSingle = (chat: ChatSummary) =>
 const MENU_ROW =
   'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control px-2.5 text-sm outline-none data-[highlighted]:bg-line/45'
 
-/** The bot's name over the chat, with the list of its chats. */
-export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
-  const { chosen, page, link } = useBotChat(item.id)
-  const { unread } = useUnread(item.id)
-  const chats = page?.chats ?? []
-  const current = chats.find((chat) => chat.id === (page?.conversation ?? chosen))
-  const mood = moodOf(item)
-  const busy = useBotBusy(item.id)
-  const under =
-    link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : current ? (current.main ? null : chatTitle(current)) : chosen ? 'New chat' : null
-  const singles = chats.filter(isSingle)
-  const others = chats.filter((chat) => !chat.main && !isSingle(chat))
-  const main = chats.filter((chat) => chat.main)
-  const [opened, setOpened] = useState(false)
-  const showSingles = opened || singles.some((chat) => chat === current)
-  const isNew = (chat: ChatSummary) => chat !== current && unread(nameOf(chat), chat.spoke)
-  const fresh = chats.some(isNew)
-  const row = (chat: ChatSummary) => (
-    <DropdownMenu.Item key={chat.id} className={MENU_ROW} onSelect={() => chooseChat(item.id, nameOf(chat))}>
-      <Check aria-hidden="true" className={`size-4 shrink-0 ${chat === current ? 'text-accent' : 'invisible'}`} />
-      <span className={`min-w-0 flex-1 truncate ${isNew(chat) ? 'font-semibold' : ''}`}>{chatTitle(chat)}</span>
-      {isNew(chat) ? (
+/** Opens a chat next to the main one, or closes it when the conversation is empty. */
+export function useOpenChat(itemId: string): (conversation: string) => void {
+  const navigate = useNavigate()
+  const { chat } = useAppSearch()
+  return useCallback(
+    (conversation) => {
+      void navigate({
+        to: '.',
+        search: ({ chat: _closed, ...rest }: Search) => (conversation ? { ...rest, chat: chatKey(itemId, conversation) } : rest),
+        // Back closes the chat. Going from one to another does not pile up.
+        replace: chat !== undefined || !conversation,
+        resetScroll: false,
+      })
+    },
+    [navigate, itemId, chat],
+  )
+}
+
+function ChatRow({ itemId, chat, shown, fresh, zone, onOpen }: {
+  itemId: string
+  chat: ChatSummary
+  shown: boolean
+  fresh: boolean
+  zone: string
+  onOpen: () => void
+}) {
+  const busy = useChatBusy(chatKey(itemId, nameOf(chat)))
+  return (
+    <DropdownMenu.Item className={MENU_ROW} onSelect={onOpen}>
+      <Check aria-hidden="true" className={`size-4 shrink-0 ${shown ? 'text-accent' : 'invisible'}`} />
+      <span className={`min-w-0 flex-1 truncate ${fresh ? 'font-semibold' : ''}`}>{chatTitle(chat)}</span>
+      {shown ? <span className="sr-only">Open</span> : null}
+      {fresh ? (
         <>
           <span className="sr-only">New messages</span>
           <NewDot />
         </>
       ) : null}
-      <span className="shrink-0 text-xs text-ink-soft">{formatDay(chat.at, zone, Date.now())}</span>
+      <span className={`shrink-0 text-xs ${busy ? 'text-accent' : 'text-ink-soft'}`}>
+        {busy ? 'Answering' : formatDay(chat.at, zone, Date.now())}
+      </span>
     </DropdownMenu.Item>
   )
+}
+
+/** Every chat of the bot. `shown` holds the names of those on screen. */
+function ChatList({ item, chats, shown, zone, align, children }: {
+  item: ItemDto
+  chats: ChatSummary[]
+  shown: string[]
+  zone: string
+  align: 'center' | 'start'
+  children: ReactNode
+}) {
+  const { unread } = useUnread(item.id)
+  const open = useOpenChat(item.id)
+  const choose = (conversation: string) => {
+    chose.current = conversation !== ''
+    open(conversation)
+  }
+  const singles = chats.filter(isSingle)
+  const others = chats.filter((chat) => !chat.main && !isSingle(chat))
+  const main = chats.filter((chat) => chat.main)
+  const isShown = (chat: ChatSummary) => shown.includes(nameOf(chat))
+  const isNew = (chat: ChatSummary) => !isShown(chat) && unread(nameOf(chat), chat.spoke)
+  const [opened, setOpened] = useState(false)
+  const chose = useRef(false)
+  const showSingles = opened || singles.some(isShown)
+  const row = (chat: ChatSummary) => (
+    <ChatRow
+      key={chat.id}
+      itemId={item.id}
+      chat={chat}
+      shown={isShown(chat)}
+      fresh={isNew(chat)}
+      zone={zone}
+      onOpen={() => choose(nameOf(chat))}
+    />
+  )
   return (
-    <DropdownMenu.Root modal={false} onOpenChange={(open) => (open ? undefined : setOpened(false))}>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          className="chat-float inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1.5 pl-2 pr-1.5 text-left"
-        >
-          <Face name={item.title} mood={mood} size={28} busy={busy} />
-          <span className="min-w-0">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="min-w-0 truncate text-base font-semibold" title={item.title}>
-                {botName(item.title)}
-              </span>
-              {mood === 'awake' ? null : <span className="shrink-0 text-xs text-warn">{MOOD_LABEL[mood]}</span>}
-            </span>
-            {under ? <span className="block max-w-[16rem] truncate text-xs text-ink-soft">{under}</span> : null}
-          </span>
-          <span className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full bg-line/50 px-2.5 text-xs font-medium">
-            <MessagesSquare aria-hidden="true" className="size-3.5" strokeWidth={1.9} />
-            <span className="chat-word">Chats</span>
-            {chats.length > 0 ? <span className="tabular-nums">{chats.length}</span> : null}
-            {fresh ? (
-              <>
-                <span className="sr-only">New messages in another chat</span>
-                <NewDot />
-              </>
-            ) : null}
-            <ChevronDown aria-hidden="true" className="size-3.5 text-ink-soft" />
-          </span>
-        </button>
-      </DropdownMenu.Trigger>
+    <DropdownMenu.Root modal={false} onOpenChange={(next) => (next ? undefined : setOpened(false))}>
+      <DropdownMenu.Trigger asChild>{children}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          align="center"
+          align={align}
           sideOffset={6}
           collisionPadding={12}
+          onCloseAutoFocus={(event) => {
+            // The chat that just opened has the focus in its message box.
+            if (chose.current) event.preventDefault()
+            chose.current = false
+          }}
           className="z-40 max-h-[min(30rem,70dvh)] w-[min(24rem,calc(100vw_-_1.5rem))] overflow-y-auto rounded-panel border border-line bg-surface p-1.5 text-ink shadow-overlay"
         >
-          <DropdownMenu.Item className={MENU_ROW} onSelect={() => chooseChat(item.id, newChatId())}>
+          <DropdownMenu.Item className={MENU_ROW} onSelect={() => choose(newChatId())}>
             <SquarePen aria-hidden="true" className="size-4 shrink-0" />
             New chat
           </DropdownMenu.Item>
@@ -494,6 +524,127 @@ export function ChatMenu({ item, zone }: { item: ItemDto; zone: string }) {
   )
 }
 
+/** The bot's name over its main chat, with the list of its chats. */
+export function ChatMenu({ item, side, zone }: { item: ItemDto; side: string | null; zone: string }) {
+  const { page, link } = useBotChat(chatKey(item.id))
+  const { unread } = useUnread(item.id)
+  const busy = useBotBusy(item.id)
+  const chats = page?.chats ?? []
+  const mood = moodOf(item)
+  const shown = side ? ['', side] : ['']
+  const fresh = chats.some((chat) => !shown.includes(nameOf(chat)) && unread(nameOf(chat), chat.spoke))
+  const under = link === 'connecting' ? 'Connecting' : link === 'lost' ? 'Reconnecting' : side ? 'Main chat' : null
+  return (
+    <ChatList item={item} chats={chats} shown={shown} zone={zone} align="center">
+      <button
+        type="button"
+        className="chat-float inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1.5 pl-2 pr-1.5 text-left"
+      >
+        <Face name={item.title} mood={mood} size={28} busy={busy} />
+        <span className="min-w-0">
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 truncate text-base font-semibold" title={item.title}>
+              {botName(item.title)}
+            </span>
+            {mood === 'awake' ? null : <span className="shrink-0 text-xs text-warn">{MOOD_LABEL[mood]}</span>}
+          </span>
+          {under ? <span className="block truncate text-xs text-ink-soft">{under}</span> : null}
+        </span>
+        <span className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full bg-line/50 px-2.5 text-xs font-medium">
+          <MessagesSquare aria-hidden="true" className="size-3.5" strokeWidth={1.9} />
+          <span className="chat-word">Chats</span>
+          {chats.length > 0 ? <span className="tabular-nums">{chats.length}</span> : null}
+          {fresh ? (
+            <>
+              <span className="sr-only">New messages in another chat</span>
+              <NewDot />
+            </>
+          ) : null}
+          <ChevronDown aria-hidden="true" className="size-3.5 text-ink-soft" />
+        </span>
+      </button>
+    </ChatList>
+  )
+}
+
+const summaryOf = (state: BotChatState, conversation: string) =>
+  state.page?.chats.find((chat) => (conversation ? chat.id === conversation : chat.main))
+
+/** Another chat of the bot: beside the main one where there is room, else in its place. */
+export function SideChat({ item, conversation, beside, action, zone }: {
+  item: ItemDto
+  conversation: string
+  beside: boolean
+  action: ActionDto | undefined
+  zone: string
+}) {
+  const state = useBotChat(chatKey(item.id, conversation))
+  const busy = useChatBusy(chatKey(item.id, conversation))
+  const open = useOpenChat(item.id)
+  const chat = summaryOf(state, conversation)
+  const title = chat ? chatTitle(chat) : 'New chat'
+  const under =
+    state.link === 'lost'
+      ? 'Reconnecting'
+      : busy
+        ? 'Answering'
+        : chat
+          ? `${botName(item.title)}, ${formatDay(chat.at, zone, Date.now())}`
+          : botName(item.title)
+  const body = (
+    <>
+      <header className="side-head z-10 flex items-center gap-1 border-b border-line py-1.5">
+        {beside ? null : (
+          <IconButton label="Back to the main chat" onClick={() => open('')}>
+            <ArrowLeft aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+          </IconButton>
+        )}
+        <h2 className="sr-only">{title}</h2>
+        <ChatList
+          item={item}
+          chats={state.page?.chats ?? []}
+          shown={beside ? ['', conversation] : [conversation]}
+          zone={zone}
+          align="start"
+        >
+          <button
+            type="button"
+            title={title}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left hover:bg-line/35"
+          >
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold">{title}</span>
+              <span className={`block truncate text-xs ${busy ? 'text-accent' : 'text-ink-soft'}`}>{under}</span>
+            </span>
+            <span className="sr-only">Choose another chat</span>
+            <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
+          </button>
+        </ChatList>
+        {beside ? (
+          <IconButton label="Close this chat" onClick={() => open('')}>
+            <X aria-hidden="true" className="size-4" strokeWidth={1.8} />
+          </IconButton>
+        ) : null}
+      </header>
+      <BotChat key={conversation} item={item} conversation={conversation} action={action} zone={zone} focus labelled />
+    </>
+  )
+  if (!beside) return <article className="chat-page flex min-h-full flex-1 flex-col">{body}</article>
+  return (
+    <aside
+      aria-label={`Chat: ${title}`}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        open('')
+      }}
+      className="sticky top-16 h-[calc(100dvh_-_5rem)] w-[380px] shrink-0 self-start overflow-y-auto rounded-panel border border-line bg-surface min-[1360px]:w-[460px]"
+    >
+      <div className="chat-page flex min-h-full flex-col px-3">{body}</div>
+    </aside>
+  )
+}
+
 /** What is on screen counts as read, as long as the owner can see the page. */
 function useMarkSeen(id: string, chat: ChatSummary | undefined) {
   const { ready, unread } = useUnread(id)
@@ -523,27 +674,34 @@ const GROUP_MS = 5 * 60_000
 const PAUSE_MS = 45 * 60_000
 
 /** One bot chat, live from Hermes: what was said anywhere, and the answer while it is written. */
-export function BotChat({ item, action, zone, notice }: {
+export function BotChat({ item, conversation: name = '', action, zone, focus = false, labelled = false, notice }: {
   item: ItemDto
+  /** Empty is the main chat. Everything sent from here goes to this one. */
+  conversation?: string
   action: ActionDto | undefined
   zone: string
+  focus?: boolean
+  /** Says over the message box which chat it writes to. */
+  labelled?: boolean
   /** Why the bot needs its owner. It stands where the reader is, at the end. */
   notice?: ReactNode
 }) {
-  const { id } = item
+  const id = chatKey(item.id, name)
   const state = useBotChat(id)
+  const chat = summaryOf(state, name)
+  const target = name ? (chat ? chatTitle(chat) : 'New chat') : 'Main chat'
   const { page, turn, pending, ended } = state
   const now = useNow(60_000)
   const announce = useAnnounce()
   useEffect(() => watchChat(id), [id])
-  useMarkSeen(id, page?.chats.find((chat) => chat.id === page.conversation))
+  useMarkSeen(item.id, chat)
 
   const running = turn !== null
   const wasRunning = useRef(false)
   useEffect(() => {
-    if (wasRunning.current && !running) announce(`${botName(item.title)} finished`)
+    if (wasRunning.current && !running) announce(`${botName(item.title)} finished in ${target}`)
     wasRunning.current = running
-  }, [running, announce, item.title])
+  }, [running, announce, item.title, target])
 
   // While an answer is live, the stored copy of the same exchange stays out.
   const stored = page?.messages ?? []
@@ -563,7 +721,25 @@ export function BotChat({ item, action, zone, notice }: {
     observer.observe(end.current)
     return () => observer.disconnect()
   }, [])
-  const toEnd = () => end.current?.scrollIntoView({ block: 'end' })
+  // Only its own scroller moves, so a chat beside this one stays where it is.
+  const toEnd = () => {
+    if (!list.current) return
+    const box = scrollerOf(list.current)
+    box.scrollTop = box.scrollHeight
+  }
+  // A chat that opens beside this one makes it narrower and its text longer.
+  useEffect(() => {
+    if (!list.current) return
+    let width = list.current.clientWidth
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.contentRect.width ?? width
+      if (Math.abs(next - width) < 1) return
+      width = next
+      if (stick.current) toEnd()
+    })
+    observer.observe(list.current)
+    return () => observer.disconnect()
+  }, [])
   const conversation = page ? (page.conversation ?? 'none') : null
   const shown = useRef<{ conversation: string | null; first: string | undefined; height: number }>({
     conversation: null,
@@ -586,11 +762,12 @@ export function BotChat({ item, action, zone, notice }: {
     stick.current = true
     void sendToBot(id, text)
   }
+  const openChat = useOpenChat(item.id)
   const waiting = pending.some((entry) => !entry.error)
   const empty = messages.length === 0 && !turn && pending.length === 0
 
   return (
-    <section aria-label="Conversation" className="flex flex-1 flex-col">
+    <section aria-label={target} className="flex flex-1 flex-col">
       <div className="flex flex-1 flex-col justify-end pb-5 pt-2">
         {!page && !state.error ? <SkeletonRows rows={4} /> : null}
         {state.error ? <ErrorState error={state.error} onRetry={() => reconnect(id)} /> : null}
@@ -654,7 +831,7 @@ export function BotChat({ item, action, zone, notice }: {
           ) : null}
           {turn ? (
             <li className="mt-4">
-              <Running item={item} turn={turn} stopping={state.stopping} />
+              <Running id={id} item={item} turn={turn} stopping={state.stopping} />
             </li>
           ) : null}
           {pending.map((entry) => (
@@ -678,8 +855,8 @@ export function BotChat({ item, action, zone, notice }: {
       {page && !page.open ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm text-ink-soft">
           This chat belongs to another app, so it can only be read here.
-          <Button variant="quiet" size="sm" onClick={() => chooseChat(id, '')}>
-            Open the main chat
+          <Button variant="quiet" size="sm" onClick={() => openChat('')}>
+            Go to the main chat
           </Button>
         </div>
       ) : action?.input ? (
@@ -693,9 +870,15 @@ export function BotChat({ item, action, zone, notice }: {
               <ArrowDown aria-hidden="true" className="size-4" />
             </IconButton>
           ) : null}
+          {labelled ? (
+            <p className="flex min-w-0 gap-1 px-4 pb-1.5 text-xs text-ink-soft">
+              To <span className="truncate font-medium text-ink">{target}</span>
+            </p>
+          ) : null}
           <Composer
-            item={item}
-            input={action.input}
+            draft={id}
+            focus={focus}
+            input={{ ...action.input, label: `Message to ${target}` }}
             placeholder={`Message ${botName(item.title)}`}
             busy={running || waiting || !page}
             stop={running ? { pending: state.stopping, run: () => void stopBot(id) } : null}

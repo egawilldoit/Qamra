@@ -61,23 +61,29 @@ function Entry({ item, entry, zone, onRetry }: { item: ItemDto; entry: ChatEntry
   )
 }
 
-export function Composer({ item, input, placeholder, busy, stop, onSend }: {
-  item: ItemDto
+export function Composer({ draft, input, placeholder, busy, stop, focus = false, onSend }: {
+  /** What the unsent text belongs to. */
+  draft: string
   input: NonNullable<ActionDto['input']>
   placeholder: string
   busy: boolean
   /** Replaces Send while an answer can be stopped. */
   stop?: { pending: boolean; run: () => void } | null
+  /** Ready to type at once, except where that would open a touch keyboard. */
+  focus?: boolean
   onSend: (text: string) => void
 }) {
   const id = useId()
-  const [text, setText] = useState(() => drafts.get(item.id) ?? '')
+  const [text, setText] = useState(() => drafts.get(draft) ?? '')
   const field = useRef<HTMLTextAreaElement | null>(null)
   const change = (next: string) => {
     setText(next)
-    if (next) drafts.set(item.id, next)
-    else drafts.delete(item.id)
+    if (next) drafts.set(draft, next)
+    else drafts.delete(draft)
   }
+  useEffect(() => {
+    if (focus && !window.matchMedia('(pointer: coarse)').matches) field.current?.focus({ preventScroll: true })
+  }, [focus])
   useLayoutEffect(() => {
     const box = field.current
     if (!box) return
@@ -209,7 +215,7 @@ export function Chat({ item, action, zone }: { item: ItemDto; action: ActionDto 
       {action?.input ? (
         <div className="chat-dock sticky z-10 -mx-1 bg-inherit px-1 pb-3 pt-2">
           <Composer
-            item={item}
+            draft={item.id}
             input={action.input}
             placeholder="Message the agent"
             busy={entries.some((entry) => entry.status === 'sending')}

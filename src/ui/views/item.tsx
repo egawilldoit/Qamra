@@ -6,7 +6,7 @@ import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../d
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
 import { ItemActions } from '../components/actions'
 import { IconButton, Select } from '../components/button'
-import { BotChat, ChatMenu } from '../components/bot-chat'
+import { BotChat, ChatMenu, SideChat } from '../components/bot-chat'
 import { Chat } from '../components/chat'
 import { Face, botName, moodOf } from '../components/face'
 import { Markdown } from '../components/markdown'
@@ -15,9 +15,12 @@ import { ItemList } from '../components/item-row'
 import { Age } from '../components/moon-phase'
 import { ErrorState, SkeletonRows } from '../components/states'
 import { ReasonMark, SourceMark, StateMark } from '../components/state-mark'
+import { useWideLayout } from '../detail-panel'
 import { ApiRequestError } from '../lib/api'
+import { splitKey } from '../lib/bot-chat'
 import { formatInstant, formatPlanDate } from '../lib/format'
 import { useAssignItemProject, useContent, useItem, useItems, usePin, useProjects, useSettings } from '../lib/queries'
+import { useAppSearch } from '../lib/search'
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -235,12 +238,23 @@ function Reasons({ item }: { item: ItemDto }) {
 function BotDetail({ detail }: { detail: ItemDetailDto }) {
   const { item, actions } = detail
   const zone = useSettings().data?.ownerZone ?? 'UTC'
-  return (
-    <article className="chat-page flex min-h-full flex-1 flex-col">
+  const wide = useWideLayout()
+  const search = useAppSearch()
+  const action = actions.find((entry) => entry.input)
+  const open = search.chat ? splitKey(search.chat) : null
+  const inPanel = search.item === item.id
+  // Another item open over this page takes the room of the second chat.
+  const side = open?.itemId === item.id && (inPanel || !search.item) ? open.conversation : null
+  const beside = wide && !inPanel
+  if (side && !beside) {
+    return <SideChat key={side} item={item} conversation={side} beside={false} action={action} zone={zone} />
+  }
+  const main = (
+    <article className={`chat-page flex min-h-full min-w-0 flex-1 flex-col ${inPanel ? '' : 'mx-auto max-w-[760px]'}`}>
       <header className="chat-head z-10 grid items-center gap-2 pb-6 pt-2">
         <h2 className="sr-only">{botName(item.title)}</h2>
         <div className="chat-name flex min-w-0">
-          <ChatMenu item={item} zone={zone} />
+          <ChatMenu item={item} side={side} zone={zone} />
         </div>
         <div className="flex justify-end gap-1">
           <Popover.Root>
@@ -270,10 +284,19 @@ function BotDetail({ detail }: { detail: ItemDetailDto }) {
         key={item.id}
         item={item}
         zone={zone}
-        action={actions.find((action) => action.input)}
+        action={action}
+        labelled={side !== null}
         notice={item.reasons.length > 0 ? <Reasons item={item} /> : null}
       />
     </article>
+  )
+  if (inPanel) return main
+  // The same place in the tree with one chat or two, so the main one never starts over.
+  return (
+    <div className="flex min-w-0 flex-1 gap-6">
+      {main}
+      {side ? <SideChat key={side} item={item} conversation={side} beside action={action} zone={zone} /> : null}
+    </div>
   )
 }
 
