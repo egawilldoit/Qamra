@@ -1,3 +1,4 @@
+import { getQuestion, listActions } from '../actions'
 import { Hono } from 'hono'
 import { CONNECTORS } from '../../connectors'
 import { type ProjectLinkRow, type ProjectRow, all } from '../../db/rows'
@@ -205,7 +206,7 @@ readRoutes.get('/items/:id', async (c) => {
   const view = await loadView(c.env.DB)
   const [item] = await itemsByWhere(view, 'i.id = ?', [id], 1)
   if (!item) throw notFound()
-  const [children, parents, history, override] = await Promise.all([
+  const [children, parents, history, override, actions] = await Promise.all([
     itemsByWhere(
       view,
       `i.retired_at IS NULL AND EXISTS (SELECT 1 FROM items top WHERE top.id = ?
@@ -222,15 +223,19 @@ readRoutes.get('/items/:id', async (c) => {
     )
       .bind(id)
       .first(),
+    listActions(c.env, id),
   ])
   return c.json({
     item,
+    ...actions,
     parent: parents[0] ?? null,
     children,
     projectOverride: override !== null,
     history,
   } satisfies ItemDetailDto)
 })
+
+readRoutes.get('/items/:id/question', async (c) => c.json({ question: await getQuestion(c.env, readId(c)) }))
 
 readRoutes.get('/today', async (c) => {
   const query = readQuery(c, todayQuery)

@@ -22,6 +22,7 @@ const BLOCKS: { block: PlanBlock; title: string }[] = [
 function Plan({ data }: { data: TodayDto }) {
   const connections = useConnections().data?.data.filter((row) => row.id === 'ega')
   const isToday = useAppSearch().date === undefined
+  const setSearch = useSetSearch()
   const { timer, selections, suggestions } = data
   return (
     <div className="space-y-8">
@@ -38,6 +39,11 @@ function Plan({ data }: { data: TodayDto }) {
             </span>
           )}
           <Age at={timer.observedAt} freshness={timer.freshness} />
+          {timer.itemId ? (
+            <Button variant="quiet" size="sm" onClick={() => setSearch({ item: timer.itemId ?? undefined })}>
+              Open task
+            </Button>
+          ) : null}
         </p>
       ) : null}
       {selections.length === 0 ? (

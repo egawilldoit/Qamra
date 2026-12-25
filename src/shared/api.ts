@@ -215,6 +215,43 @@ export type ErrorDto = {
   error: { code: string; message: string; requestId: string; retryAt?: number }
 }
 
+export type ActionDto = {
+  id: string
+  label: string
+  /** Asked before the action runs. */
+  confirm?: string
+  /** The action needs text from the owner. */
+  input?: { label: string; maxLength: number }
+}
+export type ItemActionsDto = {
+  /** What the source lets the owner do now, most likely first. */
+  actions: ActionDto[]
+  /** The thread waits on a question that can be answered here. */
+  asksQuestion: boolean
+  /** Something fits this item, but the stored access does not allow it. */
+  needsAccess: boolean
+}
+export type QuestionDto = {
+  requestId: string
+  questions: {
+    id: string
+    header: string
+    question: string
+    options: { label: string; description: string; value?: string | undefined }[]
+    multiSelect?: boolean | undefined
+    allowCustomAnswer?: boolean | undefined
+    required?: boolean | undefined
+  }[]
+}
+export type CreateDto = {
+  kind: 'task' | 'thread'
+  /** Project link ID. It names the project at the source. */
+  linkId: string
+  text: string
+  dueDate?: string | null | undefined
+  requestId: string
+}
+
 /**
  * Routes
  * GET    /api/revision                     { revision }
@@ -223,6 +260,10 @@ export type ErrorDto = {
  *          view: attention | running | pinned | all.  project: id | 'unmapped'
  * GET    /api/items/:id                    { item: ItemDto; children: ItemDto[]; parent: ItemDto | null; projectOverride: boolean; history: EventDto[] }
  * PUT    /api/items/:id/project            { projectId: string | null, inherit?: boolean }
+ * POST   /api/items/:id/actions            { action, text?, requestId } -> { reply: string | null }
+ * GET    /api/items/:id/question           { question: QuestionDto | null }   read live from T3 Code
+ * POST   /api/items/:id/answer             { requestId, answers }
+ * POST   /api/create                       CreateDto
  * GET    /api/today?date=YYYY-MM-DD        TodayDto
  * GET    /api/projects                     ProjectsDto
  * GET    /api/projects/:id                 ProjectDetailDto
@@ -242,7 +283,7 @@ export type ErrorDto = {
  * GET    /api/settings   PATCH /api/settings   { ...changed, revision } -> SettingsDto
  * Every write sends the header  X-Qamra-Request: 1
  */
-export type ItemDetailDto = {
+export type ItemDetailDto = ItemActionsDto & {
   item: ItemDto
   parent: ItemDto | null
   children: ItemDto[]

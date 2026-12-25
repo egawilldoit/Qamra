@@ -9,19 +9,23 @@ import {
   readSettings,
 } from '../../db/rows'
 import { connect, connectError, disconnect, purge, requestRefresh } from '../connections'
+import { answer, create, runAction, syncAfterAction } from '../actions'
 import { ApiError, conflict, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
 import { runPass } from '../sync/run'
 import {
   type AppEnv,
+  answerBody,
   assignItem,
   assignLink,
+  createBody,
   createProject,
   patchSettings,
   readBody,
   readId,
   readPosition,
   readProvider,
+  runItemAction,
   updateProject,
 } from './input'
 import { linkDto, projectDto, settingsDto } from './read'
@@ -190,6 +194,30 @@ writeRoutes.put('/items/:id/project', async (c) => {
     bumpRevision(db),
   ])
   return c.json({ ok: true })
+})
+
+// ------------------------------------------------------- actions at a source
+
+/** Four bytes for every character of the longest text, and some room. */
+const ACTION_BYTES = 90_000
+
+writeRoutes.post('/items/:id/actions', async (c) => {
+  const body = await readBody(c, runItemAction, ACTION_BYTES)
+  const { provider, container, reply } = await runAction(c.env, readId(c), body)
+  c.executionCtx.waitUntil(syncAfterAction(c.env, provider, container))
+  return c.json({ reply })
+})
+
+writeRoutes.post('/items/:id/answer', async (c) => {
+  await answer(c.env, readId(c), await readBody(c, answerBody, ACTION_BYTES))
+  c.executionCtx.waitUntil(syncAfterAction(c.env, 't3', null))
+  return c.json({ ok: true })
+})
+
+writeRoutes.post('/create', async (c) => {
+  const provider = await create(c.env, await readBody(c, createBody, ACTION_BYTES))
+  c.executionCtx.waitUntil(syncAfterAction(c.env, provider, null))
+  return c.json({ ok: true }, 201)
 })
 
 // -------------------------------------------------------------- connections

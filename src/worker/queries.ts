@@ -1,4 +1,5 @@
 import { CONNECTORS, findScope } from '../connectors'
+import { allOperations } from '../connectors/contract'
 import {
   type ConnectionRow,
   type ItemRow,
@@ -609,7 +610,7 @@ export async function listOutcomes(
 
 export function capabilityList(row: ConnectionRow) {
   const stored = JSON.parse(row.capabilities) as Record<string, 'ok' | 'missing' | 'incompatible'>
-  return Object.entries(CONNECTORS[row.id].operations).map(([name, operation]) => ({
+  return Object.entries(allOperations(CONNECTORS[row.id])).map(([name, operation]) => ({
     name,
     label: operation.label,
     status: stored[name] ?? ('unchecked' as const),

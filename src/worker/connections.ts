@@ -56,7 +56,7 @@ export async function connect(env: Env, provider: Provider, subject: string): Pr
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const stateHash = await sha256(state)
   const { authorizeUrl, pending } = await beginAuthorization(
-    { resourceUrl: endpoint.url, readScopes: connector.readScopes },
+    { resourceUrl: endpoint.url, scopes: connector.oauthScopes },
     callbackUrl(env, provider),
     state,
   )
@@ -130,7 +130,8 @@ async function activate(env: Env, provider: Provider, token: string, grantWrites
   } finally {
     await client.close()
   }
-  if (!Object.values(report.capabilities).includes('ok')) throw new ConnectorError('contract_mismatch')
+  const readable = Object.keys(CONNECTORS[provider].operations)
+  if (!readable.some((name) => report.capabilities[name] === 'ok')) throw new ConnectorError('contract_mismatch')
   const now = Date.now()
   await env.DB.batch([
     ...grantWrites,

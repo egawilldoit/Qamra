@@ -1,4 +1,4 @@
-import type { ConnectorDefinition } from '../../connectors/contract'
+import { type ConnectorDefinition, allOperations } from '../../connectors/contract'
 import type { McpClient, ToolDescription } from '../../connectors/mcp'
 import { sha256 } from '../crypto'
 
@@ -23,7 +23,7 @@ export async function checkContract(
   const byName = new Map(tools.map((tool) => [tool.name, tool]))
   const capabilities: Record<string, CapabilityStatus> = {}
   const reviewed: unknown[] = []
-  for (const [name, operation] of Object.entries(connector.operations)) {
+  for (const [name, operation] of Object.entries(allOperations(connector))) {
     const tool = byName.get(name)
     capabilities[name] = statusOf(tool, operation.arguments)
     reviewed.push([name, tool?.inputSchema ?? null])

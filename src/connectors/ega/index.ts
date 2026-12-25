@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { egaTaskVerdict } from '../../domain/status'
 import { isPlanDate } from '../../domain/time'
 import type { Observation, PlanBlock, PlanEntry } from '../../domain/types'
+import { type ActionTarget, type ItemAction, requireDone } from '../actions'
 import {
   type ConnectorDefinition,
   type ScopeRequest,
@@ -39,7 +40,7 @@ const todayPlan = z.object({
   sections: z.object({ planned: rows, inProgress: rows, blocked: rows, completed: rows }),
   suggestions: z.object({ pinned: rows, inProgress: rows }),
   summary: z.object({ trackedTodaySeconds: z.number().nullish() }).nullish(),
-  activeTimer: z.object({ taskId: z.string(), startedAt: z.string().nullish() }).nullish(),
+  activeTimer: z.object({ sessionId: z.string().optional(), taskId: z.string(), startedAt: z.string().nullish() }).nullish(),
 })
 
 function planDate(value: string | null | undefined): string | null {
@@ -106,18 +107,153 @@ async function readTasks(client: McpClient, request: ScopeRequest, filters: Reco
   }
 }
 
+const isOpen = ({ state }: ActionTarget) =>
+  state === 'todo' || state === 'in_progress' || state === 'review' || state === 'blocked'
+
+const setStatus = (id: string, label: string, status: string, available: ItemAction['available']): ItemAction => ({
+  id,
+  label,
+  operation: 'ega_update_task',
+  available,
+  async run(client, { nativeKey, state }, { requestId }) {
+    requireDone(
+      await client.callTool('ega_update_task', {
+        taskId: nativeKey,
+        status,
+        ...(state === 'blocked' ? { blockedReason: null } : {}),
+        operationId: requestId,
+      }),
+    )
+    return null
+  },
+})
+
+/** Read when the owner acts, because a stored session may already be over. */
+async function activeTimer(client: McpClient) {
+  return parsePayload(todayPlan, await client.callTool('ega_get_today_plan', {})).activeTimer
+}
+
+const actions: readonly ItemAction[] = [
+  setStatus('done', 'Mark done', 'done', isOpen),
+  setStatus('start', 'Set in progress', 'in_progress', (task) => isOpen(task) && task.state !== 'in_progress'),
+  setStatus('reopen', 'Reopen', 'todo', ({ state }) => state === 'completed' || state === 'cancelled'),
+  {
+    id: 'timer-start',
+    label: 'Start timer',
+    operation: 'ega_start_timer',
+    available: (task) => isOpen(task) && !task.timerRunning,
+    async run(client, { nativeKey }, { requestId }) {
+      const running = await activeTimer(client)
+      if (running?.taskId === nativeKey) return null
+      requireDone(
+        await client.callTool('ega_start_timer', {
+          taskId: nativeKey,
+          ...(running?.sessionId ? { switchFromSessionId: running.sessionId } : {}),
+          operationId: requestId,
+        }),
+      )
+      return null
+    },
+  },
+  {
+    id: 'timer-stop',
+    label: 'Stop timer',
+    operation: 'ega_stop_timer',
+    available: ({ timerRunning }) => timerRunning,
+    async run(client, { nativeKey }, { requestId }) {
+      const running = await activeTimer(client)
+      // Another task's timer is not the one the owner asked to stop.
+      if (running?.taskId !== nativeKey || !running.sessionId) return null
+      requireDone(
+        await client.callTool('ega_stop_timer', { sessionId: running.sessionId, operationId: requestId }),
+      )
+      return null
+    },
+  },
+  {
+    id: 'plan',
+    label: 'Plan for today',
+    operation: 'ega_plan_task_for_today',
+    available: (task) => isOpen(task) && task.evidence.plannedFor !== task.today,
+    async run(client, { nativeKey, today }, { requestId }) {
+      requireDone(
+        await client.callTool('ega_plan_task_for_today', {
+          taskId: nativeKey,
+          date: today,
+          operationId: requestId,
+        }),
+      )
+      return null
+    },
+  },
+  {
+    id: 'unplan',
+    label: 'Take out of today',
+    operation: 'ega_remove_task_from_today',
+    available: (task) => isOpen(task) && task.evidence.plannedFor === task.today,
+    async run(client, { nativeKey }, { requestId }) {
+      requireDone(
+        await client.callTool('ega_remove_task_from_today', { taskId: nativeKey, operationId: requestId }),
+      )
+      return null
+    },
+  },
+  {
+    id: 'block',
+    label: 'Mark blocked',
+    operation: 'ega_update_task',
+    input: { label: 'What blocks it?', maxLength: 2000 },
+    available: (task) => isOpen(task) && task.state !== 'blocked',
+    async run(client, { nativeKey }, { text, requestId }) {
+      requireDone(
+        await client.callTool('ega_update_task', {
+          taskId: nativeKey,
+          status: 'blocked',
+          blockedReason: text,
+          operationId: requestId,
+        }),
+      )
+      return null
+    },
+  },
+]
+
 export const ega: ConnectorDefinition = {
   provider: 'ega',
   label: 'EGA House',
   era: 'stateless',
   method: 'oauth',
   contractVersion: 'ega-2026-12',
-  // Access is limited by the permission profile chosen on the consent page.
-  readScopes: [],
+  // Access is set by the permission profile chosen on the consent page.
+  oauthScopes: [],
   operations: {
     ega_get_today_plan: { label: "Today's plan and timer", arguments: [] },
     ega_list_tasks: { label: 'Tasks', arguments: ['status', 'hasDueDate', 'includeArchived', 'limit'] },
     ega_list_projects: { label: 'Projects', arguments: ['limit'] },
+  },
+  actionOperations: {
+    ega_update_task: { label: 'Change tasks', arguments: ['taskId', 'status', 'blockedReason', 'operationId'] },
+    ega_create_task: { label: 'Create tasks', arguments: ['title', 'projectId', 'dueDate', 'operationId'] },
+    ega_plan_task_for_today: { label: 'Plan a task for today', arguments: ['taskId', 'date', 'operationId'] },
+    ega_remove_task_from_today: { label: 'Take a task out of today', arguments: ['taskId', 'operationId'] },
+    ega_start_timer: { label: 'Start the timer', arguments: ['taskId', 'switchFromSessionId', 'operationId'] },
+    ega_stop_timer: { label: 'Stop the timer', arguments: ['sessionId', 'operationId'] },
+  },
+  actions,
+  create: {
+    kind: 'task',
+    identity: 'ega_project',
+    operation: 'ega_create_task',
+    async run(client, { projectKey, text, dueDate, requestId }) {
+      requireDone(
+        await client.callTool('ega_create_task', {
+          title: text,
+          projectId: projectKey,
+          ...(dueDate ? { dueDate } : {}),
+          operationId: requestId,
+        }),
+      )
+    },
   },
   limits: [
     'Each task list stops at 100 rows. A full list is shown as partial.',

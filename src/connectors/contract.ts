@@ -6,6 +6,7 @@ import type {
   PlanSnapshot,
   Provider,
 } from '../domain/types'
+import type { CreateAction, ItemAction } from './actions'
 import { ConnectorError } from './errors'
 import type { McpClient, McpEra } from './mcp'
 
@@ -59,11 +60,22 @@ export type ConnectorDefinition = {
   era: McpEra
   method: 'oauth' | 'private'
   contractVersion: string
-  readScopes: readonly string[]
+  /** OAuth scopes Qamra may request. Only advertised ones are sent. */
+  oauthScopes: readonly string[]
+  /** The only operations the background sync may call. */
   operations: Readonly<Record<string, OperationContract>>
+  /** Operations that need the owner to press something. The sync cannot call them. */
+  actionOperations: Readonly<Record<string, OperationContract>>
+  actions: readonly ItemAction[]
+  create?: CreateAction
   scopes: readonly ScopeDefinition[]
   limits: readonly string[]
 }
+
+export const allOperations = (connector: ConnectorDefinition) => ({
+  ...connector.operations,
+  ...connector.actionOperations,
+})
 
 export function parsePayload<T>(schema: ZodType<T>, payload: unknown): T {
   const parsed = schema.safeParse(payload)

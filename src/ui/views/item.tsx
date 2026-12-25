@@ -2,6 +2,7 @@ import { ExternalLink, Pin } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { DELIVERY_LABEL, KIND_LABEL, SOURCE_LABEL, explainReason } from '../../domain/labels'
 import type { ItemDetailDto, ItemDto } from '../../shared/api'
+import { ItemActions } from '../components/actions'
 import { Button, Select } from '../components/button'
 import { EventRow } from '../components/history'
 import { ItemList } from '../components/item-row'
@@ -123,13 +124,15 @@ function Detail({ detail }: { detail: ItemDetailDto }) {
         </section>
       ) : null}
 
+      <ItemActions key={item.id} detail={detail} />
+
       <div className="flex flex-wrap gap-2">
         {item.openUrl ? (
           <a
             href={item.openUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex min-h-11 items-center gap-2 rounded-control bg-accent px-3 text-sm font-medium text-accent-ink no-underline hover:bg-accent/90"
+            className="inline-flex min-h-11 items-center gap-2 rounded-control border border-line px-3 text-sm font-medium text-ink no-underline hover:bg-line/35"
           >
             <ExternalLink aria-hidden="true" className="size-4" />
             Open in {SOURCE_LABEL[item.source]}

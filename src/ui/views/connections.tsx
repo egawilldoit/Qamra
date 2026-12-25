@@ -32,6 +32,12 @@ const CAPABILITY_TEXT = {
   unchecked: 'Not checked yet',
 } as const
 
+/** What to choose on the consent page so that the actions work. */
+const ACCESS_HINT: Partial<Record<ConnectionDto['id'], string>> = {
+  ega: 'Choose “Workspace management” there, so you can change tasks from Qamra.',
+  t3: 'Allow both reading and operating there, so you can act on threads from Qamra.',
+}
+
 function Health({ connection, zone }: { connection: ConnectionDto; zone: string }) {
   const now = useNow()
   const { nextAttemptAt, expiresAt, errorCode, consecutiveFailures } = connection
@@ -62,7 +68,7 @@ function Health({ connection, zone }: { connection: ConnectionDto; zone: string 
 function Coverage({ connection, zone }: { connection: ConnectionDto; zone: string }) {
   return (
     <details>
-      <summary className="flex min-h-11 items-center text-sm font-medium">What Qamra reads</summary>
+      <summary className="flex min-h-11 items-center text-sm font-medium">What Qamra can do</summary>
       {connection.coverage.length > 0 ? (
         <ul className="divide-y divide-line border-y border-line">
           {connection.coverage.map((scope) => (
@@ -141,8 +147,12 @@ function Connection({ connection, zone }: { connection: ConnectionDto; zone: str
       ) : !connected ? (
         <p className="text-sm text-ink-soft">
           {connection.method === 'oauth'
-            ? `You sign in at ${label} and choose read-only access there.`
-            : 'Connects over the private gateway. It can only read.'}
+            ? `You sign in at ${label}. ${ACCESS_HINT[id] ?? ''}`
+            : 'Connects over the private gateway.'}
+        </p>
+      ) : connection.capabilities.some(({ status }) => status === 'missing') ? (
+        <p className="text-sm text-warn">
+          Some actions are not allowed yet. {connection.method === 'oauth' ? `Press Renew access. ${ACCESS_HINT[id] ?? ''}` : ''}
         </p>
       ) : null}
 

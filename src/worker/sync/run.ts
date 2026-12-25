@@ -93,7 +93,14 @@ class ClientPool {
   }
 }
 
-export function createClient(env: Env, provider: Provider, token: string, budget: Budget): McpClient {
+/** Reads only, unless the caller names the operations of an action the owner started. */
+export function createClient(
+  env: Env,
+  provider: Provider,
+  token: string,
+  budget: Budget,
+  allowed: readonly string[] = Object.keys(CONNECTORS[provider].operations),
+): McpClient {
   const endpoint = endpointFor(env, provider)
   if (!endpoint) throw new ConnectorError('not_configured')
   const connector = CONNECTORS[provider]
@@ -101,7 +108,7 @@ export function createClient(env: Env, provider: Provider, token: string, budget
     ...endpoint,
     era: connector.era,
     bearer: token,
-    allowedTools: new Set(Object.keys(connector.operations)),
+    allowedTools: new Set(allowed),
     budget,
   })
 }

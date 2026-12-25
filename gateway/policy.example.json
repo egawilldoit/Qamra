@@ -1,4 +1,6 @@
 {
   "allowed_bots": ["example-bot"],
-  "allowed_tiers": ["read"]
+  "allowed_tiers": ["read", "operate"],
+  "allowed_models": [],
+  "allowed_destinations": ["local"]
 }

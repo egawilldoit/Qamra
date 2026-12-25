@@ -39,6 +39,7 @@ import {
 import { Age } from './components/moon-phase'
 import { SourceMark } from './components/state-mark'
 import { Button, IconButton } from './components/button'
+import { CreateButton } from './components/create'
 import { Announcer, useAnnounce } from './components/live-region'
 
 function cx(...values: Array<string | false | null | undefined>): string {
@@ -367,6 +368,7 @@ export function Shell({ children }: { children: ReactNode }) {
               {connections.map((connection) => (
                 <SourceFreshness key={connection.id} connection={connection} />
               ))}
+              <CreateButton />
             </div>
           </div>
         </header>

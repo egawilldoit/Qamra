@@ -1,12 +1,13 @@
-"""Read-only HTTP gateway from Qamra to a local Hermes Bot Hub bridge.
+"""HTTP gateway from Qamra to a local Hermes Bot Hub bridge.
 
-It listens on loopback only and republishes exactly four read tools. The bridge
-applies its own policy file as well, so a tool must pass both checks. Nothing
-here can start, stop, message, approve or schedule anything.
+It listens on loopback only and republishes a fixed list of tools: reads, and
+the actions the owner can press in Qamra. The bridge applies its own policy file
+as well, so a tool must pass both checks. Admin tools, such as creating or
+archiving a bot or copying credentials, are never published.
 
 Environment:
   HERMES_BRIDGE_DIR         Directory that contains the bridge's bridge.py.
-  HERMES_BRIDGE_POLICY      Read-only policy file, see policy.example.json.
+  HERMES_BRIDGE_POLICY      Policy file, see policy.example.json.
   QAMRA_GATEWAY_TOKEN_FILE  File with the bearer token (32 characters or more).
   QAMRA_GATEWAY_HOST        Host header that Qamra sends. Default hermes-gateway.internal.
   QAMRA_GATEWAY_PORT        Loopback port. Default 8765.
@@ -25,7 +26,18 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 # evaluate_alerts is left out on purpose: evaluating alerts can write.
-TOOLS = ("list_bots", "get_bot_status", "list_bot_jobs", "list_incidents")
+READS = ("list_bots", "get_bot_status", "list_bot_jobs", "list_incidents")
+ACTIONS = (
+    "ask_bot",
+    "run_bot_job",
+    "pause_bot_job",
+    "resume_bot_job",
+    "retry_job_delivery",
+    "pause_bot",
+    "resume_bot",
+)
+TIERS = {"read", "operate"}
+POLICY_KEYS = {"allowed_bots", "allowed_tiers", "allowed_models", "allowed_destinations"}
 MAX_BODY_BYTES = 64 * 1024
 
 
@@ -44,12 +56,15 @@ def read_token() -> bytes:
 
 
 def check_policy() -> None:
-    """Refuse to start unless the bridge itself is limited to reads."""
+    """Refuse to start unless the bridge itself keeps admin tools out of reach."""
     policy = json.loads(Path(required("HERMES_BRIDGE_POLICY")).read_text(encoding="utf-8"))
-    if policy.get("allowed_tiers") != ["read"] or not policy.get("allowed_bots"):
-        sys.exit('The policy must name allowed_bots and set allowed_tiers to ["read"]')
-    if set(policy) - {"allowed_bots", "allowed_tiers"}:
-        sys.exit("The policy may only contain allowed_bots and allowed_tiers")
+    tiers = policy.get("allowed_tiers")
+    if not isinstance(tiers, list) or "read" not in tiers or not set(tiers) <= TIERS:
+        sys.exit("allowed_tiers must be a list with read, and optionally operate")
+    if not policy.get("allowed_bots"):
+        sys.exit("The policy must name allowed_bots")
+    if set(policy) - POLICY_KEYS:
+        sys.exit("The policy may only contain " + ", ".join(sorted(POLICY_KEYS)))
 
 
 class Guard:
@@ -83,10 +98,10 @@ def build_app(host: str, port: int):
     sys.path.insert(0, required("HERMES_BRIDGE_DIR"))
     bridge = importlib.import_module("bridge")
     server = MCPServer("Qamra Hermes gateway")
-    read_only = ToolAnnotations(read_only_hint=True)
-    for name in TOOLS:
+    for name in READS + ACTIONS:
+        annotations = ToolAnnotations(read_only_hint=name in READS)
         # These are the bridge's governed functions, so its policy still applies.
-        server.tool(name=name, annotations=read_only, structured_output=False)(getattr(bridge, name))
+        server.tool(name=name, annotations=annotations, structured_output=False)(getattr(bridge, name))
     return server.streamable_http_app(
         streamable_http_path="/mcp",
         json_response=True,

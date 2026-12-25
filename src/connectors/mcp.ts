@@ -3,7 +3,7 @@ import { ConnectorError, parseRetryAfter } from './errors'
 import { type Budget, readText } from './http'
 
 /**
- * Minimal read-only MCP client over Streamable HTTP.
+ * Minimal MCP client over Streamable HTTP.
  *
  * 'stateless' speaks revision 2026-07-28: no session, a `_meta` envelope and
  * mirrored headers on every request. 'session' speaks 2025-11-25: initialize,

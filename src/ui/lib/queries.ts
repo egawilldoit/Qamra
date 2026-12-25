@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ActivityDto,
   ConnectionDto,
+  CreateDto,
   ItemDetailDto,
   ItemDto,
   ListDto,
@@ -20,6 +21,7 @@ import type {
   ProjectDto,
   ProjectLinkDto,
   ProjectsDto,
+  QuestionDto,
   SettingsDto,
   TodayDto,
 } from '../../shared/api'
@@ -514,6 +516,63 @@ export function useAssignItemProject() {
       void client.invalidateQueries({ queryKey: ['outcomes'] })
       void client.invalidateQueries({ queryKey: ['activity'] })
     },
+  })
+}
+
+/** The source is read again right after a write, so look twice instead of waiting for the poll. */
+function followAction(client: QueryClient): void {
+  const refresh = () =>
+    void client.invalidateQueries({
+      predicate: ({ queryKey: [name] }) => name !== 'settings' && name !== 'question',
+    })
+  setTimeout(refresh, 2_500)
+  setTimeout(refresh, 8_000)
+}
+
+export type ItemActionVariables = { id: string; action: string; text?: string; requestId: string }
+
+export function useItemAction() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...body }: ItemActionVariables) =>
+      api<{ reply: string | null }>(`/api/items/${encodeURIComponent(id)}/actions`, { method: 'POST', body }),
+    onSuccess: () => followAction(client),
+  })
+}
+
+/** Read live each time the item opens. The text never reaches Qamra's database. */
+export function useQuestion(id: string) {
+  const expired = useSessionExpired()
+  return useQuery({
+    queryKey: ['question', id],
+    queryFn: ({ signal }) =>
+      api<{ question: QuestionDto | null }>(`/api/items/${encodeURIComponent(id)}/question`, { signal }),
+    enabled: !expired,
+    staleTime: 0,
+    gcTime: 0,
+  })
+}
+
+export type AnswerVariables = {
+  id: string
+  requestId: string
+  answers: Record<string, string | string[]>
+}
+
+export function useAnswer() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...body }: AnswerVariables) =>
+      api<unknown>(`/api/items/${encodeURIComponent(id)}/answer`, { method: 'POST', body }),
+    onSuccess: () => followAction(client),
+  })
+}
+
+export function useCreate() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateDto) => api<unknown>('/api/create', { method: 'POST', body }),
+    onSuccess: () => followAction(client),
   })
 }
 

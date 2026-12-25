@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { hermesBotVerdict, hermesIncidentVerdict, hermesJobVerdict } from '../../domain/status'
 import type { Observation, Outcome } from '../../domain/types'
+import { type ActionTarget, ActionRefused, type ItemAction, requireDone } from '../actions'
 import { type ConnectorDefinition, instant, parsePayload, parseRows } from '../contract'
 import { ConnectorError } from '../errors'
 
@@ -112,19 +113,115 @@ function relatedJob(bot: string, subject: string): string | null {
   return match?.[1] ? jobKey(bot, match[1]) : null
 }
 
+const jobAction = (
+  id: string,
+  label: string,
+  operation: string,
+  available: ItemAction['available'],
+  confirm?: string,
+): ItemAction => ({
+  id,
+  label,
+  operation,
+  ...(confirm ? { confirm } : {}),
+  available: (target) => target.kind === 'job' && available(target),
+  async run(client, { nativeKey, containerKey }) {
+    const bot = containerKey ?? ''
+    requireDone(
+      await client.callTool(operation, {
+        bot,
+        job_id: nativeKey.slice(bot.length + 1),
+        dry_run: false,
+      }),
+    )
+    return null
+  },
+})
+
+const botAction = (
+  id: string,
+  label: string,
+  operation: string,
+  available: (target: ActionTarget) => boolean,
+  confirm?: string,
+): ItemAction => ({
+  id,
+  label,
+  operation,
+  ...(confirm ? { confirm } : {}),
+  available: (target) => target.kind === 'bot' && available(target),
+  async run(client, { nativeKey }) {
+    requireDone(await client.callTool(operation, { bot: nativeKey, dry_run: false }))
+    return null
+  },
+})
+
+/** Below the gateway's own ceiling of 45 seconds. */
+const ASK_WAIT_SECONDS = 40
+const askResult = z.object({ status: z.string(), result: z.unknown().optional() })
+
+const isPaused = ({ state }: ActionTarget) => state === 'paused'
+
+const actions: readonly ItemAction[] = [
+  {
+    id: 'ask',
+    label: 'Ask',
+    operation: 'ask_bot',
+    input: { label: 'Message to the bot', maxLength: 12_000 },
+    available: (target) => target.kind === 'bot' && !isPaused(target),
+    async run(client, { nativeKey }, { text, requestId }) {
+      const payload = await client.callTool('ask_bot', {
+        bot: nativeKey,
+        message: text,
+        request_id: requestId,
+        wait_seconds: ASK_WAIT_SECONDS,
+      })
+      requireDone(payload)
+      const { status, result } = parsePayload(askResult, payload)
+      if (status === 'pending' || status === 'running') {
+        return 'The bot is still working. Qamra does not wait longer, so look for the answer in Hermes.'
+      }
+      if (status !== 'completed') throw new ActionRefused('The bot did not finish. Check it in Hermes.')
+      return typeof result === 'string' && result.trim() ? result : 'The bot finished without a text answer.'
+    },
+  },
+  jobAction(
+    'run',
+    'Run now',
+    'run_bot_job',
+    (job) => !isPaused(job),
+    'The job runs once now and delivers to its usual place.',
+  ),
+  jobAction('redeliver', 'Deliver again', 'retry_job_delivery', (job) => job.delivery === 'failed'),
+  jobAction('pause', 'Pause', 'pause_bot_job', (job) => !isPaused(job)),
+  jobAction('resume', 'Resume', 'resume_bot_job', isPaused),
+  botAction('pause', 'Pause bot', 'pause_bot', (bot) => !isPaused(bot), 'The bot takes no new work until you resume it.'),
+  botAction('resume', 'Resume bot', 'resume_bot', isPaused),
+]
+
 export const hermes: ConnectorDefinition = {
   provider: 'hermes',
   label: 'Hermes',
   era: 'session',
   method: 'private',
   contractVersion: 'hermes-2026-12',
-  readScopes: [],
+  oauthScopes: [],
   operations: {
     list_bots: { label: 'Bots', arguments: [] },
     get_bot_status: { label: 'Bot health', arguments: ['bot'] },
     list_bot_jobs: { label: 'Jobs and deliveries', arguments: ['bot'] },
     list_incidents: { label: 'Incidents', arguments: ['state', 'since_cursor', 'limit'] },
   },
+  actionOperations: {
+    ask_bot: { label: 'Ask a bot', arguments: ['bot', 'message', 'request_id', 'wait_seconds'] },
+    run_bot_job: { label: 'Run jobs', arguments: ['bot', 'job_id', 'dry_run'] },
+    pause_bot_job: { label: 'Pause jobs', arguments: ['bot', 'job_id', 'dry_run'] },
+    resume_bot_job: { label: 'Resume jobs', arguments: ['bot', 'job_id', 'dry_run'] },
+    retry_job_delivery: { label: 'Deliver again', arguments: ['bot', 'job_id', 'dry_run'] },
+    pause_bot: { label: 'Pause bots', arguments: ['bot', 'dry_run'] },
+    resume_bot: { label: 'Resume bots', arguments: ['bot', 'dry_run'] },
+  },
+  actions,
   limits: [
     'Incident evaluation is unverified. An empty incident list does not prove health.',
     'Only the latest execution of each job is visible, so short runs can be missed.',
@@ -160,8 +257,9 @@ export const hermes: ConnectorDefinition = {
       label: (target) => `Jobs and health for ${target}`,
       operation: 'list_bot_jobs',
       perTarget: true,
-      intervalMs: 120_000,
-      staleMs: 360_000,
+      // A pass takes five scopes a minute for all sources, so many bots must fit beside the rest.
+      intervalMs: 300_000,
+      staleMs: 900_000,
       authoritative: true,
       async read(client, { target }) {
         const status = parsePayload(botStatus, await client.callTool('get_bot_status', { bot: target }))
@@ -199,8 +297,8 @@ export const hermes: ConnectorDefinition = {
       name: 'incidents',
       label: () => 'Open incidents for approved bots',
       operation: 'list_incidents',
-      intervalMs: 120_000,
-      staleMs: 360_000,
+      intervalMs: 180_000,
+      staleMs: 540_000,
       authoritative: true,
       async read(client, request) {
         const observations = new Map<string, Observation>()

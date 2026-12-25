@@ -1,7 +1,7 @@
 # systemd user unit. Copy to ~/.config/systemd/user/qamra-hermes-gateway.service
 # and replace every /path/to value.
 [Unit]
-Description=Qamra read-only Hermes gateway (loopback)
+Description=Qamra Hermes gateway (loopback)
 After=network.target
 
 [Service]
@@ -13,8 +13,8 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=yes
-MemoryMax=256M
-CPUQuota=25%
+MemoryMax=768M
+CPUQuota=100%
 
 [Install]
 WantedBy=default.target

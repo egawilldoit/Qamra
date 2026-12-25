@@ -97,8 +97,8 @@ async function firstMetadata<T>(urls: string[], schema: z.ZodType<T>): Promise<T
 
 export type AuthorizationPolicy = {
   resourceUrl: string
-  /** Read scopes Qamra may request. Only advertised ones are sent. */
-  readScopes: readonly string[]
+  /** Scopes Qamra may request. Only advertised ones are sent. */
+  scopes: readonly string[]
 }
 
 export async function beginAuthorization(
@@ -142,14 +142,14 @@ export async function beginAuthorization(
     ...(resourceMetadata.scopes_supported ?? []),
     ...(server.scopes_supported ?? []),
   ])
-  const scope = policy.readScopes.filter((name) => advertised.has(name)).join(' ')
-  if (policy.readScopes.length > 0 && !scope) throw new ConnectorError('contract_mismatch')
+  const scope = policy.scopes.filter((name) => advertised.has(name)).join(' ')
+  if (policy.scopes.length > 0 && !scope) throw new ConnectorError('contract_mismatch')
 
   const registered = await fetchJson(secureUrl(server.registration_endpoint), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      client_name: 'Qamra (read-only)',
+      client_name: 'Qamra',
       redirect_uris: [redirectUri],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],

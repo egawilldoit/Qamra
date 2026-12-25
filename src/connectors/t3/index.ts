@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { t3ThreadVerdict } from '../../domain/status'
 import type { Observation } from '../../domain/types'
+import { type ActionTarget, type ItemAction, requireDone } from '../actions'
 import { type ConnectorDefinition, instant, parsePayload, parseRows } from '../contract'
 import type { McpClient } from '../mcp'
 
@@ -129,19 +130,141 @@ async function readThreads(
   }
 }
 
+const LIVE = new Set(['queued', 'running', 'waiting'])
+const isOwn = ({ evidence }: ActionTarget) => evidence.relationship !== 'subagent'
+/** T3 Code refuses messages to a thread that waits on a question. */
+export const asksQuestion = ({ state, evidence }: Pick<ActionTarget, 'state' | 'evidence'>) =>
+  state === 'waiting' && evidence.waitKind === 'input'
+
+const actions: readonly ItemAction[] = [
+  {
+    id: 'message',
+    label: 'Send message',
+    operation: 't3_thread_send',
+    input: { label: 'Message to the agent', maxLength: 20_000 },
+    available: (thread) => isOwn(thread) && !asksQuestion(thread),
+    async run(client, { nativeKey }, { text, requestId }) {
+      requireDone(
+        await client.callTool('t3_thread_send', {
+          threadId: nativeKey,
+          message: text,
+          mode: 'auto',
+          clientRequestId: requestId,
+        }),
+      )
+      return null
+    },
+  },
+  {
+    id: 'settle',
+    label: 'Settle',
+    operation: 't3_thread_organize',
+    available: (thread) => isOwn(thread) && !LIVE.has(thread.state),
+    async run(client, { nativeKey }) {
+      requireDone(await client.callTool('t3_thread_organize', { threadId: nativeKey, action: 'settle' }))
+      return null
+    },
+  },
+  {
+    id: 'stop',
+    label: 'Stop run',
+    operation: 't3_thread_interrupt',
+    confirm: 'The agent stops where it is. Work it already saved stays.',
+    available: (thread) => isOwn(thread) && LIVE.has(thread.state),
+    async run(client, { nativeKey }, { requestId }) {
+      requireDone(
+        await client.callTool('t3_thread_interrupt', { threadId: nativeKey, clientRequestId: requestId }),
+      )
+      return null
+    },
+  },
+]
+
+const requestIds = z.object({ requestIds: z.array(z.string().min(1)) })
+const pendingQuestion = z.object({
+  requestId: z.string(),
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      header: z.string(),
+      question: z.string(),
+      options: z.array(z.object({ label: z.string(), description: z.string(), value: z.string().optional() })),
+      multiSelect: z.boolean().optional(),
+      allowCustomAnswer: z.boolean().optional(),
+      required: z.boolean().optional(),
+    }),
+  ),
+})
+export type PendingQuestion = z.infer<typeof pendingQuestion>
+
+/** Oldest open question of a thread, read live and never stored. */
+export async function readQuestion(client: McpClient, threadId: string): Promise<PendingQuestion | null> {
+  const open = parsePayload(requestIds, await client.callTool('t3_pending_request', { action: 'list', threadId }))
+  const [requestId] = open.requestIds
+  if (!requestId) return null
+  return parsePayload(
+    pendingQuestion,
+    await client.callTool('t3_pending_request', { action: 'read', threadId, requestId }),
+  )
+}
+
+export async function answerQuestion(
+  client: McpClient,
+  threadId: string,
+  requestId: string,
+  answers: Record<string, string | string[]>,
+): Promise<void> {
+  requireDone(
+    await client.callTool('t3_pending_request', { action: 'respond', threadId, requestId, answers }),
+  )
+}
+
 export const t3: ConnectorDefinition = {
   provider: 't3',
   label: 'T3 Code',
   era: 'session',
   method: 'oauth',
   contractVersion: 't3-2026-12',
-  readScopes: ['orchestration:read'],
+  oauthScopes: ['orchestration:read', 'orchestration:operate'],
   operations: {
     t3_thread_list: {
       label: 'Threads and runs',
       arguments: ['allProjects', 'includeSubagents', 'statuses', 'settled', 'limit', 'cursor'],
     },
     t3_project_list: { label: 'Projects', arguments: ['limit', 'cursor'] },
+  },
+  actionOperations: {
+    t3_pending_request: {
+      label: 'Answer questions',
+      arguments: ['action', 'threadId', 'requestId', 'answers'],
+    },
+    t3_thread_send: {
+      label: 'Send messages',
+      arguments: ['threadId', 'message', 'mode', 'clientRequestId'],
+    },
+    t3_thread_organize: { label: 'Settle threads', arguments: ['threadId', 'action'] },
+    t3_thread_interrupt: { label: 'Stop runs', arguments: ['threadId', 'clientRequestId'] },
+    t3_thread_launch: {
+      label: 'Start threads',
+      arguments: ['projectId', 'title', 'message', 'generateTitle', 'clientRequestId'],
+    },
+  },
+  actions,
+  create: {
+    kind: 'thread',
+    identity: 't3_project',
+    operation: 't3_thread_launch',
+    async run(client, { projectKey, text, requestId }) {
+      requireDone(
+        await client.callTool('t3_thread_launch', {
+          projectId: projectKey,
+          title: (text.split('\n')[0] ?? text).slice(0, 80),
+          generateTitle: true,
+          message: text,
+          clientRequestId: requestId,
+        }),
+      )
+    },
   },
   limits: [
     'T3 Code does not issue renewable access. Reconnect when it expires.',

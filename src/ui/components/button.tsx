@@ -4,6 +4,7 @@ import type {
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
+  TextareaHTMLAttributes,
 } from 'react'
 import { Check, ChevronDown, LoaderCircle } from 'lucide-react'
 
@@ -192,6 +193,24 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
       ref={ref}
       className={cx(
         'min-h-11 w-full rounded-control border border-line bg-surface px-3 py-2 text-base text-ink transition-colors duration-[160ms] ease-out placeholder:text-ink-soft hover:border-ink-soft disabled:opacity-55 aria-[invalid=true]:border-danger',
+        className,
+      )}
+      {...props}
+    />
+  )
+})
+
+export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement>
+
+export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(
+  { className, ...props },
+  ref,
+) {
+  return (
+    <textarea
+      ref={ref}
+      className={cx(
+        'min-h-11 w-full resize-y rounded-control border border-line bg-surface px-3 py-2 text-base text-ink transition-colors duration-[160ms] ease-out placeholder:text-ink-soft hover:border-ink-soft disabled:opacity-55',
         className,
       )}
       {...props}

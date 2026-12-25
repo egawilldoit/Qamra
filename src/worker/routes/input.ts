@@ -53,6 +53,33 @@ export const readPosition = z.strictObject({
   feed: z.string().regex(/^(all|project:[A-Za-z0-9_-]{1,80})$/),
   seq: z.number().int().nonnegative(),
 })
+const requestId = z.uuid()
+const answerText = z.string().min(1).max(8_000)
+export const runItemAction = z.strictObject({
+  action: z.string().regex(/^[a-z-]{1,40}$/),
+  text: z.string().max(20_000).optional(),
+  requestId,
+})
+export const answerBody = z.strictObject({
+  requestId: z.string().min(1).max(200),
+  answers: z.record(z.string().max(200), z.union([answerText, z.array(answerText).max(50)])),
+})
+export const createBody = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('task'),
+    linkId: localId,
+    text: z.string().trim().min(1).max(200),
+    dueDate: planDate.nullable().optional(),
+    requestId,
+  }),
+  z.strictObject({
+    kind: z.literal('thread'),
+    linkId: localId,
+    text: z.string().trim().min(1).max(20_000),
+    dueDate: z.null().optional(),
+    requestId,
+  }),
+])
 const zone = z.string().max(64).refine(isValidZone)
 export const patchSettings = z.strictObject({
   ownerZone: zone.optional(),
@@ -68,9 +95,9 @@ export function readQuery<T>(context: Context<AppEnv>, schema: z.ZodType<T>): T 
   return parsed.data
 }
 
-export async function readBody<T>(context: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> {
+export async function readBody<T>(context: Context<AppEnv>, schema: z.ZodType<T>, maxBytes = 10_000): Promise<T> {
   // Browsers always send a length. Without one the size cannot be bounded.
-  if (!(Number(context.req.header('content-length')) <= 10_000)) throw invalid('That request is too large.')
+  if (!(Number(context.req.header('content-length')) <= maxBytes)) throw invalid('That request is too large.')
   let body: unknown
   try {
     body = await context.req.json()
