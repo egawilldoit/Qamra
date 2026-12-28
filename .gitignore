@@ -6,3 +6,10 @@ dist/
 wrangler.local.jsonc
 *.log
 .impeccable/
+
+# EGA House match-file migration output (personal data)
+ega-export.json
+import.sql
+checksums.json
+ega-house-archive-*.dump
+qamra-before-import-*.sql

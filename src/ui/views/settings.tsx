@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { EgaSyncSetting } from '../components/native'
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { isValidZone } from '../../domain/time'
 import type { PushConfigDto, SettingsDto } from '../../shared/api'
@@ -496,6 +497,7 @@ export function SettingsView() {
             )}
           </Loaded>
         </Section>
+        <EgaSyncSetting />
       </div>
     </>
   )

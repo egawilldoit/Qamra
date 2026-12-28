@@ -1,4 +1,6 @@
 import { Link, useParams } from '@tanstack/react-router'
+import { NativeProjectPanel, NativeProjectsSection } from '../components/native'
+import { localDate } from '../../domain/time'
 import type { ProjectDto } from '../../shared/api'
 import { ItemList } from '../components/item-row'
 import { OutcomeRow } from '../components/history'
@@ -48,6 +50,9 @@ export function ProjectsView() {
   return (
     <>
       <PageHeader title="Projects">{settingsLink}</PageHeader>
+      <div className="mb-8">
+        <NativeProjectsSection />
+      </div>
       <Loaded query={query}>
         {({ data, unmapped, coverage, exact }) => {
           const active = data.filter((project) => !project.archived)
@@ -118,6 +123,9 @@ function MappedProject({ id }: { id: string }) {
       {({ project, exact, attention, running, today, outcomes, coverage }) => (
         <>
           <PageHeader title={project.name}>{settingsLink}</PageHeader>
+          <div className="mb-8">
+            <NativeProjectPanel id={id} today={localDate(Date.now(), zone)} />
+          </div>
           <div className="space-y-8">
             <CoverageNote coverage={coverage} />
             {coverage.length === 0 ? <EmptyState kind={resolveEmpty(coverage, connections)} /> : null}

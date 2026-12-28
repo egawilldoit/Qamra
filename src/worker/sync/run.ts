@@ -34,6 +34,7 @@ async function claimScopes(db: D1Database, only?: Provider): Promise<DueScope[]>
         `SELECT s.id FROM sync_scopes s JOIN connections c ON c.id = s.connection_id
          WHERE s.next_attempt_at <= ?1 AND s.lease_expires_at < ?1 AND c.auth_state = 'connected'
            AND (?2 IS NULL OR s.connection_id = ?2)
+           AND (s.connection_id <> 'ega' OR (SELECT ega_sync_enabled FROM settings WHERE id = 1) = 1)
          ORDER BY s.next_attempt_at LIMIT ?3`,
       )
       .bind(now, only ?? null, LIMITS.scopes),

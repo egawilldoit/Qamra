@@ -1,0 +1,613 @@
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { all, bumpRevision, readSettings } from '../../db/rows'
+import { localDate } from '../../domain/time'
+import { conflict, invalid, notFound } from '../errors'
+import { type AppEnv, planDate, readBody, readId, readQuery } from './input'
+
+/**
+ * Native Projects & Tasks: Qamra's own permanent records in D1, moved from EGA House.
+ * Separate from the synced cache in items, which the 30-day retention pass prunes.
+ */
+
+export const nativeRoutes = new Hono<AppEnv>()
+
+export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done', 'blocked', 'canceled'] as const
+export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
+export const PROJECT_STATUSES = ['planned', 'active', 'done', 'paused', 'archived'] as const
+export const INBOX_ID = 'p_inbox'
+
+type TaskStatus = (typeof TASK_STATUSES)[number]
+
+type AreaRow = {
+  id: string; name: string; icon: string | null; color: string | null; description: string | null
+  sort_order: number; archived_at: number | null; created_at: number; updated_at: number
+}
+type NativeProjectRow = {
+  id: string; name: string; sort_order: number; archived: number; revision: number
+  area_id: string | null; description: string | null; status: string; is_inbox: number
+  ega_project_id: string | null; archived_at: number | null
+}
+type TaskRow = {
+  id: string; project_id: string; title: string; description: string | null; blocked_reason: string | null
+  status: TaskStatus; priority: string; estimate_minutes: number | null; focus_pin: number
+  board_rank: string | null; start_date: string | null; due_date: string | null; planned_for_date: string | null
+  recurrence: string | null; completed_at: number | null; archived_at: number | null; revision: number
+  created_at: number; updated_at: number
+}
+type SubtaskRow = {
+  id: string; task_id: string; title: string; completed: number; sort_order: number
+}
+
+const areaDto = (row: AreaRow) => ({
+  id: row.id, name: row.name, icon: row.icon, color: row.color, description: row.description,
+  sortOrder: row.sort_order, archivedAt: row.archived_at,
+})
+
+const taskDto = (row: TaskRow, projectName: string | null = null) => ({
+  id: row.id,
+  projectId: row.project_id,
+  projectName,
+  title: row.title,
+  description: row.description,
+  blockedReason: row.blocked_reason,
+  status: row.status,
+  priority: row.priority,
+  estimateMinutes: row.estimate_minutes,
+  focusPin: row.focus_pin === 1,
+  boardRank: row.board_rank,
+  startDate: row.start_date,
+  dueDate: row.due_date,
+  plannedForDate: row.planned_for_date,
+  recurrence: row.recurrence ? (JSON.parse(row.recurrence) as unknown) : null,
+  completedAt: row.completed_at,
+  archivedAt: row.archived_at,
+  revision: row.revision,
+  updatedAt: row.updated_at,
+})
+
+const subtaskDto = (row: SubtaskRow) => ({
+  id: row.id, taskId: row.task_id, title: row.title, completed: row.completed === 1, sortOrder: row.sort_order,
+})
+
+const newId = (prefix: string) => prefix + '_' + crypto.randomUUID()
+
+export async function ensureInbox(db: D1Database): Promise<void> {
+  const now = Date.now()
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO projects (id, name, sort_order, status, is_inbox, created_at, updated_at) VALUES (?1, 'Inbox', 0, 'active', 1, ?2, ?2)",
+    )
+    .bind(INBOX_ID, now)
+    .run()
+}
+
+async function planningToday(db: D1Database): Promise<{ today: string; zone: string }> {
+  const settings = await readSettings(db)
+  return { today: localDate(Date.now(), settings.planning_zone), zone: settings.planning_zone }
+}
+
+// ------------------------------------------------------------------ validation
+
+const name = z.string().trim().min(1).max(120)
+const title = z.string().trim().min(1).max(256)
+const longText = z.string().max(20_000).nullable()
+const dateOrNull = planDate.nullable()
+const revision = z.number().int().positive()
+const flag = z.enum(['0', '1', 'true', 'false']).transform((v) => v === '1' || v === 'true')
+
+const areaCreate = z.strictObject({
+  name: name.max(80),
+  icon: z.string().trim().max(32).nullable().optional(),
+  color: z.string().trim().max(32).nullable().optional(),
+  description: longText.optional(),
+})
+const areaUpdate = areaCreate.partial().extend({
+  sortOrder: z.number().int().min(0).max(10_000).optional(),
+  archived: z.boolean().optional(),
+})
+
+const projectCreate = z.strictObject({
+  name: name.max(80),
+  description: longText.optional(),
+  areaId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).nullable().optional(),
+  status: z.enum(PROJECT_STATUSES).exclude(['archived']).optional(),
+})
+const projectUpdate = z.strictObject({
+  name: name.max(80).optional(),
+  description: longText.optional(),
+  areaId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).nullable().optional(),
+  status: z.enum(PROJECT_STATUSES).optional(),
+  revision: revision.optional(),
+})
+
+const taskCreate = z.strictObject({
+  title,
+  projectId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).optional(),
+  description: longText.optional(),
+  status: z.enum(TASK_STATUSES).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  estimateMinutes: z.number().int().min(0).max(100_000).nullable().optional(),
+  focusPin: z.boolean().optional(),
+  dueDate: dateOrNull.optional(),
+  plannedForDate: dateOrNull.optional(),
+})
+const taskUpdate = taskCreate.partial().extend({
+  blockedReason: z.string().max(2_000).nullable().optional(),
+  boardRank: z.string().regex(/^[0-9A-Z]{1,512}$/).nullable().optional(),
+  startDate: dateOrNull.optional(),
+  archived: z.boolean().optional(),
+  revision: revision.optional(),
+})
+const taskListQuery = z.object({
+  projectId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).optional(),
+  status: z.enum(TASK_STATUSES).optional(),
+  plannedForDate: planDate.optional(),
+  focusPin: flag.optional(),
+  includeArchived: flag.optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+})
+const subtaskCreate = z.strictObject({ title })
+const subtaskUpdate = z.strictObject({ title: title.optional(), completed: z.boolean().optional() })
+const syncSetting = z.strictObject({ egaSyncEnabled: z.boolean() })
+
+// ------------------------------------------------------------------ areas
+
+nativeRoutes.get('/native/areas', async (c) => {
+  const rows = await all<AreaRow>(c.env.DB.prepare('SELECT * FROM areas ORDER BY sort_order, name COLLATE NOCASE, id'))
+  return c.json({ data: rows.map(areaDto) })
+})
+
+nativeRoutes.post('/native/areas', async (c) => {
+  const input = await readBody(c, areaCreate)
+  const now = Date.now()
+  const row = await c.env.DB
+    .prepare(
+      'INSERT INTO areas (id, name, icon, color, description, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM areas), ?6, ?6) RETURNING *',
+    )
+    .bind(newId('a'), input.name, input.icon ?? null, input.color ?? null, input.description ?? null, now)
+    .first<AreaRow>()
+  return c.json(areaDto(row!), 201)
+})
+
+nativeRoutes.patch('/native/areas/:id', async (c) => {
+  const id = readId(c)
+  const input = await readBody(c, areaUpdate)
+  const now = Date.now()
+  const row = await c.env.DB
+    .prepare(
+      'UPDATE areas SET name = COALESCE(?1, name), icon = CASE WHEN ?2 = 1 THEN ?3 ELSE icon END,' +
+        ' color = CASE WHEN ?4 = 1 THEN ?5 ELSE color END, description = CASE WHEN ?6 = 1 THEN ?7 ELSE description END,' +
+        ' sort_order = COALESCE(?8, sort_order),' +
+        ' archived_at = CASE WHEN ?9 = 1 THEN ?10 WHEN ?9 = 0 THEN NULL ELSE archived_at END, updated_at = ?11' +
+        ' WHERE id = ?12 RETURNING *',
+    )
+    .bind(
+      input.name ?? null,
+      input.icon !== undefined ? 1 : 0, input.icon ?? null,
+      input.color !== undefined ? 1 : 0, input.color ?? null,
+      input.description !== undefined ? 1 : 0, input.description ?? null,
+      input.sortOrder ?? null,
+      input.archived === undefined ? -1 : Number(input.archived), input.archived ? now : null,
+      now, id,
+    )
+    .first<AreaRow>()
+  if (!row) throw notFound()
+  return c.json(areaDto(row))
+})
+
+nativeRoutes.post('/native/areas/:id/archive', async (c) => {
+  const row = await c.env.DB
+    .prepare('UPDATE areas SET archived_at = COALESCE(archived_at, ?1), updated_at = ?1 WHERE id = ?2 RETURNING *')
+    .bind(Date.now(), readId(c))
+    .first<AreaRow>()
+  if (!row) throw notFound()
+  return c.json(areaDto(row))
+})
+
+// ------------------------------------------------------------------ projects
+
+type ProjectStats = {
+  id: string
+  task_total: number
+  task_open: number
+  task_done: number
+  tracked_seconds: number
+}
+
+const PROJECT_STATS = 'SELECT p.id,' +
+  " (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived_at IS NULL AND t.status <> 'canceled') AS task_total," +
+  " (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived_at IS NULL AND t.status NOT IN ('done', 'canceled')) AS task_open," +
+  " (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived_at IS NULL AND t.status = 'done') AS task_done," +
+  ' (SELECT COALESCE(SUM(d.total_seconds), 0) FROM time_daily d WHERE d.project_id = p.id) AS tracked_seconds' +
+  ' FROM projects p'
+
+async function projectLinks(db: D1Database, projectId?: string) {
+  return all<{ id: string; connection_id: string; identity_type: string; native_id: string; label: string | null; project_id: string | null }>(
+    db
+      .prepare(
+        "SELECT l.id, l.connection_id, l.identity_type, l.native_id, l.label, l.project_id FROM project_links l" +
+          " WHERE l.identity_type <> 'item' AND l.project_id IS NOT NULL AND (?1 IS NULL OR l.project_id = ?1)" +
+          ' ORDER BY l.connection_id, l.label COLLATE NOCASE, l.id',
+      )
+      .bind(projectId ?? null),
+  )
+}
+
+const linkDto = (row: { id: string; connection_id: string; identity_type: string; native_id: string; label: string | null }) => ({
+  id: row.id, source: row.connection_id, type: row.identity_type, nativeId: row.native_id, label: row.label,
+})
+
+function nativeProjectDto(
+  row: NativeProjectRow,
+  stats: ProjectStats | undefined,
+  area: AreaRow | undefined,
+  links: Awaited<ReturnType<typeof projectLinks>>,
+) {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    status: row.status,
+    archived: row.archived === 1,
+    isInbox: row.is_inbox === 1,
+    area: area ? { id: area.id, name: area.name, color: area.color, icon: area.icon } : null,
+    egaProjectId: row.ega_project_id,
+    revision: row.revision,
+    tasks: { total: stats?.task_total ?? 0, open: stats?.task_open ?? 0, done: stats?.task_done ?? 0 },
+    trackedSeconds: stats?.tracked_seconds ?? 0,
+    links: links.filter((l) => l.project_id === row.id).map(linkDto),
+  }
+}
+
+nativeRoutes.get('/native/projects', async (c) => {
+  const db = c.env.DB
+  await ensureInbox(db)
+  const includeArchived = c.req.query('includeArchived') === '1'
+  const [projects, stats, areas, links] = await Promise.all([
+    all<NativeProjectRow>(
+      db.prepare('SELECT * FROM projects WHERE (?1 = 1 OR archived = 0) ORDER BY is_inbox DESC, sort_order, name COLLATE NOCASE, id').bind(includeArchived ? 1 : 0),
+    ),
+    all<ProjectStats>(db.prepare(PROJECT_STATS)),
+    all<AreaRow>(db.prepare('SELECT * FROM areas')),
+    projectLinks(db),
+  ])
+  const byId = new Map(stats.map((s) => [s.id, s]))
+  const areaById = new Map(areas.map((a) => [a.id, a]))
+  return c.json({
+    data: projects.map((p) => nativeProjectDto(p, byId.get(p.id), p.area_id ? areaById.get(p.area_id) : undefined, links)),
+    areas: areas.filter((a) => a.archived_at === null).map(areaDto),
+  })
+})
+
+async function loadProjectDetail(db: D1Database, id: string) {
+  const row = await db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first<NativeProjectRow>()
+  if (!row) throw notFound()
+  const [stats, area, links, tasks, subtasks] = await Promise.all([
+    db.prepare(PROJECT_STATS + ' WHERE p.id = ?').bind(id).first<ProjectStats>(),
+    row.area_id ? db.prepare('SELECT * FROM areas WHERE id = ?').bind(row.area_id).first<AreaRow>() : Promise.resolve(null),
+    projectLinks(db, id),
+    all<TaskRow>(
+      db.prepare(
+        "SELECT * FROM tasks WHERE project_id = ?1 AND archived_at IS NULL" +
+          " ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 1 WHEN 'review' THEN 2 WHEN 'todo' THEN 3 ELSE 4 END," +
+          ' focus_pin DESC, board_rank, updated_at DESC, id LIMIT 500',
+      ).bind(id),
+    ),
+    all<SubtaskRow>(
+      db.prepare('SELECT s.* FROM task_subtasks s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? ORDER BY s.sort_order, s.id').bind(id),
+    ),
+  ])
+  return {
+    project: nativeProjectDto(row, stats ?? undefined, area ?? undefined, links),
+    tasks: tasks.map((t) => ({
+      ...taskDto(t, row.name),
+      subtasks: subtasks.filter((s) => s.task_id === t.id).map(subtaskDto),
+    })),
+  }
+}
+
+nativeRoutes.get('/native/projects/:id', async (c) => c.json(await loadProjectDetail(c.env.DB, readId(c))))
+
+async function checkArea(db: D1Database, areaId: string | null | undefined) {
+  if (!areaId) return
+  const area = await db.prepare('SELECT id FROM areas WHERE id = ?').bind(areaId).first()
+  if (!area) throw invalid('That area does not exist.')
+}
+
+nativeRoutes.post('/native/projects', async (c) => {
+  const input = await readBody(c, projectCreate)
+  const db = c.env.DB
+  await checkArea(db, input.areaId)
+  const now = Date.now()
+  const [created] = await db.batch<NativeProjectRow>([
+    db.prepare(
+      'INSERT INTO projects (id, name, sort_order, description, area_id, status, created_at, updated_at)' +
+        ' VALUES (?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects), ?3, ?4, ?5, ?6, ?6) RETURNING *',
+    ).bind(newId('p'), input.name, input.description ?? null, input.areaId ?? null, input.status ?? 'active', now),
+    bumpRevision(db),
+  ])
+  return c.json((await loadProjectDetail(db, created!.results[0]!.id)).project, 201)
+})
+
+nativeRoutes.patch('/native/projects/:id', async (c) => {
+  const id = readId(c)
+  const input = await readBody(c, projectUpdate)
+  const db = c.env.DB
+  const current = await db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first<NativeProjectRow>()
+  if (!current) throw notFound()
+  await checkArea(db, input.areaId)
+  if (current.is_inbox === 1 && input.status === 'archived') throw invalid('The Inbox project cannot be archived.')
+  const status = input.status ?? current.status
+  const now = Date.now()
+  const [updated] = await db.batch<NativeProjectRow>([
+    db.prepare(
+      'UPDATE projects SET name = COALESCE(?1, name), description = CASE WHEN ?2 = 1 THEN ?3 ELSE description END,' +
+        ' area_id = CASE WHEN ?4 = 1 THEN ?5 ELSE area_id END, status = ?6, archived = ?7,' +
+        ' archived_at = CASE WHEN ?7 = 1 THEN COALESCE(archived_at, ?8) ELSE NULL END,' +
+        ' revision = revision + 1, updated_at = ?8 WHERE id = ?9 AND (?10 IS NULL OR revision = ?10) RETURNING *',
+    ).bind(
+      input.name ?? null,
+      input.description !== undefined ? 1 : 0, input.description ?? null,
+      input.areaId !== undefined ? 1 : 0, input.areaId ?? null,
+      status, status === 'archived' ? 1 : 0, now, id, input.revision ?? null,
+    ),
+    bumpRevision(db),
+  ])
+  if (!updated?.results[0]) throw conflict()
+  return c.json((await loadProjectDetail(db, id)).project)
+})
+
+nativeRoutes.post('/native/projects/:id/archive', async (c) => {
+  const id = readId(c)
+  const db = c.env.DB
+  const current = await db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first<NativeProjectRow>()
+  if (!current) throw notFound()
+  if (current.is_inbox === 1) throw invalid('The Inbox project cannot be archived.')
+  const now = Date.now()
+  await db.batch([
+    db.prepare("UPDATE projects SET status = 'archived', archived = 1, archived_at = COALESCE(archived_at, ?1), revision = revision + 1, updated_at = ?1 WHERE id = ?2").bind(now, id),
+    bumpRevision(db),
+  ])
+  return c.json((await loadProjectDetail(db, id)).project)
+})
+
+// ------------------------------------------------------------------ tasks
+
+async function checkProject(db: D1Database, projectId: string) {
+  const project = await db.prepare('SELECT id FROM projects WHERE id = ?').bind(projectId).first()
+  if (!project) throw invalid('That project does not exist.')
+}
+
+nativeRoutes.get('/native/tasks', async (c) => {
+  const q = readQuery(c, taskListQuery)
+  const rows = await all<TaskRow & { project_name: string }>(
+    c.env.DB
+      .prepare(
+        'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
+          ' WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.status = ?2)' +
+          ' AND (?3 IS NULL OR t.planned_for_date = ?3) AND (?4 IS NULL OR t.focus_pin = ?4)' +
+          ' AND (?5 = 1 OR t.archived_at IS NULL)' +
+          ' ORDER BY t.focus_pin DESC, t.planned_for_date, t.board_rank, t.updated_at DESC, t.id LIMIT ?6',
+      )
+      .bind(
+        q.projectId ?? null, q.status ?? null, q.plannedForDate ?? null,
+        q.focusPin === undefined ? null : Number(q.focusPin), q.includeArchived ? 1 : 0, q.limit,
+      ),
+  )
+  return c.json({ data: rows.map((r) => taskDto(r, r.project_name)) })
+})
+
+async function loadTask(db: D1Database, id: string) {
+  const row = await db
+    .prepare('SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?')
+    .bind(id)
+    .first<TaskRow & { project_name: string }>()
+  if (!row) throw notFound()
+  const subtasks = await all<SubtaskRow>(db.prepare('SELECT * FROM task_subtasks WHERE task_id = ? ORDER BY sort_order, id').bind(id))
+  return { ...taskDto(row, row.project_name), subtasks: subtasks.map(subtaskDto) }
+}
+
+nativeRoutes.get('/native/tasks/:id', async (c) => c.json(await loadTask(c.env.DB, readId(c))))
+
+nativeRoutes.post('/native/tasks', async (c) => {
+  const input = await readBody(c, taskCreate)
+  const db = c.env.DB
+  let projectId = input.projectId
+  if (projectId) await checkProject(db, projectId)
+  else {
+    await ensureInbox(db)
+    projectId = (await db.prepare('SELECT id FROM projects WHERE is_inbox = 1').first<{ id: string }>())?.id ?? INBOX_ID
+  }
+  const now = Date.now()
+  const status = input.status ?? 'todo'
+  const id = newId('t')
+  await db.batch([
+    db.prepare(
+      'INSERT INTO tasks (id, project_id, title, description, status, priority, estimate_minutes, focus_pin, due_date, planned_for_date, completed_at, created_at, updated_at)' +
+        ' VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)',
+    ).bind(
+      id, projectId, input.title, input.description ?? null, status, input.priority ?? 'medium',
+      input.estimateMinutes ?? null, input.focusPin ? 1 : 0, input.dueDate ?? null, input.plannedForDate ?? null,
+      status === 'done' ? now : null, now,
+    ),
+    bumpRevision(db),
+  ])
+  return c.json(await loadTask(db, id), 201)
+})
+
+nativeRoutes.patch('/native/tasks/:id', async (c) => {
+  const id = readId(c)
+  const input = await readBody(c, taskUpdate)
+  const db = c.env.DB
+  const current = await db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<TaskRow>()
+  if (!current) throw notFound()
+  if (input.projectId) await checkProject(db, input.projectId)
+  const start = input.startDate !== undefined ? input.startDate : current.start_date
+  const due = input.dueDate !== undefined ? input.dueDate : current.due_date
+  if (start && due && due < start) throw invalid('The due date is before the start date.')
+  const status = input.status ?? current.status
+  const now = Date.now()
+  const completedAt = status === 'done' ? (current.status === 'done' ? current.completed_at : now) : null
+  const moved = input.projectId !== undefined && input.projectId !== current.project_id
+  const [updated] = await db.batch<TaskRow>([
+    db.prepare(
+      'UPDATE tasks SET title = COALESCE(?1, title), project_id = COALESCE(?2, project_id),' +
+        ' description = CASE WHEN ?3 = 1 THEN ?4 ELSE description END, status = ?5, priority = COALESCE(?6, priority),' +
+        ' estimate_minutes = CASE WHEN ?7 = 1 THEN ?8 ELSE estimate_minutes END, focus_pin = COALESCE(?9, focus_pin),' +
+        ' board_rank = CASE WHEN ?10 = 1 THEN ?11 ELSE board_rank END,' +
+        ' start_date = CASE WHEN ?12 = 1 THEN ?13 ELSE start_date END, due_date = CASE WHEN ?14 = 1 THEN ?15 ELSE due_date END,' +
+        ' planned_for_date = CASE WHEN ?16 = 1 THEN ?17 ELSE planned_for_date END,' +
+        ' blocked_reason = CASE WHEN ?18 = 1 THEN ?19 ELSE blocked_reason END,' +
+        ' archived_at = CASE WHEN ?20 = 1 THEN COALESCE(archived_at, ?21) WHEN ?20 = 0 THEN NULL ELSE archived_at END,' +
+        ' completed_at = ?22, revision = revision + 1, updated_at = ?21' +
+        ' WHERE id = ?23 AND (?24 IS NULL OR revision = ?24) RETURNING *',
+    ).bind(
+      input.title ?? null, input.projectId ?? null,
+      input.description !== undefined ? 1 : 0, input.description ?? null,
+      status, input.priority ?? null,
+      input.estimateMinutes !== undefined ? 1 : 0, input.estimateMinutes ?? null,
+      input.focusPin === undefined ? null : Number(input.focusPin),
+      input.boardRank !== undefined ? 1 : 0, input.boardRank ?? null,
+      input.startDate !== undefined ? 1 : 0, input.startDate ?? null,
+      input.dueDate !== undefined ? 1 : 0, input.dueDate ?? null,
+      input.plannedForDate !== undefined ? 1 : 0, input.plannedForDate ?? null,
+      input.blockedReason !== undefined ? 1 : 0, input.blockedReason ?? null,
+      input.archived === undefined ? -1 : Number(input.archived), now,
+      completedAt, id, input.revision ?? null,
+    ),
+    bumpRevision(db),
+  ])
+  if (!updated?.results[0]) throw conflict()
+  if (moved) await rebuildTimeDaily(db)
+  return c.json(await loadTask(db, id))
+})
+
+/** Cancel keeps the row and its timer history. */
+nativeRoutes.delete('/native/tasks/:id', async (c) => {
+  const id = readId(c)
+  const db = c.env.DB
+  const row = await db
+    .prepare("UPDATE tasks SET status = 'canceled', revision = revision + 1, updated_at = ?1 WHERE id = ?2 RETURNING id")
+    .bind(Date.now(), id)
+    .first()
+  if (!row) throw notFound()
+  await bumpRevision(db).run()
+  return c.json(await loadTask(db, id))
+})
+
+/** Rebuilds the daily rollup from sessions, keeping each session on the local day it was imported under is not possible,
+ * so the day is taken in the planning zone. */
+async function rebuildTimeDaily(db: D1Database) {
+  const { zone } = await planningToday(db)
+  const sessions = await all<{ started_at: number; duration_seconds: number | null; project_id: string }>(
+    db.prepare('SELECT s.started_at, s.duration_seconds, t.project_id FROM task_sessions s JOIN tasks t ON t.id = s.task_id'),
+  )
+  const totals = new Map<string, { date: string; project: string; seconds: number; count: number }>()
+  for (const s of sessions) {
+    const date = localDate(s.started_at, zone)
+    const key = date + '|' + s.project_id
+    const entry = totals.get(key) ?? { date, project: s.project_id, seconds: 0, count: 0 }
+    entry.seconds += s.duration_seconds ?? 0
+    entry.count += 1
+    totals.set(key, entry)
+  }
+  await db.batch([
+    db.prepare('DELETE FROM time_daily'),
+    db.prepare(
+      'INSERT INTO time_daily (local_date, project_id, total_seconds, session_count, updated_at)' +
+        " SELECT json_extract(value, '$.date'), json_extract(value, '$.project'), json_extract(value, '$.seconds'), json_extract(value, '$.count'), ?2 FROM json_each(?1)",
+    ).bind(JSON.stringify([...totals.values()]), Date.now()),
+  ])
+}
+
+// ------------------------------------------------------------------ subtasks
+
+nativeRoutes.post('/native/tasks/:id/subtasks', async (c) => {
+  const taskId = readId(c)
+  const { title: text } = await readBody(c, subtaskCreate)
+  const db = c.env.DB
+  const task = await db.prepare('SELECT id FROM tasks WHERE id = ?').bind(taskId).first()
+  if (!task) throw notFound()
+  const now = Date.now()
+  await db
+    .prepare(
+      'INSERT INTO task_subtasks (id, task_id, title, completed, sort_order, created_at, updated_at)' +
+        ' VALUES (?1, ?2, ?3, 0, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM task_subtasks WHERE task_id = ?2), ?4, ?4)',
+    )
+    .bind(newId('s'), taskId, text, now)
+    .run()
+  return c.json(await loadTask(db, taskId), 201)
+})
+
+nativeRoutes.patch('/native/subtasks/:id', async (c) => {
+  const id = readId(c)
+  const input = await readBody(c, subtaskUpdate)
+  const db = c.env.DB
+  const now = Date.now()
+  const row = await db
+    .prepare(
+      'UPDATE task_subtasks SET title = COALESCE(?1, title), completed = COALESCE(?2, completed),' +
+        ' completed_at = CASE WHEN ?2 = 1 THEN COALESCE(completed_at, ?3) WHEN ?2 = 0 THEN NULL ELSE completed_at END,' +
+        ' updated_at = ?3 WHERE id = ?4 RETURNING task_id',
+    )
+    .bind(input.title ?? null, input.completed === undefined ? null : Number(input.completed), now, id)
+    .first<{ task_id: string }>()
+  if (!row) throw notFound()
+  return c.json(await loadTask(db, row.task_id))
+})
+
+nativeRoutes.delete('/native/subtasks/:id', async (c) => {
+  const db = c.env.DB
+  const row = await db.prepare('DELETE FROM task_subtasks WHERE id = ? RETURNING task_id').bind(readId(c)).first<{ task_id: string }>()
+  if (!row) throw notFound()
+  return c.json(await loadTask(db, row.task_id))
+})
+
+// ------------------------------------------------------------------ today
+
+nativeRoutes.get('/native/today', async (c) => {
+  const db = c.env.DB
+  const { today, zone } = await planningToday(db)
+  const date = readQuery(c, z.object({ date: planDate.optional() })).date ?? today
+  const rows = await all<TaskRow & { project_name: string }>(
+    db
+      .prepare(
+        'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
+          ' WHERE t.archived_at IS NULL AND (' +
+          "   (t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?1)))" +
+          "   OR (t.status = 'done' AND t.planned_for_date = ?1))" +
+          " ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 WHEN 'done' THEN 3 ELSE 1 END," +
+          ' t.focus_pin DESC, t.planned_for_date, t.board_rank, t.id LIMIT 300',
+      )
+      .bind(date),
+  )
+  const tracked = await db
+    .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?')
+    .bind(date)
+    .first<{ seconds: number }>()
+  const settings = await db.prepare('SELECT ega_sync_enabled FROM settings WHERE id = 1').first<{ ega_sync_enabled: number }>()
+  return c.json({
+    date,
+    planningZone: zone,
+    tasks: rows.map((r) => taskDto(r, r.project_name)),
+    trackedSeconds: tracked?.seconds ?? 0,
+    egaSyncEnabled: (settings?.ega_sync_enabled ?? 1) === 1,
+  })
+})
+
+// ------------------------------------------------------------------ EGA sync switch
+
+nativeRoutes.get('/native/sync', async (c) => {
+  const row = await c.env.DB.prepare('SELECT ega_sync_enabled FROM settings WHERE id = 1').first<{ ega_sync_enabled: number }>()
+  return c.json({ egaSyncEnabled: (row?.ega_sync_enabled ?? 1) === 1 })
+})
+
+nativeRoutes.put('/native/sync', async (c) => {
+  const { egaSyncEnabled } = await readBody(c, syncSetting)
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE settings SET ega_sync_enabled = ?1, revision = revision + 1 WHERE id = 1').bind(egaSyncEnabled ? 1 : 0),
+    bumpRevision(c.env.DB),
+  ])
+  return c.json({ egaSyncEnabled })
+})
