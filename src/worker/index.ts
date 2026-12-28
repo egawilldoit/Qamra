@@ -17,6 +17,7 @@ const CONTENT_SECURITY_POLICY = [
   // blob: is for the preview of an image that is not sent yet.
   "img-src 'self' data: blob:",
   "connect-src 'self'",
+  "worker-src 'self'",
   "manifest-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",

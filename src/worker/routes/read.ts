@@ -22,6 +22,7 @@ import type {
 } from '../../shared/api'
 import { type Env, endpointFor } from '../env'
 import { openChat, readChats, readImage, readOlder, searchChats } from '../chat'
+import { getPushConfig } from '../push'
 import { notFound } from '../errors'
 import {
   ATTENTION_SCOPES,
@@ -66,6 +67,8 @@ export const settingsDto = (view: Pick<View, 'settings'>): SettingsDto => ({
   planningZone: view.settings.planning_zone,
   theme: view.settings.theme,
   titlePolicy: view.settings.title_policy,
+  quietHoursStart: view.settings.quiet_hours_start,
+  quietHoursEnd: view.settings.quiet_hours_end,
   revision: view.settings.revision,
 })
 
@@ -391,3 +394,5 @@ readRoutes.get('/connections', async (c) =>
 )
 
 readRoutes.get('/settings', async (c) => c.json(settingsDto(await loadView(c.env.DB))))
+
+readRoutes.get('/push', async (c) => c.json(await getPushConfig(c.env)))

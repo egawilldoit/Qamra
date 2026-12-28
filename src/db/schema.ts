@@ -21,6 +21,8 @@ export const settings = sqliteTable('settings', {
   planning_zone: text().notNull().default('UTC'),
   theme: text().$type<'system' | 'light' | 'dark'>().notNull().default('system'),
   title_policy: text().$type<'alias' | 'titles'>().notNull().default('alias'),
+  quiet_hours_start: integer(),
+  quiet_hours_end: integer(),
   revision: integer().notNull().default(1),
   /** Bumped by every committed projection or local change. */
   projection_revision: integer().notNull().default(1),
@@ -312,4 +314,22 @@ export const sync_runs = sqliteTable(
 export const lease_guard = sqliteTable('lease_guard', {
   id: integer().primaryKey(),
   ok: integer().notNull(),
+})
+
+export const push_subscriptions = sqliteTable('push_subscriptions', {
+  id: text().primaryKey(),
+  endpoint: text().notNull().unique(),
+  p256dh: text().notNull(),
+  auth: text().notNull(),
+  label: text().notNull(),
+  created_at: integer().notNull(),
+  updated_at: integer().notNull(),
+  last_sent_at: integer(),
+  last_error: text(),
+})
+
+export const push_dispatches = sqliteTable('push_dispatches', {
+  item_id: text().primaryKey(),
+  fingerprint: text().notNull(),
+  notified_at: integer().notNull(),
 })

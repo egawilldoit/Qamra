@@ -87,6 +87,7 @@ You need Node 22.19 or later, pnpm, and a Cloudflare zone with Zero Trust turned
    - `OWNER_EMAIL`: the only identity the Worker accepts.
    - `GRANT_KEYS`: `{"1":"<base64 of 32 random bytes>"}`. It encrypts stored grants. To rotate, add a higher number and keep the old one.
    - `HERMES_GATEWAY_TOKEN`: at least 32 random characters, the same as on the gateway.
+   - `VAPID_PRIVATE_KEY` (optional): base64url P-256 private key for Web Push notifications.
 8. **Connect.** Open Settings, then Connections. Nothing syncs until you connect a source. On the consent page allow changes if you want to act from Qamra. With read-only access the dashboard still works and the buttons stay hidden.
 
 ### T3 Code endpoint
@@ -105,9 +106,26 @@ Run `t3 mcp url` on the machine that runs T3 Code and set the result as `T3_MCP_
 
 An empty incident list does not prove health. Hermes evaluates alerts elsewhere, and Qamra never triggers that.
 
+
+### Phone app (PWA) and Web Push notifications
+
+Qamra ships as an installable standalone PWA (`public/manifest.webmanifest` and `public/sw.js`). The Service Worker caches static app-shell assets only and never caches `/api/*` responses, so stale data is never shown as fresh. When you return to the app in the foreground, Qamra refreshes active views and recovers any open Hermes chat stream.
+
+Because mobile browsers freeze background tabs, Qamra watches for new items in **Needs me** from the Worker's 1-minute cron and wakes your phone with encrypted Web Push notifications (VAPID + RFC 8291 `aes128gcm`). If VAPID is not configured, push stays off without affecting sync or the dashboard.
+
+1. **Generate VAPID keys** once:
+   `npx web-push generate-vapid-keys`
+2. **Configure the Worker**:
+   - Set `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT` (e.g. `mailto:you@example.com`) in `wrangler.local.jsonc` (`vars` changes take effect on `wrangler deploy`).
+   - Store the private key as a secret: `pnpm exec wrangler secret put VAPID_PRIVATE_KEY --config wrangler.local.jsonc`
+3. **Apply the migration**:
+   `pnpm exec wrangler d1 migrations apply qamra --remote --config wrangler.local.jsonc`
+4. **Install on Android Chrome**: open Qamra over HTTPS, choose **Add to Home screen / Install app**, open the installed app, go to **Settings → Notifications**, and tap **Turn on notifications**. You can send a test alert and set quiet hours there.
+5. **Cloudflare Access note**: `index.html` loads `/manifest.webmanifest` with `crossorigin="use-credentials"` so your Access session cookie is sent with manifest and Service Worker requests. Use a comfortable Access session duration on your phone so background manifest or Service Worker updates do not fail while a token is expired; once subscribed, incoming Web Push messages arrive directly through your browser's push service without needing an active Access session until you tap the notification.
+
 ## Roll back
 
 - **Code:** `pnpm exec wrangler rollback --config wrangler.local.jsonc`
 - **Data:** [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) restores any minute of the last 7 days on the free plan.
 - **Stop reading a source:** use Disconnect in Settings. Also revoke the grant at the source.
-- **Take it offline:** remove the custom domain, or remove the Allow policy from the Access application.
+- **Take it offline:** remove the custom domain, or remove the Allow policy from the Access application. If Web Push is configured, also delete `VAPID_PRIVATE_KEY` (`pnpm exec wrangler secret delete VAPID_PRIVATE_KEY --config wrangler.local.jsonc`) or remove the cron trigger so background pushes stop too.

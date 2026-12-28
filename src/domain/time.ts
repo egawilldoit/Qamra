@@ -158,3 +158,19 @@ export function isOverdue(
   if (!isOpenTaskState(state)) return false
   return localDate(now, zone) > dueDate
 }
+
+export function localHour(instant: number, zone: string): number {
+  return zonedParts(instant, zone).hour % 24
+}
+
+export function isQuietHour(
+  instant: number,
+  zone: string,
+  start: number | null,
+  end: number | null,
+): boolean {
+  if (start === null || end === null || start === end) return false
+  const hour = localHour(instant, zone)
+  if (start < end) return hour >= start && hour < end
+  return hour >= start || hour < end
+}

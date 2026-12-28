@@ -212,7 +212,31 @@ export type SettingsDto = {
   planningZone: string
   theme: 'system' | 'light' | 'dark'
   titlePolicy: 'alias' | 'titles'
+  quietHoursStart: number | null
+  quietHoursEnd: number | null
   revision: number
+}
+
+export type PushSubscriptionDto = {
+  id: string
+  endpoint: string
+  label: string
+  createdAt: number
+  updatedAt: number
+  lastSentAt: number | null
+  lastError: string | null
+}
+
+export type PushConfigDto = {
+  configured: boolean
+  publicKey: string | null
+  subscriptions: PushSubscriptionDto[]
+}
+
+export type PushTestResultDto = {
+  sent: number
+  failed: number
+  removed: number
 }
 
 export type ErrorDto = {

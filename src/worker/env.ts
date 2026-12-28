@@ -1,5 +1,6 @@
 import type { Provider } from '../domain/types'
 import { CONNECTORS } from '../connectors'
+import { type VapidKeys, parseVapidKeys } from './push/webpush'
 
 export type Env = {
   DB: D1Database
@@ -23,6 +24,13 @@ export type Env = {
   GRANT_KEYS?: string
   /** Secret. Bearer token shared with the Hermes gateway only. */
   HERMES_GATEWAY_TOKEN?: string
+
+  /** Web Push VAPID configuration. Push stays disabled unless all three are valid. */
+  VAPID_PUBLIC_KEY?: string
+  /** Secret. Base64url-encoded 32-byte P-256 private key. */
+  VAPID_PRIVATE_KEY?: string
+  /** mailto: or https: contact URI for push services. */
+  VAPID_SUBJECT?: string
 }
 
 export type Endpoint = { url: string; fetcher: (request: Request) => Promise<Response> }
@@ -46,4 +54,12 @@ export function linkOriginFor(env: Env, provider: Provider): string | null {
   return provider === 'ega' && env.EGA_MCP_URL && URL.canParse(env.EGA_MCP_URL)
     ? new URL(env.EGA_MCP_URL).origin
     : null
+}
+
+export function vapidConfig(env: Env): VapidKeys | null {
+  return parseVapidKeys({
+    publicKey: env.VAPID_PUBLIC_KEY,
+    privateKey: env.VAPID_PRIVATE_KEY,
+    subject: env.VAPID_SUBJECT,
+  })
 }

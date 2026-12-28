@@ -30,6 +30,7 @@ import { storeFlag, storedFlag } from './lib/flags'
 import { useWideLayout } from './detail-panel'
 import { CreateButton } from './components/create'
 import { Announcer, useAnnounce } from './components/live-region'
+import { syncAppBadge } from './lib/pwa'
 
 function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
@@ -175,6 +176,13 @@ export function Shell({ children }: { children: ReactNode }) {
     }
     saveSettings({ ownerZone: zone, planningZone: zone, revision: stored.revision })
   }, [stored, saveSettings])
+
+  const attentionValue = overview.data?.connections.some((row) => row.state === 'connected')
+    ? (overview.data.attention.count.value ?? 0)
+    : null
+  useEffect(() => {
+    syncAppBadge(expired ? 0 : attentionValue)
+  }, [attentionValue, expired])
 
   const previousCountRef = useRef<string | null>(null)
   useEffect(() => {

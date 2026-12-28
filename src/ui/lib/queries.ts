@@ -24,6 +24,9 @@ import type {
   ProjectDto,
   ProjectLinkDto,
   ProjectsDto,
+  PushConfigDto,
+  PushSubscriptionDto,
+  PushTestResultDto,
   QuestionDto,
   SettingsDto,
   TodayDto,
@@ -34,6 +37,7 @@ import {
   getSessionExpiredSnapshot,
   subscribeSessionExpired,
 } from './api'
+import { resumeActiveChats } from './bot-chat'
 
 export type RevisionDto = { revision: number }
 export type ConnectionsDto = { data: ConnectionDto[] }
@@ -137,6 +141,7 @@ export const queryKeys = {
   connections: ['connections'] as const,
   projectLinks: ['project-links'] as const,
   settings: ['settings'] as const,
+  push: ['push'] as const,
 }
 
 export function useOverview() {
@@ -750,6 +755,8 @@ export function applyThemePreference(theme: SettingsDto['theme']): void {
         : 'light'
   }
   document.documentElement.setAttribute('data-theme', resolved)
+  const themeColor = document.querySelector('meta[name="theme-color"]')
+  if (themeColor) themeColor.setAttribute('content', resolved === 'dark' ? '#0c2023' : '#12383b')
   try {
     window.localStorage.setItem('qamra-theme', theme)
   } catch {
@@ -816,5 +823,75 @@ export function useRevisionSync(): boolean {
     }
     lastSeenRevision = revisionValue
   }, [revisionValue, checkedAt])
+  // Foreground resume: refetch immediately and recover any paused chat streams.
+  useEffect(() => {
+    if (expired) return
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      void queryClient.invalidateQueries({ queryKey: queryKeys.revision })
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey: [name] }) =>
+          name !== 'revision' && name !== 'content' && name !== 'question',
+        refetchType: 'active',
+      })
+      resumeActiveChats()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [expired])
   return !revision.isError
+}
+
+export function usePushConfig() {
+  return useQuery({
+    queryKey: queryKeys.push,
+    queryFn: ({ signal }) => api<PushConfigDto>('/api/push', { signal }),
+  })
+}
+
+export function useSubscribePush() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { endpoint: string; keys: { p256dh: string; auth: string }; label?: string }) =>
+      api<{ subscription: PushSubscriptionDto }>('/api/push/subscriptions', { method: 'POST', body }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.push })
+    },
+  })
+}
+
+export function useUnsubscribePush() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (endpoint: string) =>
+      api<{ ok: true }>('/api/push/unsubscribe', { method: 'POST', body: { endpoint } }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.push })
+    },
+  })
+}
+
+export function useRemovePushSubscription() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ ok: true }>(`/api/push/subscriptions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.push })
+    },
+  })
+}
+
+export function useTestPush() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (subscriptionId?: string) =>
+      api<PushTestResultDto>('/api/push/test', {
+        method: 'POST',
+        body: subscriptionId ? { subscriptionId } : {},
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.push })
+    },
+  })
 }

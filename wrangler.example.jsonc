@@ -36,7 +36,10 @@
     "ACCESS_AUD": "",
     "EGA_MCP_URL": "",
     "T3_MCP_URL": "",
-    "HERMES_MCP_URL": "http://hermes-gateway.internal/mcp"
+    "HERMES_MCP_URL": "http://hermes-gateway.internal/mcp",
+    // Optional Web Push (VAPID). Push stays disabled until all three values are set.
+    "VAPID_PUBLIC_KEY": "",
+    "VAPID_SUBJECT": "mailto:you@example.com"
   }
-  // Secrets: OWNER_EMAIL, GRANT_KEYS, HERMES_GATEWAY_TOKEN
+  // Secrets: OWNER_EMAIL, GRANT_KEYS, HERMES_GATEWAY_TOKEN, VAPID_PRIVATE_KEY (optional, for Web Push)
 }
