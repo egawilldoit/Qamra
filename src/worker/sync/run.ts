@@ -6,6 +6,7 @@ import { type ScopeRow, all, bumpRevision, readSettings } from '../../db/rows'
 import type { Provider } from '../../domain/types'
 import { type Env, endpointFor, linkOriginFor } from '../env'
 import { accessToken } from '../grants'
+import { dispatchPushNotifications } from '../push'
 import { commitScope, dropScopeAccess, guardedBatch, leaseGuard } from './commit'
 import { type ContractReport, checkContract } from './contract-check'
 import { CONTRACT_INTERVAL_MS, CONTRACT_SCOPE, scopeId } from './scopes'
@@ -133,6 +134,16 @@ export async function runPass(env: Env, only?: Provider): Promise<void> {
     )
   } finally {
     await pool.close()
+  }
+  try {
+    await dispatchPushNotifications(env)
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'push_dispatch_failed',
+        class: error instanceof Error ? error.name : 'Error',
+      }),
+    )
   }
 }
 

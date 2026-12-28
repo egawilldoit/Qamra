@@ -215,6 +215,18 @@ export function reconnect(id: string) {
   lines.get(id)?.wake?.()
 }
 
+/** Called when returning to the app in the foreground so dropped streams recover immediately. */
+export function resumeActiveChats() {
+  for (const [id, line] of lines) {
+    if (line.watchers <= 0) continue
+    if (line.wake) {
+      line.wake()
+    } else if (!line.stop) {
+      void connect(id, line)
+    }
+  }
+}
+
 subscribeSessionExpired(() => {
   for (const line of lines.values()) line.stop?.abort()
   states.clear()

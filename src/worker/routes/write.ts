@@ -11,6 +11,12 @@ import {
 import { connect, connectError, disconnect, purge, requestRefresh } from '../connections'
 import { answer, create, runAction, syncAfterAction } from '../actions'
 import { addFile, arrangeQueue, manageChat, markSeen, respondInChat, sendChat, stopChat } from '../chat'
+import {
+  deletePushSubscription,
+  deletePushSubscriptionByEndpoint,
+  savePushSubscription,
+  sendTestPush,
+} from '../push'
 import { ApiError, conflict, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
 import { remapItems } from '../sync/projects'
@@ -26,6 +32,9 @@ import {
   fileQuery,
   manageBody,
   patchSettings,
+  pushSubscribeBody,
+  pushTestBody,
+  pushUnsubscribeBody,
   queueBody,
   readBody,
   readId,
@@ -300,14 +309,19 @@ writeRoutes.patch('/settings', async (c) => {
       .prepare(
         `UPDATE settings SET owner_zone = COALESCE(?1, owner_zone), planning_zone = COALESCE(?2, planning_zone),
            theme = COALESCE(?3, theme), title_policy = COALESCE(?4, title_policy),
+           quiet_hours_start = CASE WHEN ?5 = 1 THEN ?6 ELSE quiet_hours_start END,
+           quiet_hours_end = CASE WHEN ?5 = 1 THEN ?7 ELSE quiet_hours_end END,
            revision = revision + 1, projection_revision = projection_revision + 1
-         WHERE id = 1 AND revision = ?5`,
+         WHERE id = 1 AND revision = ?8`,
       )
       .bind(
         input.ownerZone ?? null,
         input.planningZone ?? null,
         input.theme ?? null,
         input.titlePolicy ?? null,
+        input.quietHoursStart !== undefined ? 1 : 0,
+        input.quietHoursStart ?? null,
+        input.quietHoursEnd ?? null,
         input.revision,
       ),
   ]
@@ -336,4 +350,35 @@ writeRoutes.patch('/settings', async (c) => {
     throw error instanceof ConnectorError && error.code === 'lease_lost' ? conflict() : error
   }
   return c.json(settingsDto({ settings: await readSettings(db) }))
+})
+
+// ----------------------------------------------------------------- web push
+
+writeRoutes.post('/push/subscriptions', async (c) => {
+  const body = await readBody(c, pushSubscribeBody)
+  const label = body.label ?? 'Browser device'
+  const subscription = await savePushSubscription(c.env, {
+    endpoint: body.endpoint,
+    p256dh: body.keys.p256dh,
+    auth: body.keys.auth,
+    label,
+  })
+  return c.json({ subscription }, 201)
+})
+
+writeRoutes.delete('/push/subscriptions/:id', async (c) => {
+  await deletePushSubscription(c.env, readId(c))
+  return c.json({ ok: true })
+})
+
+writeRoutes.post('/push/unsubscribe', async (c) => {
+  const body = await readBody(c, pushUnsubscribeBody)
+  await deletePushSubscriptionByEndpoint(c.env, body.endpoint)
+  return c.json({ ok: true })
+})
+
+writeRoutes.post('/push/test', async (c) => {
+  const hasBody = Number(c.req.header('content-length') ?? '0') > 0
+  const body = hasBody ? await readBody(c, pushTestBody) : {}
+  return c.json(await sendTestPush(c.env, body.subscriptionId))
 })

@@ -125,12 +125,45 @@ export const createBody = z.discriminatedUnion('kind', [
   }),
 ])
 const zone = z.string().max(64).refine(isValidZone)
-export const patchSettings = z.strictObject({
-  ownerZone: zone.optional(),
-  planningZone: zone.optional(),
-  theme: z.enum(['system', 'light', 'dark']).optional(),
-  titlePolicy: z.enum(['alias', 'titles']).optional(),
-  revision,
+const quietHour = z.number().int().min(0).max(23).nullable()
+export const patchSettings = z
+  .strictObject({
+    ownerZone: zone.optional(),
+    planningZone: zone.optional(),
+    theme: z.enum(['system', 'light', 'dark']).optional(),
+    titlePolicy: z.enum(['alias', 'titles']).optional(),
+    quietHoursStart: quietHour.optional(),
+    quietHoursEnd: quietHour.optional(),
+    revision,
+  })
+  .refine(
+    (value) => {
+      const hasStart = value.quietHoursStart !== undefined
+      const hasEnd = value.quietHoursEnd !== undefined
+      if (!hasStart && !hasEnd) return true
+      if (hasStart !== hasEnd) return false
+      if (value.quietHoursStart === null && value.quietHoursEnd === null) return true
+      if (value.quietHoursStart === null || value.quietHoursEnd === null) return false
+      return value.quietHoursStart !== value.quietHoursEnd
+    },
+    { message: 'Quiet hours need a different start and end hour, or both off.' },
+  )
+
+export const pushSubscribeBody = z.strictObject({
+  endpoint: z.string().trim().min(1).max(2_048),
+  keys: z.strictObject({
+    p256dh: z.string().trim().min(1).max(256),
+    auth: z.string().trim().min(1).max(128),
+  }),
+  label: z.string().trim().min(1).max(80).optional(),
+})
+
+export const pushUnsubscribeBody = z.strictObject({
+  endpoint: z.string().trim().min(1).max(2_048),
+})
+
+export const pushTestBody = z.strictObject({
+  subscriptionId: localId.optional(),
 })
 
 export function readQuery<T>(context: Context<AppEnv>, schema: z.ZodType<T>): T {
