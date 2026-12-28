@@ -198,6 +198,8 @@ export async function encryptWebPushPayload(
   return concatBytes(header, ciphertext)
 }
 
+const DEFAULT_PUSH_TIMEOUT_MS = 8_000
+
 export async function sendWebPush(
   subscription: PushSubscriptionTarget,
   payload: PushPayload,
@@ -206,16 +208,29 @@ export async function sendWebPush(
     ttl?: number
     urgency?: 'very-low' | 'low' | 'normal' | 'high'
     topic?: string
+    timeoutMs?: number
     fetcher?: typeof fetch
   } = {},
 ): Promise<WebPushSendResult> {
   const fetcher = options.fetcher ?? fetch
-  const authorization = await createVapidAuthHeader(subscription.endpoint, keys)
-  const body = await encryptWebPushPayload(
-    encoder.encode(JSON.stringify(payload)),
-    subscription.p256dh,
-    subscription.auth,
-  )
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS
+
+  let authorization: string
+  let body: Uint8Array<ArrayBuffer>
+  try {
+    authorization = await createVapidAuthHeader(subscription.endpoint, keys)
+    body = await encryptWebPushPayload(
+      encoder.encode(JSON.stringify(payload)),
+      subscription.p256dh,
+      subscription.auth,
+    )
+  } catch (error) {
+    const code =
+      error instanceof Error && /^invalid_[a-z0-9_]+$/.test(error.message)
+        ? error.message
+        : 'encryption_failed'
+    return { ok: false, status: 0, expired: false, error: code }
+  }
 
   const headers = new Headers({
     authorization,
@@ -234,9 +249,12 @@ export async function sendWebPush(
       method: 'POST',
       headers,
       body,
+      signal: AbortSignal.timeout(timeoutMs),
     })
-  } catch {
-    return { ok: false, status: 0, expired: false, error: 'network_error' }
+  } catch (error) {
+    const timedOut =
+      error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+    return { ok: false, status: 0, expired: false, error: timedOut ? 'timeout' : 'network_error' }
   }
 
   if (response.ok) return { ok: true, status: response.status }

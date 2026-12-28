@@ -17,7 +17,7 @@ import {
   savePushSubscription,
   sendTestPush,
 } from '../push'
-import { ApiError, conflict, notFound } from '../errors'
+import { ApiError, conflict, invalid, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
 import { remapItems } from '../sync/projects'
 import { runPass } from '../sync/run'
@@ -378,7 +378,19 @@ writeRoutes.post('/push/unsubscribe', async (c) => {
 })
 
 writeRoutes.post('/push/test', async (c) => {
-  const hasBody = Number(c.req.header('content-length') ?? '0') > 0
-  const body = hasBody ? await readBody(c, pushTestBody) : {}
-  return c.json(await sendTestPush(c.env, body.subscriptionId))
+  const raw = await c.req.text()
+  if (raw.length > 10_000) throw invalid('That request is too large.')
+  let subscriptionId: string | undefined
+  if (raw.trim().length > 0) {
+    let parsedJson: unknown
+    try {
+      parsedJson = JSON.parse(raw)
+    } catch {
+      throw invalid('That request is not valid.')
+    }
+    const parsed = pushTestBody.safeParse(parsedJson)
+    if (!parsed.success) throw invalid('One of the values is not valid.')
+    subscriptionId = parsed.data.subscriptionId
+  }
+  return c.json(await sendTestPush(c.env, subscriptionId))
 })

@@ -116,7 +116,7 @@ Because mobile browsers freeze background tabs, Qamra watches for new items in *
 1. **Generate VAPID keys** once:
    `npx web-push generate-vapid-keys`
 2. **Configure the Worker**:
-   - Set `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT` (e.g. `mailto:you@example.com`) in `wrangler.local.jsonc`.
+   - Set `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT` (e.g. `mailto:you@example.com`) in `wrangler.local.jsonc` (`vars` changes take effect on `wrangler deploy`).
    - Store the private key as a secret: `pnpm exec wrangler secret put VAPID_PRIVATE_KEY --config wrangler.local.jsonc`
 3. **Apply the migration**:
    `pnpm exec wrangler d1 migrations apply qamra --remote --config wrangler.local.jsonc`
@@ -128,4 +128,4 @@ Because mobile browsers freeze background tabs, Qamra watches for new items in *
 - **Code:** `pnpm exec wrangler rollback --config wrangler.local.jsonc`
 - **Data:** [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) restores any minute of the last 7 days on the free plan.
 - **Stop reading a source:** use Disconnect in Settings. Also revoke the grant at the source.
-- **Take it offline:** remove the custom domain, or remove the Allow policy from the Access application.
+- **Take it offline:** remove the custom domain, or remove the Allow policy from the Access application. If Web Push is configured, also delete `VAPID_PRIVATE_KEY` (`pnpm exec wrangler secret delete VAPID_PRIVATE_KEY --config wrangler.local.jsonc`) or remove the cron trigger so background pushes stop too.

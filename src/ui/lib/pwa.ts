@@ -76,9 +76,14 @@ export function registerServiceWorker(
       }
     })
   }
-  swRegistrationPromise ??= navigator.serviceWorker
-    .register('/sw.js', { scope: '/' })
-    .catch(() => null)
+  if (!swRegistrationPromise) {
+    swRegistrationPromise = navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .catch(() => {
+        swRegistrationPromise = null
+        return null
+      })
+  }
   return swRegistrationPromise
 }
 
@@ -117,10 +122,12 @@ export async function subscribeDevicePush(publicKey: string): Promise<{
   if (permission !== 'granted') {
     throw new Error('Notification permission was not granted.')
   }
-  const registration = (await registerServiceWorker()) ?? (await navigator.serviceWorker.ready)
-  if (!registration) {
+  const registered = await registerServiceWorker()
+  if (!registered) {
     throw new Error('Service worker could not be registered.')
   }
+  // Wait for the Service Worker to become active before subscribing on first tap.
+  const registration = await navigator.serviceWorker.ready
   const existing = await registration.pushManager.getSubscription()
   const subscription =
     existing ??

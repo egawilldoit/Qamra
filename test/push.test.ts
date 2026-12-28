@@ -5,7 +5,9 @@ import {
   type AttentionCandidate,
   attentionFingerprint,
   buildPushNotifications,
+  deliverToSubscriptions,
   selectPushCandidates,
+  shouldRecordDispatches,
 } from '../src/worker/push/index.ts'
 import {
   createVapidAuthHeader,
@@ -253,4 +255,164 @@ test('isQuietHour handles disabled, daytime, and overnight ranges', () => {
   assert.equal(isQuietHour(utcAt(12), 'UTC', 13, 15), false)
   assert.equal(isQuietHour(utcAt(14), 'UTC', 13, 15), true)
   assert.equal(isQuietHour(utcAt(15), 'UTC', 13, 15), false)
+})
+
+test('transient push failures stay retryable and are not recorded as dispatched', async () => {
+  const fixture = await generateVapidFixture()
+  const uaPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+    'deriveBits',
+  ])
+  const uaPub = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', uaPair.publicKey)))
+  const uaAuth = encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)))
+
+  const executedSql: string[] = []
+  const fakeDb = {
+    prepare(sql: string) {
+      return {
+        bind(..._args: unknown[]) {
+          return { sql }
+        },
+      }
+    },
+    async batch(stmts: Array<{ sql: string }>) {
+      for (const s of stmts) executedSql.push(s.sql)
+      return []
+    },
+  } as unknown as D1Database
+
+  const env = {
+    DB: fakeDb,
+    VAPID_PUBLIC_KEY: fixture.publicKey,
+    VAPID_PRIVATE_KEY: fixture.privateKey,
+    VAPID_SUBJECT: fixture.subject,
+  } as unknown as Parameters<typeof deliverToSubscriptions>[0]
+
+  const sub = {
+    id: 'ps_1',
+    endpoint: 'https://fcm.googleapis.com/fcm/send/retry-test',
+    p256dh: uaPub,
+    auth: uaAuth,
+    label: 'Android · Chrome',
+    created_at: 1000,
+    updated_at: 1000,
+    last_sent_at: null,
+    last_error: null,
+  }
+  const payload = {
+    title: 'Thread 1',
+    body: 'T3 Code · Input requested',
+    url: '/?item=t3%3Athread%3A1',
+    tag: 'qamra-item-t3:thread:1',
+  }
+
+  // 503 transient failure
+  const res503 = await deliverToSubscriptions(
+    env,
+    [sub],
+    [payload],
+    86_400,
+    async () => new Response('unavailable', { status: 503 }),
+  )
+  assert.deepEqual(res503, { sent: 0, failed: 1, removed: 0 })
+  assert.equal(shouldRecordDispatches(res503, 1), false)
+
+  // Network error transient failure
+  const resNet = await deliverToSubscriptions(
+    env,
+    [sub],
+    [payload],
+    86_400,
+    async () => {
+      throw new TypeError('network down')
+    },
+  )
+  assert.deepEqual(resNet, { sent: 0, failed: 1, removed: 0 })
+  assert.equal(shouldRecordDispatches(resNet, 1), false)
+
+  // 410 expired removes only subscription -> no live devices left -> ok to record
+  assert.equal(shouldRecordDispatches({ sent: 0, failed: 0, removed: 1 }, 1), true)
+  // At least one succeeded -> ok to record
+  assert.equal(shouldRecordDispatches({ sent: 1, failed: 1, removed: 0 }, 2), true)
+})
+
+test('invalid p256dh on one subscription does not prevent delivery to another valid subscription', async () => {
+  const fixture = await generateVapidFixture()
+  const uaPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+    'deriveBits',
+  ])
+  const uaPub = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', uaPair.publicKey)))
+  const uaAuth = encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)))
+
+  const batchOps: Array<{ sql: string; args: unknown[] }> = []
+  const fakeDb = {
+    prepare(sql: string) {
+      return {
+        bind(...args: unknown[]) {
+          return { sql, args }
+        },
+      }
+    },
+    async batch(stmts: Array<{ sql: string; args: unknown[] }>) {
+      batchOps.push(...stmts)
+      return []
+    },
+  } as unknown as D1Database
+
+  const env = {
+    DB: fakeDb,
+    VAPID_PUBLIC_KEY: fixture.publicKey,
+    VAPID_PRIVATE_KEY: fixture.privateKey,
+    VAPID_SUBJECT: fixture.subject,
+  } as unknown as Parameters<typeof deliverToSubscriptions>[0]
+
+  const badSub = {
+    id: 'ps_bad',
+    endpoint: 'https://fcm.googleapis.com/fcm/send/bad',
+    p256dh: 'not-a-valid-key!!!',
+    auth: uaAuth,
+    label: 'Corrupt device',
+    created_at: 1000,
+    updated_at: 1000,
+    last_sent_at: null,
+    last_error: null,
+  }
+  const goodSub = {
+    id: 'ps_good',
+    endpoint: 'https://fcm.googleapis.com/fcm/send/good',
+    p256dh: uaPub,
+    auth: uaAuth,
+    label: 'Android · Chrome',
+    created_at: 1000,
+    updated_at: 1000,
+    last_sent_at: null,
+    last_error: null,
+  }
+
+  const deliveredEndpoints: string[] = []
+  const result = await deliverToSubscriptions(
+    env,
+    [badSub, goodSub],
+    [
+      {
+        title: 'Deploy bot',
+        body: 'Hermes · Delivery failed',
+        url: '/?item=hermes%3Ajob%3A2',
+        tag: 'qamra-item-hermes:job:2',
+      },
+    ],
+    86_400,
+    async (input) => {
+      deliveredEndpoints.push(String(input))
+      return new Response(null, { status: 201 })
+    },
+  )
+
+  assert.deepEqual(result, { sent: 1, failed: 1, removed: 0 })
+  assert.deepEqual(deliveredEndpoints, [goodSub.endpoint])
+  assert.equal(shouldRecordDispatches(result, 2), true)
+  assert.equal(batchOps.length, 2)
+  assert.ok(batchOps[0]!.sql.includes('last_error = ?1'))
+  assert.equal(batchOps[0]!.args[1], 'ps_bad')
+  assert.ok(batchOps[1]!.sql.includes('last_sent_at = ?1'))
+  assert.equal(batchOps[1]!.args[1], 'ps_good')
 })

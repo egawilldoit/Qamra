@@ -257,11 +257,19 @@ export async function deletePushSubscriptionByEndpoint(env: Env, endpoint: strin
   await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run()
 }
 
-async function deliverToSubscriptions(
+export function shouldRecordDispatches(
+  result: PushTestResultDto,
+  subscriptionCount: number,
+): boolean {
+  return result.sent > 0 || result.removed >= subscriptionCount
+}
+
+export async function deliverToSubscriptions(
   env: Env,
   subscriptions: readonly PushSubscriptionRow[],
   payloads: readonly PushPayload[],
   ttl: number,
+  fetcher?: typeof fetch,
 ): Promise<PushTestResultDto> {
   const keys = vapidConfig(env)
   if (!keys) {
@@ -279,7 +287,7 @@ async function deliverToSubscriptions(
     let subSucceeded = false
 
     for (const payload of payloads) {
-      const result = await sendWebPush(sub, payload, keys, { ttl, urgency: 'high' })
+      const result = await sendWebPush(sub, payload, keys, { ttl, urgency: 'high', ...(fetcher ? { fetcher } : {}) })
       if (result.ok) {
         sent += 1
         subSucceeded = true
@@ -368,15 +376,19 @@ export async function dispatchPushNotifications(env: Env): Promise<void> {
 
   if (toNotify.length > 0) {
     const payloads = buildPushNotifications(toNotify, current.length, settings.title_policy)
-    await deliverToSubscriptions(env, subscriptions, payloads, 86_400)
-    for (const item of toNotify) {
-      stateStatements.push(
-        env.DB.prepare(
-          `INSERT INTO push_dispatches (item_id, fingerprint, notified_at)
-           VALUES (?1, ?2, ?3)
-           ON CONFLICT (item_id) DO UPDATE SET fingerprint = excluded.fingerprint, notified_at = excluded.notified_at`,
-        ).bind(item.id, attentionFingerprint(item), now),
-      )
+    const delivery = await deliverToSubscriptions(env, subscriptions, payloads, 86_400)
+    // Only mark items dispatched when at least one device received them (or no live devices remain).
+    // Transient failures stay unrecorded so the next cron pass retries them.
+    if (shouldRecordDispatches(delivery, subscriptions.length)) {
+      for (const item of toNotify) {
+        stateStatements.push(
+          env.DB.prepare(
+            `INSERT INTO push_dispatches (item_id, fingerprint, notified_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (item_id) DO UPDATE SET fingerprint = excluded.fingerprint, notified_at = excluded.notified_at`,
+          ).bind(item.id, attentionFingerprint(item), now),
+        )
+      }
     }
   }
 

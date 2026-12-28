@@ -117,9 +117,26 @@ export function createClient(
 export const newBudget = () =>
   new Budget(LIMITS.calls, LIMITS.bytes, Date.now() + LIMITS.wallMs, LIMITS.callMs)
 
+async function dispatchPushSafe(env: Env): Promise<void> {
+  try {
+    await dispatchPushNotifications(env)
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'push_dispatch_failed',
+        class: error instanceof Error ? error.name : 'Error',
+      }),
+    )
+  }
+}
+
 export async function runPass(env: Env, only?: Provider): Promise<void> {
   const scopes = await claimScopes(env.DB, only)
-  if (scopes.length === 0) return
+  if (scopes.length === 0) {
+    // Still run pending push retries or quiet-hours releases on scheduled ticks.
+    if (!only) await dispatchPushSafe(env)
+    return
+  }
   const titlesAllowed = (await readSettings(env.DB)).title_policy === 'titles'
   const budget = newBudget()
   const pool = new ClientPool(env, budget)
@@ -135,16 +152,7 @@ export async function runPass(env: Env, only?: Provider): Promise<void> {
   } finally {
     await pool.close()
   }
-  try {
-    await dispatchPushNotifications(env)
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: 'push_dispatch_failed',
-        class: error instanceof Error ? error.name : 'Error',
-      }),
-    )
-  }
+  await dispatchPushSafe(env)
 }
 
 async function runScope(env: Env, pool: ClientPool, scope: DueScope, titlesAllowed: boolean) {
