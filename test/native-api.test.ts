@@ -180,3 +180,70 @@ test('moving a task to another project moves its tracked time', async () => {
   assert.equal(detail.body.project.trackedSeconds, 600)
   assert.equal((await call('GET', '/api/native/projects/' + a.body.id)).body.project.trackedSeconds, 0)
 })
+
+test('project and task PATCH conflict when revision is omitted and another write won', async () => {
+  const { db, call } = setup()
+  const project = await call('POST', '/api/native/projects', { name: 'Race' })
+  const task = await call('POST', '/api/native/tasks', { title: 'Race task', projectId: project.body.id })
+
+  const projectRevision = (await call('GET', '/api/native/projects/' + project.body.id)).body.project.revision
+  db.exec("UPDATE projects SET revision = revision + 1, description = 'other writer' WHERE id = '" + project.body.id + "'")
+  const staleProject = await call('PATCH', '/api/native/projects/' + project.body.id, { description: 'mine', revision: projectRevision })
+  assert.equal(staleProject.status, 409)
+
+  // Omitted revision must still be guarded by the revision read at the start of the request.
+  const before = db.prepare('SELECT revision FROM tasks WHERE id = ?').get(task.body.id).revision
+  const original = db.prepare.bind(db)
+  let bumped = false
+  db.prepare = (sql: string) => {
+    const stmt = original(sql)
+    if (!bumped && sql.startsWith('SELECT * FROM tasks WHERE id')) {
+      const get = stmt.get.bind(stmt)
+      stmt.get = (...args: unknown[]) => {
+        const row = get(...args)
+        bumped = true
+        db.exec("UPDATE tasks SET revision = revision + 1, title = 'other writer' WHERE id = '" + task.body.id + "'")
+        return row
+      }
+    }
+    return stmt
+  }
+  const raced = await call('PATCH', '/api/native/tasks/' + task.body.id, { title: 'mine' })
+  db.prepare = original
+  assert.equal(bumped, true)
+  assert.equal(raced.status, 409)
+  assert.equal(db.prepare('SELECT title FROM tasks WHERE id = ?').get(task.body.id).title, 'other writer')
+  assert.equal(db.prepare('SELECT revision FROM tasks WHERE id = ?').get(task.body.id).revision, before + 1)
+})
+
+test('today feed includes subtasks', async () => {
+  const { call } = setup()
+  const task = await call('POST', '/api/native/tasks', { title: 'Pinned', focusPin: true })
+  await call('POST', '/api/native/tasks/' + task.body.id + '/subtasks', { title: 'Step one' })
+  const today = await call('GET', '/api/native/today')
+  const row = today.body.tasks.find((t: { id: string }) => t.id === task.body.id)
+  assert.equal(row.subtasks.length, 1)
+  assert.equal(row.subtasks[0].title, 'Step one')
+})
+
+test('area and subtask mutations bump the projection revision', async () => {
+  const { db, call } = setup()
+  const rev = () => Number(db.prepare('SELECT projection_revision AS n FROM settings WHERE id = 1').get().n)
+  let before = rev()
+  const area = await call('POST', '/api/native/areas', { name: 'Work' })
+  assert.ok(rev() > before)
+  before = rev()
+  await call('PATCH', '/api/native/areas/' + area.body.id, { name: 'Deep work' })
+  assert.ok(rev() > before)
+  const task = await call('POST', '/api/native/tasks', { title: 'With steps' })
+  before = rev()
+  const added = await call('POST', '/api/native/tasks/' + task.body.id + '/subtasks', { title: 'One' })
+  assert.ok(rev() > before)
+  const sub = added.body.subtasks[0].id
+  before = rev()
+  await call('PATCH', '/api/native/subtasks/' + sub, { completed: true })
+  assert.ok(rev() > before)
+  before = rev()
+  await call('DELETE', '/api/native/subtasks/' + sub)
+  assert.ok(rev() > before)
+})

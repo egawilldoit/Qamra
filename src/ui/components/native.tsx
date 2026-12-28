@@ -3,6 +3,8 @@ import { Link } from '@tanstack/react-router'
 import { Pin, PinOff } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
 import { Button, IconButton, Select, TextInput } from './button'
+import { localDate } from '../../domain/time'
+import { useSettings } from '../lib/queries'
 import { Section } from './section'
 import { api } from '../lib/api'
 
@@ -99,11 +101,27 @@ function useNativeMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
     mutationFn: fn,
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['native'] })
+      // Shared caches: settings carry the revision a preference save sends, and project lists show native counts.
+      void client.invalidateQueries({ queryKey: ['settings'] })
+      void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: ['project'] })
     },
   })
 }
 
 const enc = encodeURIComponent
+
+export const useEgaSync = () =>
+  useQuery({ queryKey: nativeKeys.sync, queryFn: ({ signal }) => api<{ egaSyncEnabled: boolean }>('/api/native/sync', { signal }) })
+
+function QueryError({ what, retry }: { what: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 py-2">
+      <p className="text-sm">{what} could not be read.</p>
+      <Button variant="quiet" size="sm" onClick={retry}>Try again</Button>
+    </div>
+  )
+}
 
 export function NativeProjectsSection() {
   const query = useNativeProjects()
@@ -114,7 +132,7 @@ export function NativeProjectsSection() {
     event.preventDefault()
     const trimmed = name.trim()
     if (!trimmed) return
-    create.mutate(trimmed, { onSuccess: () => setName('') })
+    create.mutate(trimmed, { onSuccess: () => setName((current) => (current.trim() === trimmed ? '' : current)) })
   }
   return (
     <Section title="Tasks by project">
@@ -126,7 +144,7 @@ export function NativeProjectsSection() {
         <Button type="submit" pending={create.isPending} disabled={!name.trim()}>Add project</Button>
       </form>
       {create.isError ? <p role="alert" className="mb-2 text-sm">The project was not added. Try again.</p> : null}
-      {query.isError ? <p className="py-2 text-ink-soft">Native projects could not be read.</p> : null}
+      {query.isError ? <QueryError what="Native projects" retry={() => void query.refetch()} /> : null}
       {query.data ? (
         <ul className="divide-y divide-line">
           {query.data.data.map((project) => (
@@ -164,18 +182,23 @@ function QuickAdd({ projectId, today }: { projectId: string; today?: string }) {
     if (!trimmed) return
     create.mutate(
       { title: trimmed, projectId, ...(planToday && today ? { plannedForDate: today } : {}) },
-      { onSuccess: () => { setTitle(''); setPlanToday(false) } },
+      {
+        onSuccess: () => {
+          setTitle((current) => (current.trim() === trimmed ? '' : current))
+          setPlanToday((current) => (current === planToday ? false : current))
+        },
+      },
     )
   }
   return (
     <form onSubmit={submit} className="mb-3 flex flex-wrap items-end gap-2">
       <div className="min-w-0 flex-1 basis-48">
         <label htmlFor={inputId} className="mb-1 block text-sm font-medium">New task</label>
-        <TextInput id={inputId} value={title} maxLength={256} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
+        <TextInput id={inputId} value={title} maxLength={256} disabled={create.isPending} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
       </div>
       {today ? (
         <label className="inline-flex min-h-11 items-center gap-2 text-sm">
-          <input type="checkbox" className="size-5" checked={planToday} onChange={(e) => setPlanToday(e.target.checked)} />
+          <input type="checkbox" className="size-5" checked={planToday} disabled={create.isPending} onChange={(e) => setPlanToday(e.target.checked)} />
           Plan for today
         </label>
       ) : null}
@@ -192,16 +215,22 @@ function Subtasks({ task }: { task: NativeTask }) {
   const toggle = useNativeMutation((s: NativeSubtask) => api('/api/native/subtasks/' + enc(s.id), { method: 'PATCH', body: { completed: !s.completed } }))
   const remove = useNativeMutation((s: NativeSubtask) => api('/api/native/subtasks/' + enc(s.id), { method: 'DELETE' }))
   const subtasks = task.subtasks ?? []
+  const failed = add.isError || toggle.isError || remove.isError
+  const clearErrors = () => {
+    add.reset()
+    toggle.reset()
+    remove.reset()
+  }
   return (
     <div className="mt-2 border-l border-line pl-3">
       <ul className="space-y-1">
         {subtasks.map((s) => (
           <li key={s.id} className="flex min-h-11 items-center gap-2">
             <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2">
-              <input type="checkbox" className="size-5 shrink-0" checked={s.completed} onChange={() => toggle.mutate(s)} />
+              <input type="checkbox" className="size-5 shrink-0" checked={s.completed} onChange={() => { clearErrors(); toggle.mutate(s) }} />
               <span className={'break-words ' + (s.completed ? 'text-ink-soft line-through' : '')}>{s.title}</span>
             </label>
-            <Button variant="quiet" size="sm" onClick={() => remove.mutate(s)} aria-label={'Delete subtask ' + s.title}>Delete</Button>
+            <Button variant="quiet" size="sm" onClick={() => { clearErrors(); remove.mutate(s) }} aria-label={'Delete subtask ' + s.title}>Delete</Button>
           </li>
         ))}
       </ul>
@@ -209,20 +238,24 @@ function Subtasks({ task }: { task: NativeTask }) {
         className="mt-1 flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          if (title.trim()) add.mutate(title.trim(), { onSuccess: () => setTitle('') })
+          const submitted = title.trim()
+          if (!submitted) return
+          clearErrors()
+          add.mutate(submitted, { onSuccess: () => setTitle((current) => (current.trim() === submitted ? '' : current)) })
         }}
       >
         <div className="min-w-0 flex-1 basis-40">
           <label htmlFor={inputId} className="sr-only">New subtask for {task.title}</label>
-          <TextInput id={inputId} value={title} maxLength={256} placeholder="New subtask" onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
+          <TextInput id={inputId} value={title} maxLength={256} placeholder="New subtask" disabled={add.isPending} onChange={(e) => { clearErrors(); setTitle(e.target.value) }} autoComplete="off" />
         </div>
         <Button type="submit" variant="quiet" size="sm" disabled={!title.trim()} pending={add.isPending}>Add subtask</Button>
       </form>
+      {failed ? <p role="alert" className="mt-1 text-sm">The subtask change was not saved. Try again.</p> : null}
     </div>
   )
 }
 
-export function NativeTaskRow({ task, today, showProject = false }: { task: NativeTask; today: string; showProject?: boolean }) {
+export function NativeTaskRow({ task, today, showProject = false, planningToday }: { task: NativeTask; today: string; showProject?: boolean; planningToday?: string }) {
   const [open, setOpen] = useState(false)
   const update = useNativeMutation((body: Record<string, unknown>) =>
     api('/api/native/tasks/' + enc(task.id), { method: 'PATCH', body: { ...body, revision: task.revision } }),
@@ -263,7 +296,7 @@ export function NativeTaskRow({ task, today, showProject = false }: { task: Nati
             {task.focusPin ? <PinOff aria-hidden="true" className="size-4" /> : <Pin aria-hidden="true" className="size-4" />}
           </IconButton>
           <Button variant="quiet" size="sm" aria-pressed={plannedToday} onClick={() => update.mutate({ plannedForDate: plannedToday ? null : today })}>
-            {plannedToday ? 'Unplan' : 'Plan today'}
+            {plannedToday ? 'Unplan' : planningToday !== undefined && planningToday !== today ? 'Plan for ' + today : 'Plan today'}
           </Button>
           <Button variant="quiet" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
             Subtasks{total > 0 ? ' ' + done + '/' + total : ''}
@@ -286,7 +319,13 @@ const LINK_GROUP: Record<string, string> = {
 export function NativeProjectPanel({ id, today }: { id: string; today: string }) {
   const query = useNativeProject(id)
   const update = useNativeMutation((body: Record<string, unknown>) => api('/api/native/projects/' + enc(id), { method: 'PATCH', body }))
-  if (query.isError) return null
+  if (query.isError) {
+    return (
+      <Section title="Tasks">
+        <QueryError what="The tasks of this project" retry={() => void query.refetch()} />
+      </Section>
+    )
+  }
   if (!query.data) return null
   const { project, tasks } = query.data
   const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'canceled')
@@ -312,6 +351,11 @@ export function NativeProjectPanel({ id, today }: { id: string; today: string })
               ))}
             </Select>
           </label>
+          {update.isError ? (
+            <p role="alert" className="basis-full text-sm">
+              The status was not saved. The project has been reloaded; choose the status again.
+            </p>
+          ) : null}
           {project.area ? <span>Area: {project.area.name}</span> : null}
           <span className="tabular-nums">{formatTracked(project.trackedSeconds)}</span>
           <span className="tabular-nums">{project.tasks.open} open, {project.tasks.done} done</span>
@@ -353,6 +397,14 @@ export function NativeProjectPanel({ id, today }: { id: string; today: string })
 
 export function NativeTodaySection({ date }: { date?: string }) {
   const query = useNativeToday(date)
+  const settings = useSettings()
+  if (query.isError) {
+    return (
+      <Section title="Tasks in Qamra">
+        <QueryError what="Tasks in Qamra" retry={() => void query.refetch()} />
+      </Section>
+    )
+  }
   if (!query.data) return null
   const { tasks, trackedSeconds } = query.data
   const today = query.data.date
@@ -363,7 +415,15 @@ export function NativeTodaySection({ date }: { date?: string }) {
         <p className="py-2 text-ink-soft">No tasks planned, pinned or in progress for this day.</p>
       ) : (
         <ul className="divide-y divide-line">
-          {tasks.map((task) => <NativeTaskRow key={task.id} task={task} today={today} showProject />)}
+          {tasks.map((task) => (
+            <NativeTaskRow
+              key={task.id}
+              task={task}
+              today={today}
+              showProject
+              planningToday={settings.data ? localDate(Date.now(), settings.data.planningZone) : today}
+            />
+          ))}
         </ul>
       )}
     </Section>
@@ -371,8 +431,15 @@ export function NativeTodaySection({ date }: { date?: string }) {
 }
 
 export function EgaSyncSetting() {
-  const query = useQuery({ queryKey: nativeKeys.sync, queryFn: ({ signal }) => api<{ egaSyncEnabled: boolean }>('/api/native/sync', { signal }) })
+  const query = useEgaSync()
   const save = useNativeMutation((enabled: boolean) => api('/api/native/sync', { method: 'PUT', body: { egaSyncEnabled: enabled } }))
+  if (query.isError) {
+    return (
+      <Section title="EGA House sync">
+        <QueryError what="The EGA House sync setting" retry={() => void query.refetch()} />
+      </Section>
+    )
+  }
   if (!query.data) return null
   const enabled = query.data.egaSyncEnabled
   return (

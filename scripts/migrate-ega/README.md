@@ -2,7 +2,8 @@
 
 Moves EGA House areas, projects, tasks, subtasks, dependencies, work blocks, timer
 sessions and all Money history from Supabase into Qamra's permanent D1 tables
-(migration `0006_native_projects_tasks_money.sql`). Nothing here writes to Supabase.
+(migrations `0006_native_projects_tasks_money.sql` and `0007_ega_project_map_session_days.sql`).
+Nothing here writes to Supabase.
 
 The flow is one versioned match file:
 
@@ -15,6 +16,12 @@ Supabase ──export-supabase.mjs──▶ ega-export.json ──convert-to-d1.
 ```
 
 Requires Node 22.19+ and the `psql` client for the export. No npm dependencies.
+
+## Before you start: set the connection string
+
+```sh
+export DATABASE_URL='postgres://…'   # Supabase connection string; never commit it
+```
 
 ## 0. Full archive (keep this forever)
 
@@ -34,7 +41,6 @@ npx wrangler d1 migrations apply qamra --remote --config wrangler.local.jsonc
 ## 2. Export the match file (read-only)
 
 ```sh
-export DATABASE_URL='postgres://…'   # Supabase connection string; never commit it
 node scripts/migrate-ega/export-supabase.mjs --out ega-export.json --zone Africa/Casablanca
 ```
 
@@ -59,9 +65,19 @@ EGA `focus_rank` becomes `tasks.focus_pin = 1` (the rank is kept in `focus_rank`
 
 Projects: an EGA project already linked to a Qamra project (through `project_links`,
 connection `ega`, identity `ega_project`) is merged into that Qamra project, whose ID
-stays the same, so its links to T3 threads and Hermes bots keep working. The EGA UUID
-is stored in `projects.ega_project_id`. Any other EGA project becomes a new Qamra
-project that keeps its EGA UUID as its ID.
+stays the same, so its links to T3 threads and Hermes bots keep working. Any other EGA
+project becomes a new Qamra project that keeps its EGA UUID as its ID.
+
+Every mapping is recorded in `ega_project_map` (one row per EGA project). If several
+EGA projects are linked to the same Qamra project, they all map to it: no extra empty
+project is created, and their tasks and tracked time land in that one project. Only
+the lowest EGA id writes its snapshot status, area and description to the shared
+project, and `projects.ega_project_id` keeps that id.
+
+Replay: the snapshot metadata of a Qamra project is written only the first time an
+EGA project is imported into it. Running `import.sql` again does not overwrite a
+status, archive state, area or description changed in Qamra since then. The first
+write bumps the project `revision`.
 
 ## 4. Dry-run locally
 
@@ -79,9 +95,36 @@ node scripts/migrate-ega/verify-d1.mjs checksums.json --remote --config wrangler
 ```
 
 Loading runs outside the Worker, so the 10 ms CPU limit does not apply. Every insert
-is `INSERT OR IGNORE`, so running the file again changes nothing. The one exception is
-`time_daily`, which is rebuilt from the sessions in D1 on every load; do not reload
-the file after the native timer (Phase 2) starts writing sessions.
+is `INSERT OR IGNORE`, and project metadata is written only once, so running the file
+again does not undo edits made in Qamra. `time_daily` is rebuilt from the sessions in
+D1 on every load; do not reload the file after the native timer (Phase 2) starts
+writing sessions.
+
+## Cutover: freeze EGA House writes first
+
+The export is a point-in-time snapshot. Anything written in EGA House after the
+export is not in D1, even when verification passes.
+
+1. Before the final export, stop every EGA House writer: stop using the EGA House web
+   and Android apps, pause agents or MCP clients that write to EGA House, and stop any
+   running EGA timer.
+2. Take the final export (step 2), convert it (step 3), and load it into production
+   (step 5).
+3. Verify (step 5). Then export EGA House again to a second file and compare its
+   checksums with the first:
+
+   ```sh
+   node scripts/migrate-ega/export-supabase.mjs --out ega-export-check.json --zone Africa/Casablanca
+   node scripts/migrate-ega/convert-to-d1.mjs ega-export-check.json --out import-check.sql --checksums checksums-check.json
+   diff checksums.json checksums-check.json && echo "No changes in EGA House since the export"
+   ```
+
+4. If the checksums differ, EGA House changed after the export. Rows that were not
+   imported yet are added by loading `import-check.sql`, but rows that already exist
+   are skipped (`INSERT OR IGNORE`), so edits to existing rows are not copied. Compare
+   the changed rows by hand, or restore the pre-import D1 backup
+   (`qamra-before-import-….sql`), and repeat from step 1 with writers stopped.
+5. Keep EGA House frozen (read-only) until Qamra is the only place you write.
 
 ## 6. Turn off the EGA House sync
 

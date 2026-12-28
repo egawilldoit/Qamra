@@ -146,6 +146,8 @@ export const task_sessions = sqliteTable(
     handoff_note: text(),
     actor_kind: text().notNull().default('unknown'),
     actor_label: text(),
+    /** Local day in the planning zone at import. */
+    local_date: text(),
     created_at: integer().notNull(),
     updated_at: integer().notNull(),
   },
@@ -428,3 +430,14 @@ export const money_category_caps = sqliteTable('money_category_caps', {
   cap_minor: integer().notNull(),
   updated_at: integer().notNull(),
 })
+
+export const ega_project_map = sqliteTable(
+  'ega_project_map',
+  {
+    ega_project_id: text().primaryKey(),
+    project_id: text().notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    metadata_applied: integer().notNull().default(0),
+    imported_at: integer().notNull(),
+  },
+  (t) => [index('ega_project_map_project').on(t.project_id)],
+)

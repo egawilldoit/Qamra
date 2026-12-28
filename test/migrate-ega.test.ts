@@ -115,3 +115,98 @@ test('retention cleanup never deletes permanent native rows', () => {
   db.exec(convert(fixture()).sql)
   assert.throws(() => db.exec("DELETE FROM projects WHERE id = '" + ID.projectB + "'"))
 })
+
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+test('two EGA projects linked to one Qamra project merge without a dangling project', () => {
+  const db = migratedDb()
+  withLinkedQamraProject(db)
+  db.exec("INSERT INTO project_links (id, connection_id, identity_type, native_id, project_id) VALUES ('l3', 'ega', 'ega_project', '" + ID.projectB + "', '" + ID.qamraLinked + "');")
+  const { sql } = convert(fixture())
+  db.exec(sql)
+
+  const maps = db.prepare('SELECT ega_project_id, project_id FROM ega_project_map ORDER BY ega_project_id').all()
+  assert.deepEqual(maps.map((m) => [m.ega_project_id, m.project_id]), [
+    [ID.projectA, ID.qamraLinked],
+    [ID.projectB, ID.qamraLinked],
+  ])
+  assert.equal(count(db, "projects WHERE id = '" + ID.projectA + "' OR id = '" + ID.projectB + "'"), 0)
+  assert.equal(db.prepare('SELECT project_id FROM tasks WHERE id = ?').get(ID.taskC).project_id, ID.qamraLinked)
+  const linked = db.prepare('SELECT ega_project_id FROM projects WHERE id = ?').get(ID.qamraLinked)
+  assert.equal(linked.ega_project_id, ID.projectA)
+  const seconds = db.prepare('SELECT COALESCE(SUM(total_seconds), 0) AS n FROM time_daily WHERE project_id = ?').get(ID.qamraLinked).n
+  assert.equal(Number(seconds), 8700)
+})
+
+test('replaying import.sql keeps project edits made in Qamra', () => {
+  const db = migratedDb()
+  withLinkedQamraProject(db)
+  const { sql } = convert(fixture())
+  db.exec(sql)
+  db.exec("UPDATE projects SET description = 'Edited in Qamra', status = 'paused', area_id = NULL, revision = revision + 1 WHERE id = '" + ID.qamraLinked + "'")
+  const revision = db.prepare('SELECT revision FROM projects WHERE id = ?').get(ID.qamraLinked).revision
+  db.exec(sql)
+  const row = db.prepare('SELECT description, status, area_id, revision FROM projects WHERE id = ?').get(ID.qamraLinked)
+  assert.equal(row.description, 'Edited in Qamra')
+  assert.equal(row.status, 'paused')
+  assert.equal(row.area_id, null)
+  assert.equal(row.revision, revision)
+})
+
+test('archived projects are backfilled to archived status', () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec('PRAGMA foreign_keys = ON')
+  const dir = new URL('../migrations/', import.meta.url)
+  const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()
+  for (const file of files.filter((f) => f < '0006')) {
+    db.exec(readFileSync(new URL(file, dir), 'utf8').replaceAll('--> statement-breakpoint', ''))
+  }
+  db.exec("INSERT INTO projects (id, name, archived) VALUES ('p_old', 'Old', 1), ('p_live', 'Live', 0)")
+  for (const file of files.filter((f) => f >= '0006')) {
+    db.exec(readFileSync(new URL(file, dir), 'utf8').replaceAll('--> statement-breakpoint', ''))
+  }
+  assert.equal(db.prepare("SELECT status FROM projects WHERE id = 'p_old'").get().status, 'archived')
+  assert.equal(db.prepare("SELECT status FROM projects WHERE id = 'p_live'").get().status, 'active')
+})
+
+function verifySqlite(dbPath, checksumsPath) {
+  return spawnSync(process.execPath, ['scripts/migrate-ega/verify-d1.mjs', checksumsPath, '--sqlite', dbPath], { encoding: 'utf8' })
+}
+
+test('verifier checks per-project time and each daily rollup group', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ega-verify-'))
+  const dbPath = join(dir, 'qamra.sqlite')
+  const checksumsPath = join(dir, 'checksums.json')
+  const db = new DatabaseSync(dbPath)
+  db.exec('PRAGMA foreign_keys = ON')
+  const migrations = new URL('../migrations/', import.meta.url)
+  for (const file of readdirSync(migrations).filter((f) => f.endsWith('.sql')).sort()) {
+    db.exec(readFileSync(new URL(file, migrations), 'utf8').replaceAll('--> statement-breakpoint', ''))
+  }
+  withLinkedQamraProject(db)
+  const { sql, checksums } = convert(fixture())
+  db.exec(sql)
+  db.close()
+  writeFileSync(checksumsPath, JSON.stringify(checksums))
+
+  const ok = verifySqlite(dbPath, checksumsPath)
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout)
+
+  const moved = new DatabaseSync(dbPath)
+  moved.exec("UPDATE tasks SET project_id = '" + ID.projectB + "' WHERE id = '" + ID.taskA + "'")
+  moved.close()
+  const badProject = verifySqlite(dbPath, checksumsPath)
+  assert.equal(badProject.status, 1)
+  assert.match(badProject.stderr, /tracked seconds for Qamra project/)
+
+  const restore = new DatabaseSync(dbPath)
+  restore.exec(sql)
+  restore.exec("UPDATE time_daily SET local_date = '2000-01-01' WHERE rowid = (SELECT MIN(rowid) FROM time_daily)")
+  restore.close()
+  const badDay = verifySqlite(dbPath, checksumsPath)
+  assert.equal(badDay.status, 1)
+  assert.match(badDay.stderr, /time_daily/)
+})

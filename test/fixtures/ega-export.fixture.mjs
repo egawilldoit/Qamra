@@ -21,7 +21,7 @@ export function fixture() {
     format: 'ega-export',
     version: 1,
     exportedAt: '2026-12-28T18:00:00.000Z',
-    planningZone: 'Africa/Casablanca',
+    planningZone: 'Etc/GMT-1',
     source: 'ega-house-supabase',
     tables: {
       areas: [

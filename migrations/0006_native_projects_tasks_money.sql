@@ -30,6 +30,8 @@ ALTER TABLE projects ADD COLUMN archived_at INTEGER;
 ALTER TABLE projects ADD COLUMN created_at INTEGER;
 ALTER TABLE projects ADD COLUMN updated_at INTEGER;
 CREATE UNIQUE INDEX projects_ega_project ON projects (ega_project_id) WHERE ega_project_id IS NOT NULL;
+-- Projects archived before this migration keep that state in the new status column.
+UPDATE projects SET status = 'archived' WHERE archived = 1;
 CREATE UNIQUE INDEX projects_inbox ON projects (is_inbox) WHERE is_inbox = 1;
 CREATE INDEX projects_area ON projects (area_id);
 

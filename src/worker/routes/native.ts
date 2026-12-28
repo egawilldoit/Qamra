@@ -161,20 +161,22 @@ nativeRoutes.get('/native/areas', async (c) => {
 nativeRoutes.post('/native/areas', async (c) => {
   const input = await readBody(c, areaCreate)
   const now = Date.now()
-  const row = await c.env.DB
+  const db = c.env.DB
+  const statement = db
     .prepare(
       'INSERT INTO areas (id, name, icon, color, description, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM areas), ?6, ?6) RETURNING *',
     )
     .bind(newId('a'), input.name, input.icon ?? null, input.color ?? null, input.description ?? null, now)
-    .first<AreaRow>()
-  return c.json(areaDto(row!), 201)
+  const [created] = await db.batch<AreaRow>([statement, bumpRevision(db)])
+  return c.json(areaDto(created!.results[0]!), 201)
 })
 
 nativeRoutes.patch('/native/areas/:id', async (c) => {
   const id = readId(c)
   const input = await readBody(c, areaUpdate)
   const now = Date.now()
-  const row = await c.env.DB
+  const db = c.env.DB
+  const statement = db
     .prepare(
       'UPDATE areas SET name = COALESCE(?1, name), icon = CASE WHEN ?2 = 1 THEN ?3 ELSE icon END,' +
         ' color = CASE WHEN ?4 = 1 THEN ?5 ELSE color END, description = CASE WHEN ?6 = 1 THEN ?7 ELSE description END,' +
@@ -191,16 +193,20 @@ nativeRoutes.patch('/native/areas/:id', async (c) => {
       input.archived === undefined ? -1 : Number(input.archived), input.archived ? now : null,
       now, id,
     )
-    .first<AreaRow>()
+  const [updated] = await db.batch<AreaRow>([statement, bumpRevision(db)])
+  const row = updated?.results[0]
   if (!row) throw notFound()
   return c.json(areaDto(row))
 })
 
 nativeRoutes.post('/native/areas/:id/archive', async (c) => {
-  const row = await c.env.DB
-    .prepare('UPDATE areas SET archived_at = COALESCE(archived_at, ?1), updated_at = ?1 WHERE id = ?2 RETURNING *')
-    .bind(Date.now(), readId(c))
-    .first<AreaRow>()
+  const db = c.env.DB
+  const [updated] = await db.batch<AreaRow>([
+    db.prepare('UPDATE areas SET archived_at = COALESCE(archived_at, ?1), updated_at = ?1 WHERE id = ?2 RETURNING *')
+      .bind(Date.now(), readId(c)),
+    bumpRevision(db),
+  ])
+  const row = updated?.results[0]
   if (!row) throw notFound()
   return c.json(areaDto(row))
 })
@@ -345,12 +351,12 @@ nativeRoutes.patch('/native/projects/:id', async (c) => {
       'UPDATE projects SET name = COALESCE(?1, name), description = CASE WHEN ?2 = 1 THEN ?3 ELSE description END,' +
         ' area_id = CASE WHEN ?4 = 1 THEN ?5 ELSE area_id END, status = ?6, archived = ?7,' +
         ' archived_at = CASE WHEN ?7 = 1 THEN COALESCE(archived_at, ?8) ELSE NULL END,' +
-        ' revision = revision + 1, updated_at = ?8 WHERE id = ?9 AND (?10 IS NULL OR revision = ?10) RETURNING *',
+        ' revision = revision + 1, updated_at = ?8 WHERE id = ?9 AND revision = ?10 RETURNING *',
     ).bind(
       input.name ?? null,
       input.description !== undefined ? 1 : 0, input.description ?? null,
       input.areaId !== undefined ? 1 : 0, input.areaId ?? null,
-      status, status === 'archived' ? 1 : 0, now, id, input.revision ?? null,
+      status, status === 'archived' ? 1 : 0, now, id, input.revision ?? current.revision,
     ),
     bumpRevision(db),
   ])
@@ -449,7 +455,6 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
   const status = input.status ?? current.status
   const now = Date.now()
   const completedAt = status === 'done' ? (current.status === 'done' ? current.completed_at : now) : null
-  const moved = input.projectId !== undefined && input.projectId !== current.project_id
   const [updated] = await db.batch<TaskRow>([
     db.prepare(
       'UPDATE tasks SET title = COALESCE(?1, title), project_id = COALESCE(?2, project_id),' +
@@ -461,7 +466,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
         ' blocked_reason = CASE WHEN ?18 = 1 THEN ?19 ELSE blocked_reason END,' +
         ' archived_at = CASE WHEN ?20 = 1 THEN COALESCE(archived_at, ?21) WHEN ?20 = 0 THEN NULL ELSE archived_at END,' +
         ' completed_at = ?22, revision = revision + 1, updated_at = ?21' +
-        ' WHERE id = ?23 AND (?24 IS NULL OR revision = ?24) RETURNING *',
+        ' WHERE id = ?23 AND revision = ?24 RETURNING *',
     ).bind(
       input.title ?? null, input.projectId ?? null,
       input.description !== undefined ? 1 : 0, input.description ?? null,
@@ -474,12 +479,12 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
       input.plannedForDate !== undefined ? 1 : 0, input.plannedForDate ?? null,
       input.blockedReason !== undefined ? 1 : 0, input.blockedReason ?? null,
       input.archived === undefined ? -1 : Number(input.archived), now,
-      completedAt, id, input.revision ?? null,
+      completedAt, id, input.revision ?? current.revision,
     ),
+    ...rollupStatements(db),
     bumpRevision(db),
   ])
   if (!updated?.results[0]) throw conflict()
-  if (moved) await rebuildTimeDaily(db)
   return c.json(await loadTask(db, id))
 })
 
@@ -496,29 +501,22 @@ nativeRoutes.delete('/native/tasks/:id', async (c) => {
   return c.json(await loadTask(db, id))
 })
 
-/** Rebuilds the daily rollup from sessions, keeping each session on the local day it was imported under is not possible,
- * so the day is taken in the planning zone. */
-async function rebuildTimeDaily(db: D1Database) {
-  const { zone } = await planningToday(db)
-  const sessions = await all<{ started_at: number; duration_seconds: number | null; project_id: string }>(
-    db.prepare('SELECT s.started_at, s.duration_seconds, t.project_id FROM task_sessions s JOIN tasks t ON t.id = s.task_id'),
-  )
-  const totals = new Map<string, { date: string; project: string; seconds: number; count: number }>()
-  for (const s of sessions) {
-    const date = localDate(s.started_at, zone)
-    const key = date + '|' + s.project_id
-    const entry = totals.get(key) ?? { date, project: s.project_id, seconds: 0, count: 0 }
-    entry.seconds += s.duration_seconds ?? 0
-    entry.count += 1
-    totals.set(key, entry)
-  }
-  await db.batch([
+/**
+ * Rebuilds time_daily from task_sessions in SQL. Used inside the same db.batch() as a task
+ * change, so the move and the new attribution commit together, and each batch sees the
+ * task projects committed before it. Days come from task_sessions.local_date (planning
+ * zone at import); sessions without one fall back to their UTC date.
+ */
+function rollupStatements(db: D1Database): D1PreparedStatement[] {
+  return [
     db.prepare('DELETE FROM time_daily'),
     db.prepare(
       'INSERT INTO time_daily (local_date, project_id, total_seconds, session_count, updated_at)' +
-        " SELECT json_extract(value, '$.date'), json_extract(value, '$.project'), json_extract(value, '$.seconds'), json_extract(value, '$.count'), ?2 FROM json_each(?1)",
-    ).bind(JSON.stringify([...totals.values()]), Date.now()),
-  ])
+        " SELECT COALESCE(s.local_date, date(s.started_at / 1000, 'unixepoch')), t.project_id," +
+        ' SUM(COALESCE(s.duration_seconds, 0)), COUNT(*), ?1' +
+        ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id GROUP BY 1, 2',
+    ).bind(Date.now()),
+  ]
 }
 
 // ------------------------------------------------------------------ subtasks
@@ -530,13 +528,15 @@ nativeRoutes.post('/native/tasks/:id/subtasks', async (c) => {
   const task = await db.prepare('SELECT id FROM tasks WHERE id = ?').bind(taskId).first()
   if (!task) throw notFound()
   const now = Date.now()
-  await db
+  await db.batch([
+    db
     .prepare(
       'INSERT INTO task_subtasks (id, task_id, title, completed, sort_order, created_at, updated_at)' +
         ' VALUES (?1, ?2, ?3, 0, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM task_subtasks WHERE task_id = ?2), ?4, ?4)',
     )
-    .bind(newId('s'), taskId, text, now)
-    .run()
+    .bind(newId('s'), taskId, text, now),
+    bumpRevision(db),
+  ])
   return c.json(await loadTask(db, taskId), 201)
 })
 
@@ -545,24 +545,44 @@ nativeRoutes.patch('/native/subtasks/:id', async (c) => {
   const input = await readBody(c, subtaskUpdate)
   const db = c.env.DB
   const now = Date.now()
-  const row = await db
+  const [updatedSub] = await db.batch<{ task_id: string }>([
+    db
     .prepare(
       'UPDATE task_subtasks SET title = COALESCE(?1, title), completed = COALESCE(?2, completed),' +
         ' completed_at = CASE WHEN ?2 = 1 THEN COALESCE(completed_at, ?3) WHEN ?2 = 0 THEN NULL ELSE completed_at END,' +
         ' updated_at = ?3 WHERE id = ?4 RETURNING task_id',
     )
-    .bind(input.title ?? null, input.completed === undefined ? null : Number(input.completed), now, id)
-    .first<{ task_id: string }>()
+    .bind(input.title ?? null, input.completed === undefined ? null : Number(input.completed), now, id),
+    bumpRevision(db),
+  ])
+  const row = updatedSub?.results[0]
   if (!row) throw notFound()
   return c.json(await loadTask(db, row.task_id))
 })
 
 nativeRoutes.delete('/native/subtasks/:id', async (c) => {
   const db = c.env.DB
-  const row = await db.prepare('DELETE FROM task_subtasks WHERE id = ? RETURNING task_id').bind(readId(c)).first<{ task_id: string }>()
+  const [deletedSub] = await db.batch<{ task_id: string }>([
+    db.prepare('DELETE FROM task_subtasks WHERE id = ? RETURNING task_id').bind(readId(c)),
+    bumpRevision(db),
+  ])
+  const row = deletedSub?.results[0]
   if (!row) throw notFound()
   return c.json(await loadTask(db, row.task_id))
 })
+
+async function withSubtasks(db: D1Database, rows: (TaskRow & { project_name: string })[]) {
+  if (rows.length === 0) return []
+  const subtasks = await all<SubtaskRow>(
+    db.prepare(
+      'SELECT * FROM task_subtasks WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY sort_order, id',
+    ).bind(JSON.stringify(rows.map((r) => r.id))),
+  )
+  return rows.map((r) => ({
+    ...taskDto(r, r.project_name),
+    subtasks: subtasks.filter((s) => s.task_id === r.id).map(subtaskDto),
+  }))
+}
 
 // ------------------------------------------------------------------ today
 
@@ -590,7 +610,7 @@ nativeRoutes.get('/native/today', async (c) => {
   return c.json({
     date,
     planningZone: zone,
-    tasks: rows.map((r) => taskDto(r, r.project_name)),
+    tasks: await withSubtasks(db, rows),
     trackedSeconds: tracked?.seconds ?? 0,
     egaSyncEnabled: (settings?.ega_sync_enabled ?? 1) === 1,
   })

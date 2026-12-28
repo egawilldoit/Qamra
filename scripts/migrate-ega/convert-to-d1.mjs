@@ -138,11 +138,7 @@ export function convert(file, options = {}) {
 const qamraProject = (egaId) =>
   egaId === null
     ? 'NULL'
-    : 'COALESCE(' +
-      "(SELECT l.project_id FROM project_links l WHERE l.connection_id = 'ega' AND l.identity_type = 'ega_project'" +
-      ' AND l.native_id = ' + sqlLiteral(egaId) + ' AND l.project_id IS NOT NULL),' +
-      ' (SELECT p.id FROM projects p WHERE p.ega_project_id = ' + sqlLiteral(egaId) + '),' +
-      ' ' + sqlLiteral(egaId) + ')'
+    : '(SELECT m.project_id FROM ega_project_map m WHERE m.ega_project_id = ' + sqlLiteral(egaId) + ')'
 
 function insert(table, columns, values, prefix = 'INSERT OR IGNORE') {
   return prefix + ' INTO ' + table + ' (' + columns.join(', ') + ') VALUES (' + values.join(', ') + ');'
@@ -164,24 +160,63 @@ function buildSql(rows, zone, file) {
       [L(a.id), L(a.name), L(a.icon), L(a.color), L(a.description), '0', L(a.created_at), L(a.updated_at)]))
   }
 
+  // Project mapping, resolved inside D1 where project_links live:
+  //  1. an EGA project already mapped by an earlier load keeps that mapping;
+  //  2. otherwise the Qamra project it is linked to in project_links;
+  //  3. otherwise a Qamra project that already carries its EGA id;
+  //  4. otherwise a new Qamra project that keeps the EGA UUID.
+  // Several EGA projects linked to one Qamra project all map to it. Only the lowest
+  // EGA id writes the snapshot metadata, and metadata is written once per EGA project,
+  // so a replay never overwrites edits made in Qamra.
+  const imported = rows.projects.map((p) => '(' + L(p.id) + ')').join(', ')
+  out.push('CREATE TABLE IF NOT EXISTS _ega_import_projects (ega_project_id TEXT PRIMARY KEY);')
+  out.push('DELETE FROM _ega_import_projects;')
+  if (imported) out.push('INSERT INTO _ega_import_projects (ega_project_id) VALUES ' + imported + ';')
+  const linkTarget = (id) =>
+    "(SELECT l.project_id FROM project_links l WHERE l.connection_id = 'ega' AND l.identity_type = 'ega_project'" +
+    ' AND l.native_id = ' + L(id) + ' AND l.project_id IS NOT NULL)'
+
   for (const p of rows.projects) {
     const archived = p.status === 'archived' || p.archived_at !== null ? 1 : 0
-    const target = qamraProject(p.id)
-    // 1. A Qamra project already linked to this EGA project takes its native fields.
-    out.push(
-      'UPDATE projects SET ega_project_id = ' + L(p.id) + ', area_id = ' + L(p.area_id) + ', description = ' + L(p.description) +
-      ', status = ' + L(p.status) + ', archived = ' + archived + ', archived_at = ' + L(p.archived_at) +
-      ', created_at = COALESCE(created_at, ' + L(p.created_at) + '), updated_at = ' + L(p.updated_at) +
-      ' WHERE id = ' + target + ' AND (ega_project_id IS NULL OR ega_project_id = ' + L(p.id) + ');',
-    )
-    // 2. Otherwise the EGA project becomes a Qamra project that keeps its EGA UUID.
+    const id = L(p.id)
+    const mapped = '(SELECT m.project_id FROM ega_project_map m WHERE m.ega_project_id = ' + id + ')'
     out.push(
       'INSERT OR IGNORE INTO projects (id, name, sort_order, archived, area_id, description, status, ega_project_id, archived_at, created_at, updated_at)' +
-      ' SELECT ' + [L(p.id), L(p.name.slice(0, 80)), '(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects)', String(archived),
-        L(p.area_id), L(p.description), L(p.status), L(p.id), L(p.archived_at), L(p.created_at), L(p.updated_at)].join(', ') +
-      ' WHERE NOT EXISTS (SELECT 1 FROM projects WHERE ega_project_id = ' + L(p.id) + ');',
+      ' SELECT ' + [id, L(p.name.slice(0, 80)), '(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects)', String(archived),
+        L(p.area_id), L(p.description), L(p.status), id, L(p.archived_at), L(p.created_at), L(p.updated_at)].join(', ') +
+      ' WHERE ' + mapped + ' IS NULL AND ' + linkTarget(p.id) + ' IS NULL' +
+      ' AND NOT EXISTS (SELECT 1 FROM projects WHERE ega_project_id = ' + id + ' OR id = ' + id + ');',
+    )
+    out.push(
+      'INSERT OR IGNORE INTO ega_project_map (ega_project_id, project_id, metadata_applied, imported_at) SELECT ' + id + ', COALESCE(' +
+      linkTarget(p.id) + ', (SELECT id FROM projects WHERE ega_project_id = ' + id + '), (SELECT id FROM projects WHERE id = ' + id + ')), 0, ' + now +
+      ' WHERE COALESCE(' + linkTarget(p.id) + ', (SELECT id FROM projects WHERE ega_project_id = ' + id + '), (SELECT id FROM projects WHERE id = ' + id + ')) IS NOT NULL;',
     )
   }
+
+  for (const p of rows.projects) {
+    const archived = p.status === 'archived' || p.archived_at !== null ? 1 : 0
+    const id = L(p.id)
+    const target = qamraProject(p.id)
+    // The owner of a target is the lowest EGA id mapped to it.
+    const owner = '(SELECT MIN(m.ega_project_id) FROM ega_project_map m WHERE m.project_id = ' + target + ')'
+    out.push(
+      'UPDATE projects SET ega_project_id = CASE WHEN ega_project_id IS NULL AND NOT EXISTS (SELECT 1 FROM projects o WHERE o.ega_project_id = ' + id + ') THEN ' + id + ' ELSE ega_project_id END,' +
+      ' area_id = ' + L(p.area_id) + ', description = ' + L(p.description) +
+      ', status = ' + L(p.status) + ', archived = ' + archived + ', archived_at = ' + L(p.archived_at) +
+      ', created_at = COALESCE(created_at, ' + L(p.created_at) + '), updated_at = ' + L(p.updated_at) +
+      ', revision = revision + 1' +
+      ' WHERE id = ' + target + ' AND ' + owner + ' = ' + id +
+      ' AND (SELECT metadata_applied FROM ega_project_map WHERE ega_project_id = ' + id + ') = 0' +
+      ' AND NOT EXISTS (SELECT 1 FROM ega_project_map m WHERE m.project_id = ' + target + ' AND m.metadata_applied = 1);',
+    )
+  }
+  // Mark applied only after every metadata write, so a later (lower) EGA id can still write.
+  out.push(
+    'UPDATE ega_project_map SET metadata_applied = 1 WHERE metadata_applied = 0' +
+    ' AND ega_project_id IN (SELECT ega_project_id FROM _ega_import_projects);',
+  )
+  out.push('DROP TABLE _ega_import_projects;')
 
   for (const b of rows.routine_blocks) {
     out.push(insert('routine_blocks',
@@ -223,30 +258,23 @@ function buildSql(rows, zone, file) {
       [L(b.id), L(b.daily_work_block_id), L(b.local_date), L(b.task_id), L(b.sort_order), L(b.created_at)]))
   }
 
-  const localDates = []
   for (const s of rows.task_sessions) {
     const seconds = s.duration_seconds ?? (s.ended_at === null ? null : sessionSeconds(s))
     out.push(insert('task_sessions',
-      ['id', 'task_id', 'work_block_id', 'started_at', 'ended_at', 'duration_seconds', 'outcome', 'handoff_note', 'actor_kind', 'actor_label', 'created_at', 'updated_at'],
+      ['id', 'task_id', 'work_block_id', 'started_at', 'ended_at', 'duration_seconds', 'outcome', 'handoff_note', 'actor_kind', 'actor_label', 'local_date', 'created_at', 'updated_at'],
       [L(s.id), L(s.task_id), L(s.work_block_id), L(s.started_at), L(s.ended_at), L(seconds), 'NULL', L(s.handoff_note),
-        L(s.actor_kind ?? 'unknown'), L(s.actor_label), L(s.created_at), L(s.updated_at)]))
-    localDates.push('(' + L(s.id) + ', ' + L(localDateOf(s.started_at, zone)) + ')')
+        L(s.actor_kind ?? 'unknown'), L(s.actor_label), L(localDateOf(s.started_at, zone)), L(s.created_at), L(s.updated_at)]))
+    out.push('UPDATE task_sessions SET local_date = ' + L(localDateOf(s.started_at, zone)) + ' WHERE id = ' + L(s.id) + ' AND local_date IS NULL;')
   }
 
-  // Daily rollup, rebuilt from the sessions that are in D1.
-  out.push('CREATE TABLE IF NOT EXISTS _ega_session_day (session_id TEXT PRIMARY KEY, local_date TEXT NOT NULL);')
-  out.push('DELETE FROM _ega_session_day;')
-  for (let i = 0; i < localDates.length; i += 200) {
-    out.push('INSERT OR IGNORE INTO _ega_session_day (session_id, local_date) VALUES ' + localDates.slice(i, i + 200).join(', ') + ';')
-  }
+  // Daily rollup, rebuilt from the sessions in D1 and the local day stored on each session.
   out.push('DELETE FROM time_daily;')
   out.push(
     'INSERT INTO time_daily (local_date, project_id, total_seconds, session_count, updated_at)' +
-    ' SELECT d.local_date, t.project_id, SUM(COALESCE(s.duration_seconds, 0)), COUNT(*), ' + now +
-    ' FROM task_sessions s JOIN _ega_session_day d ON d.session_id = s.id JOIN tasks t ON t.id = s.task_id' +
-    ' GROUP BY d.local_date, t.project_id;',
+    ' SELECT s.local_date, t.project_id, SUM(COALESCE(s.duration_seconds, 0)), COUNT(*), ' + now +
+    ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id WHERE s.local_date IS NOT NULL' +
+    ' GROUP BY s.local_date, t.project_id;',
   )
-  out.push('DROP TABLE _ega_session_day;')
 
   // Money. Successors are linked after every period exists.
   for (const p of rows.money_periods) {

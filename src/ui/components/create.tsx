@@ -6,6 +6,7 @@ import { useConnections, useCreate, useProjectLinks } from '../lib/queries'
 import { useRequestId } from './actions'
 import { Button, Chip, Field, IconButton, Select, TextArea, TextInput } from './button'
 import { useAnnounce } from './live-region'
+import { useEgaSync } from './native'
 import { ErrorState } from './states'
 
 const KINDS = {
@@ -138,10 +139,13 @@ function CreateForm({ kinds, onDone }: { kinds: Kind[]; onDone: () => void }) {
 export function CreateButton() {
   const [open, setOpen] = useState(false)
   const connections = useConnections().data?.data ?? []
+  // With EGA House sync off, tasks are created in Qamra, not in EGA House.
+  const egaSync = useEgaSync().data?.egaSyncEnabled ?? true
   const kinds = (Object.keys(KINDS) as Kind[]).filter((kind) => {
     const { source, operation } = KINDS[kind]
     const connection = connections.find((row) => row.id === source)
     return (
+      (kind !== 'task' || egaSync) &&
       connection?.state === 'connected' &&
       connection.capabilities.some((entry) => entry.name === operation && entry.status === 'ok')
     )

@@ -115,7 +115,10 @@ writeRoutes.post('/projects', async (c) => {
 writeRoutes.put('/projects/:id', async (c) => {
   const id = readId(c)
   const input = await readBody(c, updateProject)
-  await findProject(c.env.DB, id)
+  const existing = await findProject(c.env.DB, id)
+  if (input.archived === true && (existing as ProjectRow & { is_inbox?: number }).is_inbox === 1) {
+    throw invalid('The Inbox project cannot be archived.')
+  }
   const [updated] = await c.env.DB.batch<ProjectRow>([
     c.env.DB.prepare(
       `UPDATE projects SET name = COALESCE(?1, name), sort_order = COALESCE(?2, sort_order),

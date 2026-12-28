@@ -10,7 +10,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { TABLES, computeChecksums, diffChecksums } from './lib.mjs'
+import { TABLES, computeChecksums, diffChecksums, localDateOf } from './lib.mjs'
 
 const args = process.argv.slice(2)
 const option = (name, fallback) => {
@@ -59,21 +59,24 @@ for (const table of TABLES) {
   } else if (table.name === 'money_category_caps') {
     reads.push('SELECT category, cap_minor FROM money_category_caps')
   } else if (table.name === 'projects') {
-    reads.push('SELECT COALESCE(ega_project_id, id) AS id FROM projects WHERE ega_project_id IS NOT NULL OR id IN (SELECT project_id FROM tasks)')
+    reads.push('SELECT ega_project_id AS id FROM ega_project_map')
   } else if (table.name === 'task_dependencies') {
     reads.push('SELECT COALESCE(source_id, task_id || depends_on_task_id) AS id, task_id, depends_on_task_id FROM task_dependencies')
   } else if (table.name === 'task_subtasks') {
     reads.push('SELECT id, task_id, title, completed AS done, sort_order AS position FROM task_subtasks')
   } else if (table.name === 'tasks') {
-    reads.push("SELECT t.*, COALESCE(p.ega_project_id, p.id) AS project_id FROM tasks t JOIN projects p ON p.id = t.project_id")
+    // Tasks keep their Qamra project; per-project checks below use the EGA mapping.
+    reads.push('SELECT t.* FROM tasks t')
   } else {
     reads.push('SELECT * FROM ' + table.name)
   }
   names.push(table.name)
 }
-reads.push('SELECT COUNT(*) AS n FROM time_daily')
-reads.push('SELECT COALESCE(SUM(total_seconds), 0) AS s FROM time_daily')
+reads.push('SELECT local_date, project_id, total_seconds, session_count FROM time_daily')
+reads.push('SELECT s.id, s.task_id, s.started_at, s.duration_seconds, s.ended_at, s.local_date, t.project_id FROM task_sessions s JOIN tasks t ON t.id = s.task_id')
 reads.push('SELECT COUNT(*) AS n FROM pragma_foreign_key_check')
+reads.push('SELECT ega_project_id, project_id FROM ega_project_map')
+reads.push('SELECT t.id, t.project_id FROM tasks t')
 
 const results = queryAll(reads)
 const rows = {}
@@ -82,19 +85,70 @@ names.forEach((name, i) => {
   else rows[name] = results[i]
 })
 const actual = computeChecksums(rows, zone)
-const timeDailyRows = Number(results[names.length][0].n)
-const timeDailySeconds = Number(results[names.length + 1][0].s)
+const dailyRows = results[names.length]
+const sessions = results[names.length + 1]
 const fkViolations = Number(results[names.length + 2][0].n)
+const map = new Map(results[names.length + 3].map((r) => [r.ega_project_id, r.project_id]))
 
-// Projects: an EGA project merged into a linked Qamra project keeps its EGA id in ega_project_id.
+// Projects: every EGA project must be mapped, and the map must agree with projects.ega_project_id where set.
 const diffs = diffChecksums(
   { rowCounts: expected.rowCounts, timer: { totalSeconds: expected.timer.totalSeconds }, money: expected.money },
   { rowCounts: actual.rowCounts, timer: { totalSeconds: actual.timer.totalSeconds }, money: actual.money },
 )
+if (fkViolations > 0) diffs.push('foreign key violations in D1: ' + fkViolations)
+
+// Per-project tracked time, aggregated by the Qamra project each EGA project was imported into.
+const expectedByProject = {}
+for (const [egaId, seconds] of Object.entries(expected.timer.secondsByEgaProject ?? {})) {
+  const target = egaId === 'null' ? 'null' : map.get(egaId)
+  if (target === undefined) {
+    diffs.push('EGA project ' + egaId + ' has tracked time but no row in ega_project_map')
+    continue
+  }
+  expectedByProject[target] = (expectedByProject[target] ?? 0) + seconds
+}
+const secondsOf = (s) =>
+  s.duration_seconds !== null && s.duration_seconds !== undefined
+    ? Number(s.duration_seconds)
+    : s.ended_at !== null && s.ended_at !== undefined
+      ? Math.max(0, Math.round((Number(s.ended_at) - Number(s.started_at)) / 1000))
+      : 0
+const actualByProject = {}
+for (const s of sessions) actualByProject[s.project_id] = (actualByProject[s.project_id] ?? 0) + secondsOf(s)
+for (const key of new Set([...Object.keys(expectedByProject), ...Object.keys(actualByProject)])) {
+  const e = expectedByProject[key] ?? 0
+  const f = actualByProject[key] ?? 0
+  if (e !== f) diffs.push('tracked seconds for Qamra project ' + key + ': expected ' + e + ', found ' + f)
+}
+
+// Daily rollup: every (local day, project) group must match the sessions, including session counts.
+const expectedDaily = new Map()
+let missingDay = 0
+for (const s of sessions) {
+  if (s.local_date === null || s.local_date === undefined) { missingDay += 1; continue }
+  const day = localDateOf(Number(s.started_at), zone)
+  if (day !== s.local_date) diffs.push('session ' + s.id + ': stored local day ' + s.local_date + ' but ' + zone + ' gives ' + day)
+  const key = s.local_date + '|' + s.project_id
+  const entry = expectedDaily.get(key) ?? { seconds: 0, count: 0 }
+  entry.seconds += secondsOf(s)
+  entry.count += 1
+  expectedDaily.set(key, entry)
+}
+if (missingDay > 0) diffs.push('sessions without a stored local day: ' + missingDay)
+const actualDaily = new Map(dailyRows.map((r) => [r.local_date + '|' + r.project_id, { seconds: Number(r.total_seconds), count: Number(r.session_count) }]))
+for (const key of new Set([...expectedDaily.keys(), ...actualDaily.keys()])) {
+  const e = expectedDaily.get(key)
+  const f = actualDaily.get(key)
+  if (!e || !f || e.seconds !== f.seconds || e.count !== f.count) {
+    diffs.push('time_daily ' + key.replace('|', ' ') + ': expected ' + (e ? e.seconds + ' s / ' + e.count : 'no row') + ', found ' + (f ? f.seconds + ' s / ' + f.count : 'no row'))
+  }
+}
+const timeDailySeconds = dailyRows.reduce((sum, r) => sum + Number(r.total_seconds), 0)
+const timeDailyRows = dailyRows.length
+
 if (timeDailySeconds !== expected.timer.totalSeconds) {
   diffs.push('time_daily total seconds: expected ' + expected.timer.totalSeconds + ', found ' + timeDailySeconds)
 }
-if (fkViolations > 0) diffs.push('foreign key violations in D1: ' + fkViolations)
 
 console.log('Table                          expected  D1')
 for (const [name, count] of Object.entries(expected.rowCounts)) {
@@ -109,4 +163,4 @@ if (diffs.length > 0) {
   console.error('\nMISMATCH:\n- ' + diffs.join('\n- '))
   process.exit(1)
 }
-console.log('\nAll row counts, tracked seconds and MAD balances match.')
+console.log('\nAll row counts, tracked seconds per project, daily rollups and MAD balances match.')

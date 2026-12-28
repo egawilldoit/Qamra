@@ -117,14 +117,16 @@ const allWork = (project: string) => (
 function MappedProject({ id }: { id: string }) {
   const query = useProject(id)
   const connections = useConnections().data?.data
-  const zone = useSettings().data?.ownerZone ?? 'UTC'
+  const settings = useSettings().data
+  const zone = settings?.ownerZone ?? 'UTC'
+  const planningZone = settings?.planningZone ?? 'UTC'
   return (
     <Loaded query={query}>
       {({ project, exact, attention, running, today, outcomes, coverage }) => (
         <>
           <PageHeader title={project.name}>{settingsLink}</PageHeader>
           <div className="mb-8">
-            <NativeProjectPanel id={id} today={localDate(Date.now(), zone)} />
+            <NativeProjectPanel id={id} today={localDate(Date.now(), planningZone)} />
           </div>
           <div className="space-y-8">
             <CoverageNote coverage={coverage} />

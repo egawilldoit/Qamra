@@ -30,7 +30,8 @@ export async function loadTarget(env: Env, id: string): Promise<TargetRow> {
      FROM items i
      JOIN connections c ON c.id = i.connection_id AND c.auth_state = 'connected'
      JOIN settings s ON s.id = 1
-     WHERE i.id = ? AND i.digest <> '' AND i.retired_at IS NULL`,
+     WHERE i.id = ? AND i.digest <> '' AND i.retired_at IS NULL
+       AND (i.connection_id <> 'ega' OR s.ega_sync_enabled = 1)`,
   )
     .bind(id)
     .first<TargetRow>()
@@ -205,6 +206,12 @@ export async function create(env: Env, body: CreateDto): Promise<Provider> {
     .first<ProjectLinkRow>()
   const action = link ? CONNECTORS[link.connection_id].create : undefined
   if (!link || !action || action.kind !== body.kind || action.identity !== link.identity_type) throw notFound()
+  if (link.connection_id === 'ega') {
+    const sync = await env.DB.prepare('SELECT ega_sync_enabled FROM settings WHERE id = 1').first<{ ega_sync_enabled: number }>()
+    if (sync?.ega_sync_enabled === 0) {
+      throw new ApiError(409, 'ega_sync_off', 'EGA House sync is off. Add the task in Qamra instead.')
+    }
+  }
   await withClient(env, link.connection_id, [action.operation], (client) =>
     action.run(client, {
       projectKey: link.native_id,

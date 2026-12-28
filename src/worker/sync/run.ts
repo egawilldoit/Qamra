@@ -46,6 +46,7 @@ async function claimScopes(db: D1Database, only?: Provider): Promise<DueScope[]>
         `UPDATE sync_scopes SET lease_token = ?1, lease_expires_at = ?2, generation = generation + 1,
            last_attempt_at = ?3
          WHERE id IN (SELECT value FROM json_each(?4)) AND lease_expires_at < ?3 AND next_attempt_at <= ?3
+           AND (connection_id <> 'ega' OR (SELECT ega_sync_enabled FROM settings WHERE id = 1) = 1)
          RETURNING *, (SELECT epoch FROM connections WHERE id = connection_id) AS epoch`,
       )
       .bind(crypto.randomUUID(), now + LIMITS.leaseMs, now, JSON.stringify(due.map((row) => row.id))),
