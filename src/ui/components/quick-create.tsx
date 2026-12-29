@@ -3,13 +3,14 @@ import { Link } from '@tanstack/react-router'
 import { Calendar, Check, ChevronDown, Flag, Inbox, Signal, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { parseMadToMinor } from '../../domain/money'
+import { MONEY_CATEGORIES, moneyCategoryLabel, parseMadToMinor } from '../../domain/money'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
 import { formatShortDate } from '../lib/format'
 import { useCreate, useProjectLinks, useSettings } from '../lib/queries'
 import { SPACE_CREATE_LABEL, type Space } from '../lib/spaces'
 import { useMoneySummary } from '../lib/money-summary'
+import { useIdempotencyKey } from '../lib/idempotency'
 import { useRequestId } from './actions'
 import { Button, Chip, Field, IconButton, Select, TextArea, TextInput } from './button'
 import { useAnnounce } from './live-region'
@@ -17,19 +18,6 @@ import { useNativeProjects } from './native'
 import { ErrorState } from './states'
 import { useWorkTaskMutation } from './work-tasks'
 
-const EXPENSE_CATEGORIES = [
-  ['groceries', 'Groceries'],
-  ['food', 'Food'],
-  ['transport', 'Transport'],
-  ['bills', 'Bills'],
-  ['health', 'Health'],
-  ['subscriptions', 'Subscriptions'],
-  ['shopping', 'Shopping'],
-  ['fun', 'Fun'],
-  ['family', 'Family'],
-  ['work', 'Work'],
-  ['other', 'Other'],
-] as const
 
 function PickerChip({
   icon,
@@ -86,7 +74,9 @@ function NewTaskForm({
   defaultPlannedForToday: boolean
   onDone: () => void
 }) {
-  const settings = useSettings().data
+  const settingsQuery = useSettings()
+  const settings = settingsQuery.data
+  const zoneReady = Boolean(settings?.planningZone)
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
   const today = localDate(Date.now(), zone)
   const tomorrow = addDays(today, 1)
@@ -95,6 +85,9 @@ function NewTaskForm({
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState(defaultProjectId ?? inbox?.id ?? '')
   const [plannedDate, setPlannedDate] = useState(defaultPlannedForToday ? today : '')
+  // Until the planning zone is known, "today" is a guess. Follow the real zone once settings load,
+  // unless the user already picked a day.
+  const plannedTouched = useRef(false)
   const [dueDate, setDueDate] = useState('')
   const [priority, setPriority] = useState<Priority>('medium')
   const [panel, setPanel] = useState<null | 'project' | 'day' | 'due' | 'priority'>(null)
@@ -107,6 +100,10 @@ function NewTaskForm({
   useEffect(() => {
     titleRef.current?.focus()
   }, [])
+
+  useEffect(() => {
+    if (zoneReady && defaultPlannedForToday && !plannedTouched.current) setPlannedDate(today)
+  }, [zoneReady, defaultPlannedForToday, today])
 
   const create = useWorkTaskMutation((body: Record<string, unknown>) =>
     api('/api/native/tasks', { method: 'POST', body }),
@@ -134,6 +131,10 @@ function NewTaskForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    if (!zoneReady) {
+      setErr('Loading your planning time zone. Try again in a moment.')
+      return
+    }
     if (!title.trim()) {
       setErr('Give the task a title.')
       titleRef.current?.focus()
@@ -280,6 +281,7 @@ function NewTaskForm({
                 type="button"
                 aria-pressed={plannedDate === value}
                 onClick={() => {
+                  plannedTouched.current = true
                   setPlannedDate(value)
                   setPanel(null)
                 }}
@@ -298,7 +300,10 @@ function NewTaskForm({
               id={ids.planned}
               type="date"
               value={plannedDate}
-              onChange={(e) => setPlannedDate(e.target.value)}
+              onChange={(e) => {
+                plannedTouched.current = true
+                setPlannedDate(e.target.value)
+              }}
             />
           </div>
         </div>
@@ -342,7 +347,7 @@ function NewTaskForm({
         <span className="text-xs text-ink-soft">Press Enter to save</span>
         <div className="flex gap-2">
           <Button type="button" variant="quiet" onClick={onDone}>Cancel</Button>
-          <Button type="submit" disabled={create.isPending}>
+          <Button type="submit" disabled={create.isPending || !zoneReady}>
             {create.isPending ? 'Creating…' : 'Add task'}
           </Button>
         </div>
@@ -353,10 +358,28 @@ function NewTaskForm({
 
 function NewExpenseForm({ onDone }: { onDone: () => void }) {
   const summary = useMoneySummary()
+  if (summary.isLoading) {
+    return <p className="text-sm text-ink-soft">Loading Money period…</p>
+  }
+  if (!summary.data?.hasPeriod) {
+    return (
+      <div className="space-y-3 text-sm text-ink-soft">
+        <p>Start a Money period first to record spending or income.</p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="quiet" onClick={onDone}>Close</Button>
+          <Link to="/money" onClick={onDone} className="inline-flex min-h-10 items-center rounded-control bg-accent px-3.5 text-sm font-medium text-accent-ink no-underline">
+            Open Money
+          </Link>
+        </div>
+      </div>
+    )
+  }
+  return <ExpenseFields periodId={summary.data.period.id} defaultDate={summary.data.selectedDate} onDone={onDone} />
+}
+
+function ExpenseFields({ periodId, defaultDate, onDone }: { periodId: string; defaultDate: string; onDone: () => void }) {
   const client = useQueryClient()
   const announce = useAnnounce()
-  const period = summary.data?.hasPeriod ? summary.data.period : null
-  const defaultDate = summary.data?.hasPeriod ? summary.data.selectedDate : localDate(Date.now(), 'Africa/Casablanca')
 
   const [kind, setKind] = useState<'expense' | 'income' | 'savings_transfer'>('expense')
   const [amount, setAmount] = useState('')
@@ -366,7 +389,7 @@ function NewExpenseForm({ onDone }: { onDone: () => void }) {
   const [itemLabel, setItemLabel] = useState('')
   const [note, setNote] = useState('')
   const [err, setErr] = useState<string | null>(null)
-  const [idemKey] = useState(() => 'ui:' + crypto.randomUUID())
+  const idem = useIdempotencyKey()
   const amountRef = useRef<HTMLInputElement>(null)
   const ids = { amount: useId(), cat: useId(), date: useId(), label: useId(), note: useId(), nw: useId() }
 
@@ -384,23 +407,6 @@ function NewExpenseForm({ onDone }: { onDone: () => void }) {
     },
   })
 
-  if (summary.isLoading) {
-    return <p className="text-sm text-ink-soft">Loading Money period…</p>
-  }
-  if (!period) {
-    return (
-      <div className="space-y-3 text-sm text-ink-soft">
-        <p>Start a Money period first to record spending or income.</p>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="quiet" onClick={onDone}>Close</Button>
-          <Link to="/money" onClick={onDone} className="inline-flex min-h-10 items-center rounded-control bg-accent px-3.5 text-sm font-medium text-accent-ink no-underline">
-            Open Money
-          </Link>
-        </div>
-      </div>
-    )
-  }
-
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const minor = parseMadToMinor(amount)
@@ -410,9 +416,8 @@ function NewExpenseForm({ onDone }: { onDone: () => void }) {
       return
     }
     setErr(null)
-    add.mutate(
-      {
-        periodId: period.id,
+    const payload = {
+        periodId,
         kind,
         amountMinor: minor,
         bookingDate: date,
@@ -420,8 +425,9 @@ function NewExpenseForm({ onDone }: { onDone: () => void }) {
         ...(kind === 'expense' && needVsWant ? { needVsWant } : {}),
         itemLabel: itemLabel.trim() || null,
         note: note.trim() || null,
-        idempotencyKey: idemKey,
-      },
+    }
+    add.mutate(
+      { ...payload, idempotencyKey: idem.keyFor(payload) },
       {
         onSuccess: () => {
           announce('Entry saved')
@@ -468,8 +474,8 @@ function NewExpenseForm({ onDone }: { onDone: () => void }) {
         <div className="grid grid-cols-2 gap-3">
           <Field label="Category" htmlFor={ids.cat}>
             <Select id={ids.cat} value={category} onChange={(e) => setCategory(e.target.value)}>
-              {EXPENSE_CATEGORIES.map(([v, l]) => (
-                <option key={v} value={v}>{l}</option>
+              {MONEY_CATEGORIES.map((c) => (
+                <option key={c} value={c}>{moneyCategoryLabel(c)}</option>
               ))}
             </Select>
           </Field>

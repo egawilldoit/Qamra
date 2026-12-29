@@ -74,14 +74,18 @@ export function TodayView() {
   const search = useAppSearch()
   const setSearch = useSetSearch()
   const settings = useSettings().data
-  const zone = settings?.planningZone ?? 'Africa/Casablanca'
-  const today = localDate(Date.now(), zone)
+  // Until settings are known, let the server pick its planning date instead of guessing a zone.
+  const serverToday = useNativeToday(undefined)
+  const today = settings ? localDate(Date.now(), settings.planningZone) : (serverToday.data?.date ?? '')
   const selectedDate = search.date ?? today
   const isActualToday = selectedDate === today
+  const requestDate = selectedDate || undefined
 
-  const nativeQuery = useNativeToday(selectedDate)
-  const egaSyncEnabled = useEgaSync().data?.egaSyncEnabled ?? false
-  const egaQuery = useToday(selectedDate)
+  const nativeQuery = useNativeToday(requestDate)
+  const syncQuery = useEgaSync()
+  const egaSyncEnabled =
+    syncQuery.data?.egaSyncEnabled ?? nativeQuery.data?.egaSyncEnabled ?? serverToday.data?.egaSyncEnabled ?? true
+  const egaQuery = useToday(requestDate)
   const moneyQuery = useMoneySummary()
   const overview = useOverview().data
 

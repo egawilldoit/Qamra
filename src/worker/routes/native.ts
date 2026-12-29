@@ -444,7 +444,7 @@ nativeRoutes.get('/native/tasks', async (c) => {
   if (q.plannedForDate) add('t.planned_for_date = ?', q.plannedForDate)
   if (q.focusPin !== undefined) add('t.focus_pin = ?', Number(q.focusPin))
   if (q.q) {
-    const like = '%' + q.q.replace(/[\%_]/g, (m) => '\\' + m) + '%'
+    const like = '%' + q.q.replace(/[\\%_]/g, (m) => '\\' + m) + '%'
     add("(t.title LIKE ? ESCAPE '\\' OR COALESCE(t.description, '') LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')", like, like, like)
   }
 

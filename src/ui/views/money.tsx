@@ -6,6 +6,7 @@ import { MONEY_CATEGORIES, formatMadMinor, moneyCategoryLabel, parseMadToMinor, 
 import { api } from '../lib/api'
 import { useMoneySummary, type MoneySummaryDto } from '../lib/money-summary'
 import { formatDateRange, formatPlanDate, formatShortDate } from '../lib/format'
+import { useIdempotencyKey } from '../lib/idempotency'
 export { useMoneySummary }
 import { useAppSearch, useSetSearch } from '../lib/search'
 import { Button, IconButton, Select, TextInput } from '../components/button'
@@ -705,7 +706,7 @@ function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defa
   const [amount, setAmount] = useState('')
   const [label, setLabel] = useState('')
   const [err, setErr] = useState<string | null>(null)
-  const [idemKey, setIdemKey] = useState(() => 'ui:' + crypto.randomUUID())
+  const idem = useIdempotencyKey()
   const announce = useAnnounce()
   const amountId = useId()
   const add = useMoneyMutation((body: Record<string, unknown>) =>
@@ -719,8 +720,7 @@ function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defa
       return
     }
     setErr(null)
-    add.mutate(
-      {
+    const payload = {
         periodId,
         kind: 'expense',
         amountMinor: minor,
@@ -728,14 +728,15 @@ function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defa
         category: null,
         itemLabel: label.trim() || null,
         note: null,
-        idempotencyKey: idemKey,
-      },
+    }
+    add.mutate(
+      { ...payload, idempotencyKey: idem.keyFor(payload) },
       {
         onSuccess: () => {
           announce('Expense saved')
           setAmount('')
           setLabel('')
-          setIdemKey('ui:' + crypto.randomUUID())
+          idem.reset()
         },
         onError: (error) => setErr(error instanceof Error ? error.message : 'Could not save entry.'),
       },

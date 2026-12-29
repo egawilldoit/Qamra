@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { type FormEvent, useId, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
 import { useSettings } from '../lib/queries'
@@ -185,16 +185,22 @@ export function WorkTaskRow({
   const subtasks = task.subtasks ?? []
   const subtasksDone = subtasks.filter((s) => s.completed).length
 
+  const [rowErr, setRowErr] = useState<string | null>(null)
+
   const toggleDone = () => {
     const next: NativeTaskStatus = done ? 'todo' : 'done'
+    setRowErr(null)
     update.mutate(
       { status: next },
-      { onSuccess: () => announce(done ? 'Task reopened' : 'Task completed') },
+      {
+        onSuccess: () => announce(done ? 'Task reopened' : 'Task completed'),
+        onError: (error) => setRowErr(messageOf(error, done ? 'The task was not reopened.' : 'The task was not completed.')),
+      },
     )
   }
 
   return (
-    <li className="group flex items-start gap-3 rounded-control px-2.5 py-2 transition-colors duration-150 hover:bg-surface/90 focus-within:bg-surface/90 min-[760px]:items-center">
+    <li className="group flex flex-wrap items-start gap-3 rounded-control px-2.5 py-2 transition-colors duration-150 hover:bg-surface/90 focus-within:bg-surface/90 min-[760px]:items-center">
       <button
         type="button"
         onClick={toggleDone}
@@ -291,6 +297,9 @@ export function WorkTaskRow({
           <TaskTimerButton taskId={task.id} taskTitle={task.title} />
         </div>
       ) : null}
+      {rowErr ? (
+        <p role="alert" className="basis-full pl-8 text-xs text-danger">{rowErr}</p>
+      ) : null}
     </li>
   )
 }
@@ -309,11 +318,74 @@ export function TaskDetailDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]" />
         <Dialog.Content className="dialog-in fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-line bg-surface text-ink shadow-overlay focus:outline-none">
-          {task ? <TaskDetailBody key={task.id + ':' + task.revision} task={task} onClose={() => onOpenChange(false)} /> : null}
+          {task ? <LiveTaskDetail key={task.id} initial={task} onClose={() => onOpenChange(false)} /> : null}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   )
+}
+
+/**
+ * Reads the task by id so the drawer follows checklist, timer and other changes
+ * made while it is open. The snapshot the list passed in is only the first paint.
+ */
+function LiveTaskDetail({ initial, onClose }: { initial: NativeTask; onClose: () => void }) {
+  const live = useQuery({
+    queryKey: ['native', 'tasks', 'detail', initial.id] as const,
+    queryFn: ({ signal }) => api<NativeTask>('/api/native/tasks/' + enc(initial.id), { signal }),
+  })
+  const task = live.data ?? initial
+  if (live.isError && !live.data) {
+    return (
+      <>
+        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <Dialog.Title className="text-sm font-semibold text-ink">Task details</Dialog.Title>
+          <Dialog.Close asChild>
+            <IconButton label="Close task details">
+              <X aria-hidden="true" className="size-4" />
+            </IconButton>
+          </Dialog.Close>
+        </div>
+        <p role="alert" className="px-4 py-4 text-sm text-warn">
+          This task could not be loaded.{' '}
+          <Button variant="quiet" size="sm" onClick={() => void live.refetch()}>Try again</Button>
+        </p>
+      </>
+    )
+  }
+  return <TaskDetailBody task={task} onClose={onClose} />
+}
+
+type TaskForm = {
+  title: string
+  description: string
+  status: NativeTaskStatus
+  priority: NativeTask['priority']
+  projectId: string
+  plannedForDate: string
+  dueDate: string
+  estimate: string
+  focusPin: boolean
+  blockedReason: string
+}
+
+function messageOf(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
+function formOf(task: NativeTask): TaskForm {
+  return {
+    title: task.title,
+    description: task.description ?? '',
+    status: task.status,
+    priority: task.priority,
+    projectId: task.projectId,
+    plannedForDate: task.plannedForDate ?? '',
+    dueDate: task.dueDate ?? '',
+    estimate: task.estimateMinutes ? String(task.estimateMinutes) : '',
+    focusPin: task.focusPin,
+    blockedReason: task.blockedReason ?? '',
+  }
 }
 
 function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => void }) {
@@ -324,19 +396,41 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
   const projects = useNativeProjects().data?.data ?? []
   const announce = useAnnounce()
 
-  const [title, setTitle] = useState(task.title)
-  const [description, setDescription] = useState(task.description ?? '')
-  const [status, setStatus] = useState<NativeTaskStatus>(task.status)
-  const [priority, setPriority] = useState(task.priority)
-  const [projectId, setProjectId] = useState(task.projectId)
-  const [plannedForDate, setPlannedForDate] = useState(task.plannedForDate ?? '')
-  const [dueDate, setDueDate] = useState(task.dueDate ?? '')
-  const [estimate, setEstimate] = useState(task.estimateMinutes ? String(task.estimateMinutes) : '')
-  const [focusPin, setFocusPin] = useState(task.focusPin)
-  const [blockedReason, setBlockedReason] = useState(task.blockedReason ?? '')
+  const [form, setForm] = useState<TaskForm>(() => formOf(task))
+  const { title, description, status, priority, projectId, plannedForDate, dueDate, estimate, focusPin, blockedReason } = form
+  const setField = <K extends keyof TaskForm>(key: K, value: TaskForm[K]) => setForm((f) => ({ ...f, [key]: value }))
+  const setTitle = (v: string) => setField('title', v)
+  const setDescription = (v: string) => setField('description', v)
+  const setStatus = (v: NativeTaskStatus) => setField('status', v)
+  const setPriority = (v: NativeTask['priority']) => setField('priority', v)
+  const setProjectId = (v: string) => setField('projectId', v)
+  const setPlannedForDate = (v: string) => setField('plannedForDate', v)
+  const setDueDate = (v: string) => setField('dueDate', v)
+  const setEstimate = (v: string) => setField('estimate', v)
+  const setFocusPin = (v: boolean) => setField('focusPin', v)
+  const setBlockedReason = (v: string) => setField('blockedReason', v)
+
+  // When fresh task data arrives, adopt it only for fields the user has not edited.
+  const baseline = useRef<TaskForm>(formOf(task))
+  const seenRevision = useRef(task.revision)
+  useEffect(() => {
+    if (task.revision === seenRevision.current) return
+    const next = formOf(task)
+    const previous = baseline.current
+    seenRevision.current = task.revision
+    baseline.current = next
+    setForm((current) => {
+      const merged = { ...current }
+      for (const key of Object.keys(next) as (keyof TaskForm)[]) {
+        if (current[key] === previous[key]) (merged as Record<string, unknown>)[key] = next[key]
+      }
+      return merged
+    })
+  }, [task])
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [checklistErr, setChecklistErr] = useState<string | null>(null)
 
   const ids = {
     title: useId(),
@@ -364,6 +458,17 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
   const delSub = useWorkTaskMutation((s: NativeSubtask) =>
     api('/api/native/subtasks/' + enc(s.id), { method: 'DELETE' }),
   )
+
+  const addChecklistItem = () => {
+    const text = subtaskTitle.trim()
+    if (!text || addSub.isPending) return
+    setChecklistErr(null)
+    addSub.mutate(text, {
+      // Keep anything typed after this request started.
+      onSuccess: () => setSubtaskTitle((current) => (current.trim() === text ? '' : current)),
+      onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not added.')),
+    })
+  }
 
   const save = (event: FormEvent) => {
     event.preventDefault()
@@ -498,19 +603,29 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
             <ul className="space-y-1">
               {(task.subtasks ?? []).map((s) => (
                 <li key={s.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={s.completed}
-                    onChange={() => toggleSub.mutate(s)}
-                    className="size-4 accent-accent"
-                  />
-                  <span className={'min-w-0 flex-1 truncate ' + (s.completed ? 'text-ink-soft line-through' : 'text-ink')}>
-                    {s.title}
-                  </span>
+                  <label className="flex min-w-0 flex-1 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={s.completed}
+                      disabled={toggleSub.isPending}
+                      onChange={() => {
+                        setChecklistErr(null)
+                        toggleSub.mutate(s, { onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not updated.')) })
+                      }}
+                      className="size-4 accent-accent"
+                    />
+                    <span className={'min-w-0 flex-1 truncate ' + (s.completed ? 'text-ink-soft line-through' : 'text-ink')}>
+                      {s.title}
+                    </span>
+                  </label>
                   <button
                     type="button"
                     aria-label={'Remove subtask ' + s.title}
-                    onClick={() => delSub.mutate(s)}
+                    disabled={delSub.isPending}
+                    onClick={() => {
+                      setChecklistErr(null)
+                      delSub.mutate(s, { onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not removed.')) })
+                    }}
                     className="rounded-chip p-1 text-ink-soft hover:bg-bubble hover:text-danger"
                   >
                     <X aria-hidden="true" className="size-3.5" />
@@ -525,12 +640,11 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               value={subtaskTitle}
               onChange={(e) => setSubtaskTitle(e.target.value)}
               placeholder="Add checklist item…"
+              disabled={addSub.isPending}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault()
-                  const t = subtaskTitle.trim()
-                  if (!t) return
-                  addSub.mutate(t, { onSuccess: () => setSubtaskTitle('') })
+                  addChecklistItem()
                 }
               }}
             />
@@ -539,15 +653,12 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               size="sm"
               variant="quiet"
               disabled={!subtaskTitle.trim() || addSub.isPending}
-              onClick={() => {
-                const t = subtaskTitle.trim()
-                if (!t) return
-                addSub.mutate(t, { onSuccess: () => setSubtaskTitle('') })
-              }}
+              onClick={addChecklistItem}
             >
               Add
             </Button>
           </div>
+          {checklistErr ? <p role="alert" className="text-sm text-danger">{checklistErr}</p> : null}
         </div>
 
         {err ? <p role="alert" className="text-sm text-danger">{err}</p> : null}
@@ -566,6 +677,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
                       announce('Task deleted')
                       onClose()
                     },
+                    onError: (error) => setErr(messageOf(error, 'The task was not deleted.')),
                   })
                 }
               >

@@ -30,7 +30,7 @@ import type { ItemDto } from '../../shared/api'
 import { useBotBusy } from '../lib/bot-chat'
 import { storeFlag, storedFlag } from '../lib/flags'
 import { formatElapsed, useNow } from '../lib/format'
-import { useBots, useItems, useOverview, useUnread } from '../lib/queries'
+import { useBots, useItems, useOverview, useProjects, useUnread } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
 import { SPACE_HOME, type MoneySection, type Space } from '../lib/spaces'
 import { useMoneySummary } from '../lib/money-summary'
@@ -160,7 +160,7 @@ export function SpaceRail({
               {badge && badge > 0 ? (
                 <span
                   aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 flex min-w-[17px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-[17px] tabular-nums text-rail"
+                  className="absolute -top-0.5 -right-0.5 flex min-w-[17px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-[17px] tabular-nums text-ground dark:text-rail"
                 >
                   {badge > 99 ? '99+' : badge}
                 </span>
@@ -222,6 +222,10 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const search = useAppSearch()
   const counts = useNativeTaskCounts().data
   const projects = useNativeProjects().data?.data ?? []
+  const unmapped = useProjects().data?.unmapped
+  const hasUnmapped = Boolean(
+    unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
+  )
   const [filter, setFilter] = useState('')
 
   const activeProjects = useMemo(() => {
@@ -294,7 +298,7 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
           icon={CircleCheck}
           iconClass="text-ok"
           count={counts?.done}
-          active={pathname === '/done' || pathname === '/completed'}
+          active={pathname === '/done'}
           onNavigate={onNavigate}
         />
       </div>
@@ -365,6 +369,20 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
           {activeProjects.length === 0 ? (
             <li className="px-2.5 py-2 text-xs text-ink-soft">
               {filter.trim() ? 'No matching projects.' : 'No active projects yet.'}
+            </li>
+          ) : null}
+          {hasUnmapped && !filter.trim() ? (
+            <li>
+              <Link
+                to="/projects/$id"
+                params={{ id: 'unmapped' }}
+                onClick={onNavigate}
+                aria-current={pathname === '/projects/unmapped' ? 'page' : undefined}
+                className={ROW + ' ' + rowTone(pathname === '/projects/unmapped') + ' gap-2.5 px-2.5'}
+              >
+                <FolderKanban aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" strokeWidth={1.8} />
+                <span className="min-w-0 flex-1 truncate">Unmapped</span>
+              </Link>
             </li>
           ) : null}
           {activeProjects.length > MAX_SIDEBAR_PROJECTS ? (
@@ -640,6 +658,13 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
           label="All bots & jobs"
           icon={Bot}
           active={pathname === '/bots'}
+          onNavigate={onNavigate}
+        />
+        <SpaceNavRow
+          to="/completed"
+          label="Completed runs"
+          icon={CircleCheck}
+          active={pathname === '/completed'}
           onNavigate={onNavigate}
         />
       </div>

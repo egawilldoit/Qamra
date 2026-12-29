@@ -176,3 +176,28 @@ test('native task views, search, pagination, and counts work cleanly', async (t)
   assert.equal(page3.body.hasMore, false)
   assert.equal(page3.body.nextOffset, null)
 })
+
+test('/completed belongs to Agents and keeps its own title', () => {
+  assert.equal(spaceForRoute('/completed'), 'agents')
+  assert.equal(routeTitle('/completed'), 'Completed')
+  assert.equal(spaceForRoute('/done'), 'work')
+  assert.equal(routeTitle('/done'), 'Done')
+})
+
+test('task search matches a literal backslash', async () => {
+  const { call } = setup()
+  const slash = await call('POST', '/api/native/tasks', { title: 'Fix path\\file lookup' })
+  assert.equal(slash.status, 201)
+  const other = await call('POST', '/api/native/tasks', { title: 'Fix pathXfile lookup' })
+  assert.equal(other.status, 201)
+
+  const found = await call('GET', '/api/native/tasks?view=all_open&q=' + encodeURIComponent('path\\file'))
+  assert.equal(found.status, 200)
+  assert.equal(found.body.total, 1)
+  assert.equal(found.body.data[0].title, 'Fix path\\file lookup')
+
+  const percent = await call('POST', '/api/native/tasks', { title: 'Reach 100% coverage' })
+  assert.equal(percent.status, 201)
+  const pct = await call('GET', '/api/native/tasks?view=all_open&q=' + encodeURIComponent('100%'))
+  assert.equal(pct.body.total, 1)
+})

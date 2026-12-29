@@ -36,6 +36,7 @@ const PAGES: Hit[] = [
   { key: '/running', label: 'Working', what: 'Agents', to: '/running' },
   { key: '/pinned', label: 'Pinned', what: 'Agents', to: '/pinned' },
   { key: '/bots', label: 'Bots & jobs', what: 'Agents', to: '/bots' },
+  { key: '/completed', label: 'Completed runs', what: 'Agents', to: '/completed' },
   { key: '/activity', label: 'Activity', what: 'System', to: '/activity' },
   { key: '/settings', label: 'Settings', what: 'System', to: '/settings' },
   { key: '/settings/connections', label: 'Connections', what: 'System', to: '/settings/connections' },
@@ -50,7 +51,12 @@ function Finder({ onDone, onQuickCreate }: { onDone: () => void; onQuickCreate?:
   const [text, setText] = useState('')
   const [at, setAt] = useState(0)
   const nativeProjects = useNativeProjects().data?.data ?? []
-  const cachedProjects = useProjects().data?.data ?? []
+  const projectsQuery = useProjects().data
+  const cachedProjects = projectsQuery?.data ?? []
+  const unmapped = projectsQuery?.unmapped
+  const hasUnmapped = Boolean(
+    unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
+  )
   const work = useItems({ view: 'all', limit: 100 })
   const { hasNextPage, isFetchingNextPage, fetchNextPage, data } = work
   const pages = data?.pages.length ?? 0
@@ -91,6 +97,9 @@ function Finder({ onDone, onQuickCreate }: { onDone: () => void; onQuickCreate?:
       to: '/projects/$id',
       id: project.id,
     })),
+    ...(hasUnmapped
+      ? [{ key: 'proj:unmapped', label: 'Unmapped', what: 'Project', to: '/projects/$id', id: 'unmapped' } satisfies Hit]
+      : []),
     ...(data?.pages.flatMap((page) => page.data) ?? []).map((item) => ({
       key: 'item:' + item.id,
       label: item.title,
@@ -104,6 +113,11 @@ function Finder({ onDone, onQuickCreate }: { onDone: () => void; onQuickCreate?:
     .filter(({ label, what }) => words.every((word) => (label + ' ' + what).toLowerCase().includes(word)))
     .slice(0, MAX_HITS)
   const current = Math.min(at, Math.max(hits.length - 1, 0))
+
+  // Keep the keyboard selection visible while focus stays in the input.
+  useEffect(() => {
+    document.getElementById(id + '-' + current)?.scrollIntoView({ block: 'nearest' })
+  }, [current, id, hits.length])
 
   const go = (hit: Hit) => {
     if (hit.action) {
@@ -125,7 +139,7 @@ function Finder({ onDone, onQuickCreate }: { onDone: () => void; onQuickCreate?:
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       setAt((i) => Math.max(i - 1, 0))
-    } else if (event.key === 'Enter' && hits[current]) {
+    } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && hits[current]) {
       event.preventDefault()
       go(hits[current])
     }

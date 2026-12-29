@@ -166,21 +166,47 @@ export function Shell({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
 
-  const theme: 'light' | 'dark' =
-    settings?.theme === 'light' || settings?.theme === 'dark'
-      ? settings.theme
-      : typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light'
-        ? 'light'
-        : 'dark'
+  // The theme actually on screen. It leads the saved setting while a save is in
+  // flight, and goes back to the saved setting if the save fails.
+  const [shownTheme, setShownTheme] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
+  )
+  const theme = shownTheme
 
   const toggleTheme = () => {
+    const previous = theme
     const next = theme === 'dark' ? 'light' : 'dark'
     applyThemePreference(next)
+    setShownTheme(next)
     if (settings) {
-      updateSettings.mutate({ theme: next, revision: settings.revision })
+      updateSettings.mutate(
+        { theme: next, revision: settings.revision },
+        {
+          onError: () => {
+            applyThemePreference(previous)
+            setShownTheme(previous)
+            announce('The theme was not saved.')
+          },
+        },
+      )
     }
     announce(next === 'dark' ? 'Dark theme' : 'Light theme')
   }
+
+  // A new deployment starts in UTC, which shifts "today" and "overdue". The browser
+  // knows better, once. After that the choice in Settings stands.
+  const { mutate: saveSettings } = updateSettings
+  useEffect(() => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (!settings || settings.ownerZone !== 'UTC' || settings.planningZone !== 'UTC' || !zone || zone === 'UTC') return
+    try {
+      if (window.localStorage.getItem('qamra-zone')) return
+      window.localStorage.setItem('qamra-zone', zone)
+    } catch {
+      return
+    }
+    saveSettings({ ownerZone: zone, planningZone: zone, revision: settings.revision })
+  }, [settings, saveSettings])
 
   const toggleSidebar = () => {
     const next = !sidebarOpen
@@ -189,13 +215,28 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    if (settings) applyThemePreference(settings.theme)
+    if (!settings) return
+    applyThemePreference(settings.theme)
+    const applied = document.documentElement.getAttribute('data-theme')
+    if (applied === 'light' || applied === 'dark') setShownTheme(applied)
   }, [settings?.theme])
 
   const needsMe = overview.data?.attention.count.value ?? 0
+
+  // Announce changes to the Needs me count, as the previous shell did.
+  const previousCountRef = useRef<number | null>(null)
+  const attentionValue = overview.data ? needsMe : null
   useEffect(() => {
-    syncAppBadge(needsMe)
-  }, [needsMe])
+    if (attentionValue === null) return
+    if (previousCountRef.current !== null && previousCountRef.current !== attentionValue) {
+      announce('Needs me: ' + attentionValue)
+    }
+    previousCountRef.current = attentionValue
+  }, [attentionValue, announce])
+
+  useEffect(() => {
+    syncAppBadge(expired ? 0 : needsMe)
+  }, [needsMe, expired])
 
   // Close mobile drawers on navigation
   useEffect(() => {
@@ -410,7 +451,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 {badge && badge > 0 ? (
                   <span
                     aria-hidden="true"
-                    className="absolute -top-1 -right-2 flex min-w-[16px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-4 tabular-nums text-rail"
+                    className="absolute -top-1 -right-2 flex min-w-[16px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-4 tabular-nums text-ground dark:text-rail"
                   >
                     {badge > 99 ? '99+' : badge}
                   </span>

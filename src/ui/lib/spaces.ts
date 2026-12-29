@@ -30,6 +30,7 @@ export function spaceForRoute(pathname: string, tab?: string): Space | null {
     pathname === '/running' ||
     pathname === '/pinned' ||
     pathname === '/bots' ||
+    pathname === '/completed' ||
     pathname.startsWith('/items/')
   ) {
     return 'agents'
@@ -42,7 +43,6 @@ export function spaceForRoute(pathname: string, tab?: string): Space | null {
     pathname === '/anytime' ||
     pathname === '/blocked' ||
     pathname === '/done' ||
-    pathname === '/completed' ||
     pathname === '/projects' ||
     pathname.startsWith('/projects/')
   ) {
@@ -59,7 +59,7 @@ const TITLES: Record<string, string> = {
   '/anytime': 'Anytime',
   '/blocked': 'Blocked',
   '/done': 'Done',
-  '/completed': 'Done',
+  '/completed': 'Completed',
   '/projects': 'Projects',
   '/money': 'Overview',
   '/analytics': 'Analytics',

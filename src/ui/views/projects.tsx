@@ -156,6 +156,10 @@ export function ProjectsView() {
     })
   }, [unifiedAll, searchText, statusFilter])
 
+  const unmapped = query.data?.unmapped
+  const hasUnmapped = Boolean(
+    unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
+  )
   const shown = filtered.slice(0, visibleCount)
   const hasMore = filtered.length > visibleCount
 
@@ -179,6 +183,7 @@ export function ProjectsView() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Project name…"
+            disabled={create.isPending}
             autoFocus
             className="min-w-[12rem] flex-1"
           />
@@ -235,7 +240,8 @@ export function ProjectsView() {
           <span>Could not load projects.</span>
           <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
         </div>
-      ) : nativeQuery.isLoading && query.isLoading ? (
+      ) : null}
+      {nativeQuery.isError && filtered.length === 0 ? null : nativeQuery.isLoading && query.isLoading ? (
         <div className="space-y-2 py-2">
           {[0, 1, 2, 3, 4].map((i) => (
             <div key={i} className="h-14 animate-pulse rounded-control bg-surface/70" />
@@ -264,7 +270,33 @@ export function ProjectsView() {
           ) : null}
         </div>
       )}
+      {hasUnmapped && !searchText.trim() && !(nativeQuery.isError && filtered.length === 0) ? (
+        <ul className="divide-y divide-line/60">
+          <UnmappedRow unmapped={unmapped!} />
+        </ul>
+      ) : null}
     </div>
+  )
+}
+
+function UnmappedRow({ unmapped }: { unmapped: { units: Partial<Record<string, number>>; attention: number; running: number } }) {
+  const work = formatUnits(unmapped.units as Parameters<typeof formatUnits>[0])
+  return (
+    <li>
+      <Link
+        to="/projects/$id"
+        params={{ id: 'unmapped' }}
+        className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-control px-3 py-2.5 text-ink no-underline transition-colors duration-150 hover:bg-surface/90"
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <FolderKanban aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.8} />
+          <span className="min-w-0">
+            <span className="block truncate font-medium text-ink">Unmapped</span>
+            <span className="block text-xs text-ink-soft">Activity that is not linked to a project{work ? ' · ' + work : ''}</span>
+          </span>
+        </span>
+      </Link>
+    </li>
   )
 }
 
