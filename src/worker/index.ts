@@ -5,7 +5,9 @@ import { completeCallback, connectError } from './connections'
 import type { Env } from './env'
 import { ApiError, notFound } from './errors'
 import { type AppEnv, readProvider } from './routes/input'
+import { moneyRoutes } from './routes/money'
 import { nativeRoutes } from './routes/native'
+import { timerRoutes } from './routes/timer'
 import { readRoutes } from './routes/read'
 import { writeRoutes } from './routes/write'
 import { cleanup } from './sync/cleanup'
@@ -97,6 +99,8 @@ app.get('/api/oauth/:provider/callback', async (c) => {
 app.route('/api', readRoutes)
 app.route('/api', writeRoutes)
 app.route('/api', nativeRoutes)
+app.route('/api', timerRoutes)
+app.route('/api', moneyRoutes)
 app.all('/api/*', () => {
   throw notFound()
 })

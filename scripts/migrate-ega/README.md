@@ -140,3 +140,34 @@ node --import ./test/resolve.mjs --test test/migrate-ega.test.ts test/native-api
 
 Keep `ega-export.json`, `import.sql` and `checksums.json` out of git: they contain
 your data.
+
+## Pre-import project & safety report
+
+Before converting or loading the final import, run the pre-import report against your
+target D1 database to inspect which EGA projects will merge via `project_links`, which
+will be created new (by status), and any possible name duplicates of existing Qamra projects:
+
+```sh
+node scripts/migrate-ega/pre-import-report.mjs ega-export.json --remote --config wrangler.local.jsonc
+```
+
+## Open-timer and post-cutover guards
+
+- **Open timer:** `convert-to-d1.mjs` refuses by default when `task_sessions` contains a
+  running timer (`ended_at IS NULL`). Stop any active timer in EGA House before the final
+  export. For a non-final dry run while EGA House is still in use, pass `--allow-open-timer`.
+- **Post-native-write guard:** `import.sql` checks at startup that D1 does not already hold
+  native-created `task_sessions` or `personal_expenses` rows outside the match file. If you
+  have already started using Qamra's native timer or Money, `import.sql` aborts immediately
+  so it cannot corrupt live data.
+
+## Restoring a `wrangler d1 export` backup
+
+`wrangler d1 export` emits `CREATE TABLE` statements alphabetically with `INSERT`s interleaved,
+which fails with `no such table` when loaded directly into an empty SQLite or local D1 database.
+Use the restore helper to reorder tables before inserts:
+
+```sh
+node scripts/migrate-ega/restore-d1-backup.mjs qamra-before-import.sql --out qamra-restorable.sql
+npx wrangler d1 execute qamra --local --config wrangler.local.jsonc --file qamra-restorable.sql
+```

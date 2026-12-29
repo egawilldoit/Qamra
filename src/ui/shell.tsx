@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
-import { Bot, House, Inbox, Menu, PanelLeftClose, PanelLeftOpen, Timer, X } from 'lucide-react'
+import { Bot, CalendarClock, House, Inbox, Menu, PanelLeftClose, PanelLeftOpen, Timer, Wallet, X } from 'lucide-react'
 import type { ConnectionDto, TimerDto } from '../shared/api'
 import { localDate } from '../domain/time'
 import {
@@ -29,6 +29,8 @@ import { Sidebar } from './components/sidebar'
 import { storeFlag, storedFlag } from './lib/flags'
 import { useWideLayout } from './detail-panel'
 import { CreateButton } from './components/create'
+import { useEgaSync } from './components/native'
+import { NativeTimerMark, useNativeTimer } from './components/timer'
 import { Announcer, useAnnounce } from './components/live-region'
 import { syncAppBadge } from './lib/pwa'
 
@@ -38,6 +40,8 @@ function cx(...values: Array<string | false | null | undefined>): string {
 
 const TABS = [
   { to: '/', label: 'Overview', icon: House },
+  { to: '/today', label: 'Today', icon: CalendarClock },
+  { to: '/money', label: 'Money', icon: Wallet },
   { to: '/needs-me', label: 'Needs me', icon: Inbox },
   { to: '/bots', label: 'Bots', icon: Bot },
 ] as const
@@ -127,6 +131,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const reachable = useRevisionSync()
   const overview = useOverview()
   const connectionsQuery = useConnections()
+  const nativeTimer = useNativeTimer().data?.running ?? null
+  const egaSyncEnabled = useEgaSync().data?.egaSyncEnabled ?? true
   const settings = useSettings()
   const now = useNow()
   const announce = useAnnounce()
@@ -253,10 +259,16 @@ export function Shell({ children }: { children: ReactNode }) {
                   {dateText}
                 </span>
               ) : null}
-              {timer ? <TimerMark timer={timer} /> : null}
+              {nativeTimer ? (
+                <NativeTimerMark session={nativeTimer} />
+              ) : egaSyncEnabled && timer ? (
+                <TimerMark timer={timer} />
+              ) : null}
             </div>
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-0">
-              {connections.map((connection) => (
+              {connections
+                .filter((connection) => connection.id !== 'ega' || egaSyncEnabled)
+                .map((connection) => (
                 <SourceFreshness key={connection.id} connection={connection} />
               ))}
               <CreateButton />
@@ -283,7 +295,7 @@ export function Shell({ children }: { children: ReactNode }) {
         aria-label="Quick"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-rail-ink/15 bg-rail pb-safe text-rail-ink min-[760px]:hidden"
       >
-        <ul className="grid grid-cols-4">
+        <ul className="grid grid-cols-6">
           {TABS.map(({ to, label, icon: Icon }) => {
             const active = to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)
             const count = to === '/needs-me' ? countText : null

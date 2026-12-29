@@ -210,3 +210,111 @@ test('verifier checks per-project time and each daily rollup group', () => {
   assert.equal(badDay.status, 1)
   assert.match(badDay.stderr, /time_daily/)
 })
+
+import { reorderD1Export } from '../scripts/migrate-ega/restore-d1-backup.mjs'
+import { buildPreImportReport } from '../scripts/migrate-ega/pre-import-report.mjs'
+
+test('restore-d1-backup reorders wrangler d1 export dumps so empty SQLite loads cleanly', () => {
+  const rawDump = [
+    'PRAGMA defer_foreign_keys=TRUE;',
+    'CREATE TABLE events (id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id));',
+    "INSERT INTO events VALUES ('e1', 'p1');",
+    'CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL);',
+    "INSERT INTO projects VALUES ('p1', 'Alpha');",
+    'CREATE INDEX idx_events_project ON events (project_id);',
+  ].join('\n')
+
+  // Raw dump fails because INSERT into events references projects before CREATE TABLE projects.
+  const rawDb = new DatabaseSync(':memory:')
+  rawDb.exec('PRAGMA foreign_keys = ON')
+  assert.throws(() => rawDb.exec(rawDump))
+  rawDb.close()
+
+  // Reordered dump loads cleanly with 0 FK violations.
+  const fixedDb = new DatabaseSync(':memory:')
+  fixedDb.exec(reorderD1Export(rawDump))
+  assert.equal(Number(fixedDb.prepare('SELECT COUNT(*) AS n FROM pragma_foreign_key_check').get().n), 0)
+  assert.equal(Number(fixedDb.prepare('SELECT COUNT(*) AS n FROM events').get().n), 1)
+  fixedDb.close()
+})
+
+test('converter refuses open timers unless allowOpenTimer is set, and import.sql refuses post-native writes', () => {
+  const openFix = fixture()
+  openFix.tables.task_sessions.push({
+    id: '00000000-0000-4000-8000-000000000099',
+    task_id: ID.taskA,
+    work_block_id: null,
+    started_at: '2026-12-28 17:00:00+00',
+    ended_at: null,
+    duration_seconds: null,
+    handoff_note: null,
+    actor_kind: 'owner',
+    actor_label: null,
+    created_at: '2026-12-28 17:00:00+00',
+    updated_at: '2026-12-28 17:00:00+00',
+  })
+  assert.throws(() => convert(openFix), /timer is still running/)
+  assert.doesNotThrow(() => convert(openFix, { allowOpenTimer: true }))
+
+  // Post-native-write guard: after a native session is added in D1, re-running import.sql aborts.
+  const db = migratedDb()
+  withLinkedQamraProject(db)
+  const { sql } = convert(fixture())
+  db.exec(sql)
+  db.exec(
+    "INSERT INTO task_sessions (id, task_id, started_at, ended_at, duration_seconds, actor_kind, local_date, created_at, updated_at)" +
+      " VALUES ('ts_native_1', '" + ID.taskA + "', 1798500000000, 1798500600000, 600, 'owner', '2026-12-29', 1, 1)",
+  )
+  assert.throws(() => db.exec(sql), /CHECK constraint failed/)
+})
+
+test('pre-import report flags merged projects, new project statuses, duplicates and warnings', () => {
+  const report = buildPreImportReport(fixture(), {
+    projects: [
+      { id: ID.qamraLinked, name: 'Qamra app', archived: 0, is_inbox: 0 },
+      { id: 'p_old_site_dup', name: 'old-site', archived: 0, is_inbox: 0 },
+      { id: 'p_inbox', name: 'Inbox', archived: 0, is_inbox: 1 },
+    ],
+    links: [
+      { connection_id: 'ega', identity_type: 'ega_project', native_id: ID.projectA, project_id: ID.qamraLinked },
+    ],
+    projectMap: [],
+    nativeSessionCount: 0,
+    nativeExpenseCount: 0,
+  })
+  assert.equal(report.merged.length, 1)
+  assert.equal(report.created.length, 1)
+  assert.equal(report.byStatus.archived, 1)
+  assert.equal(report.duplicates.length, 1)
+  assert.equal(report.duplicates[0].egaName, 'Old site')
+  assert.equal(report.duplicates[0].candidates[0].id, 'p_old_site_dup')
+})
+
+test('import loads overlapping historical EGA sessions, while native writes still reject overlaps', () => {
+  const db = migratedDb()
+  withLinkedQamraProject(db)
+  const file = fixture()
+  const base = file.tables.task_sessions[3]
+  // Two historical sessions that overlap, as the real EGA House history may contain.
+  file.tables.task_sessions.push(
+    { ...base, id: '00000000-0000-4000-8000-000000000094', started_at: '2026-11-10 10:05:00+00', ended_at: '2026-11-10 10:30:00+00', duration_seconds: 1500 },
+  )
+  const { sql } = convert(file)
+  db.exec(sql)
+  db.exec(sql) // replay stays safe
+  assert.equal(count(db, "task_sessions WHERE id IN ('00000000-0000-4000-8000-000000000093', '00000000-0000-4000-8000-000000000094')"), 2)
+
+  const taskId = db.prepare('SELECT task_id FROM task_sessions WHERE id = ?').get('00000000-0000-4000-8000-000000000093').task_id
+  const start = Date.parse('2026-11-10T10:02:00Z')
+  const insertNative = (id, s, e) =>
+    db.prepare('INSERT INTO task_sessions (id, task_id, started_at, ended_at, duration_seconds, actor_kind, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
+      .run(id, taskId, s, e, Math.round((e - s) / 1000), 'owner', s, e)
+  // A native session overlapping the imported history is rejected.
+  assert.throws(() => insertNative('ts_overlap', start, start + 60_000), /timer_overlap/)
+  // A native session in a free slot is accepted, and a second native overlap is rejected.
+  const free = Date.parse('2026-11-12T10:00:00Z')
+  insertNative('ts_free', free, free + 600_000)
+  assert.throws(() => insertNative('ts_free2', free + 300_000, free + 900_000), /timer_overlap/)
+  // Moving a native session into an overlap is rejected too.
+  assert.throws(() => db.prepare('UPDATE task_sessions SET started_at = ?, ended_at = ? WHERE id = ?').run(start, start + 60_000, 'ts_free'), /timer_overlap/)
+})

@@ -146,8 +146,10 @@ export const task_sessions = sqliteTable(
     handoff_note: text(),
     actor_kind: text().notNull().default('unknown'),
     actor_label: text(),
-    /** Local day in the planning zone at import. */
+    /** Local day in the planning zone. */
     local_date: text(),
+    idempotency_key: text(),
+    revision: integer().notNull().default(1),
     created_at: integer().notNull(),
     updated_at: integer().notNull(),
   },
