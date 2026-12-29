@@ -16,7 +16,7 @@ import {
   defaultMoneyRolloverRange,
   isMoneyCategory,
 } from '../../domain/money'
-import { addDays, daysBetween, localDate } from '../../domain/time'
+import { addDays, daysBetween, isPlanDate, localDate } from '../../domain/time'
 import { ApiError, conflict, invalid, notFound } from '../errors'
 import { type AppEnv, planDate, readBody, readId } from './input'
 
@@ -239,6 +239,135 @@ const templateDto = (r: TemplateRow) => ({
   version: r.version,
 })
 
+
+/**
+ * Aborts the whole db.batch() unless `conditionSql` matches a row. A conditional
+ * UPDATE that matches 0 rows does not fail a batch by itself, so dependent writes
+ * would otherwise commit even though the handler answers 409.
+ */
+function guardStatement(db: D1Database, conditionSql: string, binds: unknown[]): D1PreparedStatement {
+  return db
+    .prepare(
+      'INSERT INTO lease_guard (id, ok) VALUES (1, (SELECT 1 WHERE ' + conditionSql + '))' +
+        ' ON CONFLICT (id) DO UPDATE SET ok = excluded.ok',
+    )
+    .bind(...binds)
+}
+const isGuardFailure = (error: unknown) => String(error).includes('lease_guard')
+
+/**
+ * Marks the period as changed. Movement and obligation writes bump the period
+ * version so day close and rollover, which snapshot the ledger, detect them.
+ */
+function touchPeriod(db: D1Database, periodId: string, now: number): D1PreparedStatement {
+  return db.prepare('UPDATE money_periods SET version = version + 1, updated_at = ?1 WHERE id = ?2').bind(now, periodId)
+}
+function touchPeriodByRange(db: D1Database, start: string, end: string, now: number): D1PreparedStatement {
+  // Obligation ranges can be a week or quarter, so match every Money period that overlaps them.
+  return db
+    .prepare('UPDATE money_periods SET version = version + 1, updated_at = ?1 WHERE start_date <= ?3 AND end_date >= ?2')
+    .bind(now, start, end)
+}
+
+function assertInPeriod(period: { start_date: string; end_date: string }, date: string) {
+  if (date < period.start_date || date > period.end_date) {
+    throw invalid('The date ' + date + ' is outside this period (' + period.start_date + ' to ' + period.end_date + ').')
+  }
+}
+
+/** Obligations belong to the Money period that contains their due date (EGA House rule); undated ones use period_start. */
+const OBLIGATION_IN_PERIOD = 'COALESCE(due_date, period_start) >= ?1 AND COALESCE(due_date, period_start) <= ?2'
+
+type ObligationStateEvent = { state?: string; to?: string; effectiveDate?: string; date?: string; version?: number }
+
+/**
+ * State of an obligation as of `cutoff`, following EGA House money_outstanding_commitments_minor
+ * with the cutoff included. Returns null when the obligation did not exist yet.
+ */
+function obligationStateAt(
+  ob: { state: string; state_effective_date: string; state_history: string; created_at: number },
+  cutoff: string,
+  period: { start_date: string; timezone: string },
+): string | null {
+  const history = parseJsonSafe<ObligationStateEvent[]>(ob.state_history, [])
+  if (Array.isArray(history) && history.length > 0) {
+    const events = history
+      .map((e, i) => ({ state: e.state ?? e.to ?? 'pending', date: e.effectiveDate ?? e.date ?? '', version: e.version ?? i }))
+      .filter((e) => e.date !== '' && e.date <= cutoff)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.version - b.version))
+    return events.length > 0 ? events[events.length - 1]!.state : 'pending'
+  }
+  const created = localDate(ob.created_at, period.timezone)
+  if (created > cutoff) return null
+  if (created === cutoff && !(cutoff === period.start_date && ob.state === 'pending')) return null
+  if (ob.state === 'pending' || ob.state_effective_date <= cutoff) return ob.state
+  return 'pending'
+}
+
+const MONTHS_PER_CADENCE: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 }
+
+function isoOf(y: number, m: number, d: number): string {
+  return String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')
+}
+function partsOf(iso: string) {
+  const [year = 0, month = 1, day = 1] = iso.split('-').map(Number)
+  return { year, month, day }
+}
+function weekdayOfIso(iso: string): number {
+  const p = partsOf(iso)
+  return new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()
+}
+function daysInMonthOf(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+/** EGA House startOfObligationPeriod: Monday for weekly, first day of the cadence's calendar block otherwise. */
+function startOfObligationPeriod(date: string, cadence: string): string {
+  if (cadence === 'weekly') return addDays(date, -((weekdayOfIso(date) + 6) % 7))
+  const p = partsOf(date)
+  const span = MONTHS_PER_CADENCE[cadence] ?? 1
+  const startMonth = Math.floor((p.month - 1) / span) * span + 1
+  return isoOf(p.year, startMonth, 1)
+}
+function addObligationPeriods(periodStart: string, cadence: string, count: number): string {
+  if (cadence === 'weekly') return addDays(periodStart, count * 7)
+  const p = partsOf(periodStart)
+  const span = MONTHS_PER_CADENCE[cadence] ?? 1
+  const total = p.year * 12 + (p.month - 1) + count * span
+  return isoOf(Math.floor(total / 12), (total % 12) + 1, 1)
+}
+const endOfObligationPeriod = (periodStart: string, cadence: string) => addDays(addObligationPeriods(periodStart, cadence, 1), -1)
+
+/** Occurrences EGA House generates for a template that overlap [startDate, endDate]. */
+function templateOccurrencesForRange(
+  tpl: { cadence: string; start_date: string; end_date: string | null; due_day_of_month: number | null; due_weekday: number | null },
+  startDate: string,
+  endDate: string,
+): { periodStart: string; periodEnd: string; dueDate: string }[] {
+  const out: { periodStart: string; periodEnd: string; dueDate: string }[] = []
+  const first = startOfObligationPeriod(tpl.start_date, tpl.cadence)
+  const last = startOfObligationPeriod(endDate, tpl.cadence)
+  let cursor = first
+  let guard = 0
+  while (cursor <= last && guard++ < 600) {
+    const periodEnd = endOfObligationPeriod(cursor, tpl.cadence)
+    const withinTemplate = periodEnd >= tpl.start_date && (tpl.end_date === null || cursor <= tpl.end_date)
+    if (withinTemplate && periodEnd >= startDate && cursor <= endDate) {
+      let dueDate: string
+      if (tpl.cadence === 'weekly') {
+        const weekday = tpl.due_weekday ?? 1
+        dueDate = addDays(cursor, (weekday - weekdayOfIso(cursor) + 7) % 7)
+      } else {
+        const p = partsOf(cursor)
+        dueDate = isoOf(p.year, p.month, Math.min(tpl.due_day_of_month ?? 1, daysInMonthOf(p.year, p.month)))
+      }
+      out.push({ periodStart: cursor, periodEnd, dueDate })
+    }
+    cursor = addObligationPeriods(cursor, tpl.cadence, 1)
+  }
+  return out
+}
+
 const parseJsonSafe = <T,>(raw: string | null | undefined, fallback: T): T => {
   if (!raw) return fallback
   try {
@@ -292,7 +421,7 @@ async function computePeriodSnapshot(db: D1Database, period: PeriodRow, cutoffDa
       }>(),
     db
       .prepare(
-        "SELECT COALESCE(SUM(amount_minor), 0) AS unpaid, COUNT(*) AS pending_count FROM money_obligations WHERE period_start = ?1 AND period_end = ?2 AND state = 'pending'",
+        "SELECT COALESCE(SUM(amount_minor), 0) AS unpaid, COUNT(*) AS pending_count FROM money_obligations WHERE " + OBLIGATION_IN_PERIOD + " AND state = 'pending'",
       )
       .bind(period.start_date, period.end_date)
       .first<{ unpaid: number; pending_count: number }>(),
@@ -336,6 +465,23 @@ async function computePeriodSnapshot(db: D1Database, period: PeriodRow, cutoffDa
     emergencyTargetMinor,
     plan: planRow ?? null,
   }
+}
+
+async function commitmentsAt(db: D1Database, period: PeriodRow, cutoff: string, firstDay: boolean): Promise<number> {
+  const rows = await all<{ state: string; state_effective_date: string; state_history: string; created_at: number; amount_minor: number }>(
+    db
+      .prepare('SELECT state, state_effective_date, state_history, created_at, amount_minor FROM money_obligations WHERE ' + OBLIGATION_IN_PERIOD)
+      .bind(period.start_date, period.end_date),
+  )
+  let total = 0
+  for (const ob of rows) {
+    // On the first day of a period there is no previous day inside it; use the state at the start of that day.
+    const state = firstDay
+      ? obligationStateAt(ob, cutoff, period)
+      : obligationStateAt(ob, cutoff, period)
+    if (state === 'pending') total += Number(ob.amount_minor)
+  }
+  return total
 }
 
 async function computeDailyAllowance(
@@ -389,9 +535,15 @@ async function computeDailyAllowance(
           .first<{ inflows: number; outflows: number; savings_funded: number; emergency_used: number }>()
 
   const startCashMinor = snap.openingMinor + Number(prior?.inflows ?? 0) - Number(prior?.outflows ?? 0)
+  // Commitments as of the end of the previous day (EGA House: cutoff selectedDate - 1, inclusive),
+  // so paying a bill today does not release its commitment while start cash still includes it.
+  const startCommitmentsMinor =
+    priorDate < period.start_date
+      ? await commitmentsAt(db, period, period.start_date, true)
+      : await commitmentsAt(db, period, priorDate, false)
   const ref = calculateMoneyDailyReference({
     startCashMinor,
-    startCommitmentsMinor: snap.unpaidCommitmentsMinor,
+    startCommitmentsMinor,
     startSavingsTargetMinor: snap.savingsTargetMinor,
     savingsFundedBeforeMinor: Number(prior?.savings_funded ?? 0),
     startEmergencyTargetMinor: snap.emergencyTargetMinor,
@@ -412,7 +564,7 @@ moneyRoutes.get('/native/money/summary', async (c) => {
   const today = localDate(Date.now(), settings.planning_zone)
   const requestedPeriodId = c.req.query('periodId')
   const requestedDate = c.req.query('date')
-  if (requestedDate && !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) throw invalid('Invalid date.')
+  if (requestedDate && !isPlanDate(requestedDate)) throw invalid('Invalid date.')
 
   const [periods, period, caps] = await Promise.all([
     all<PeriodRow>(db.prepare('SELECT * FROM money_periods ORDER BY start_date DESC LIMIT 24')),
@@ -441,9 +593,10 @@ moneyRoutes.get('/native/money/summary', async (c) => {
       db
         .prepare(
           "SELECT COALESCE(category, 'other') AS category, COALESCE(SUM(amount_minor), 0) AS total" +
-            " FROM personal_expenses WHERE period_id = ?1 AND deleted_at IS NULL AND kind = 'expense' GROUP BY 1",
+            " FROM personal_expenses WHERE period_id = ?1 AND deleted_at IS NULL AND kind = 'expense'" +
+            ' AND booking_date >= ?2 AND booking_date <= ?3 GROUP BY 1',
         )
-        .bind(period.id),
+        .bind(period.id, selectedDate.slice(0, 7) + '-01', selectedDate.slice(0, 7) + '-31'),
     ),
     all<DayCloseRow>(
       db
@@ -574,6 +727,7 @@ moneyRoutes.get('/native/money/movements', async (c) => {
   const category = c.req.query('category')
   const includeDeleted = c.req.query('includeDeleted') === '1'
   const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 100) || 100))
+  const offset = Math.max(0, Math.floor(Number(c.req.query('offset') ?? 0) || 0))
 
   const where: string[] = []
   const values: (string | number)[] = []
@@ -593,9 +747,14 @@ moneyRoutes.get('/native/money/movements', async (c) => {
   const sql =
     'SELECT * FROM personal_expenses' +
     (where.length > 0 ? ' WHERE ' + where.join(' AND ') : '') +
-    ' ORDER BY booking_date DESC, created_at DESC LIMIT ?'
-  const rows = await all<MovementRow>(db.prepare(sql).bind(...values, limit))
-  return c.json({ data: rows.map(movementDto), periodId: period?.id ?? null })
+    ' ORDER BY booking_date DESC, created_at DESC, id DESC LIMIT ? OFFSET ?'
+  const rows = await all<MovementRow>(db.prepare(sql).bind(...values, limit + 1, offset))
+  const more = rows.length > limit
+  return c.json({
+    data: rows.slice(0, limit).map(movementDto),
+    periodId: period?.id ?? null,
+    nextOffset: more ? offset + limit : null,
+  })
 })
 
 const createMovementBody = z.object({
@@ -632,7 +791,11 @@ moneyRoutes.post('/native/money/movements', async (c) => {
 
   const direction = canonicalDirection(input.kind) ?? input.direction
   if (!direction) throw invalid('Direction (in or out) is required for reconciliation adjustments.')
+  if (input.kind === 'opening') {
+    throw invalid('Opening balances are set when the period is created or by rollover; record income or an adjustment instead.')
+  }
   const bookingDate = input.bookingDate ?? localDate(Date.now(), settings.planning_zone)
+  assertInPeriod(period, bookingDate)
   const purpose = input.purpose ?? null
   const category = checkCategory(input.category, input.kind)
   const countsInDaily =
@@ -669,6 +832,7 @@ moneyRoutes.post('/native/money/movements', async (c) => {
           key,
           fp,
         ),
+      touchPeriod(db, period.id, now),
       bumpRevision(db),
     ])
   } catch (error) {
@@ -706,8 +870,30 @@ moneyRoutes.patch('/native/money/movements/:id', async (c) => {
   if (!current || current.deleted_at !== null) throw notFound()
   const amount = input.amountMinor ?? current.amount_minor
   if (current.kind !== 'opening' && amount < 1) throw invalid('Amount must be at least 0.01 MAD.')
+  const linkedPayment = await db
+    .prepare('SELECT id FROM money_obligations WHERE payment_expense_id = ?')
+    .bind(id)
+    .first<{ id: string }>()
+  if (
+    linkedPayment &&
+    ((input.amountMinor !== undefined && input.amountMinor !== current.amount_minor) ||
+      (input.bookingDate !== undefined && input.bookingDate !== current.booking_date))
+  ) {
+    throw new ApiError(409, 'obligation_payment_locked', 'This is a bill payment. Undo the bill payment, then pay it again with the right amount or date.')
+  }
+  if (input.bookingDate !== undefined && current.period_id) {
+    const owner = await db.prepare('SELECT start_date, end_date FROM money_periods WHERE id = ?').bind(current.period_id).first<{ start_date: string; end_date: string }>()
+    if (owner) assertInPeriod(owner, input.bookingDate)
+  }
   // An imported category outside the EGA list may stay; changing it requires a supported one.
   const category = input.category === undefined ? null : checkCategory(input.category, current.kind, current.category)
+  // Changing the category reapplies the creation default for daily classification
+  // (for example groceries -> bills stops counting in the daily allowance), unless the request sets it explicitly.
+  let countsInDaily = input.countsInDaily
+  if (countsInDaily === undefined && input.category !== undefined && category !== current.category && current.kind === 'expense') {
+    const purpose = input.purpose !== undefined ? input.purpose : current.purpose
+    countsInDaily = defaultCountsInDaily('expense', (purpose ?? null) as MoneyPurpose | null, category)
+  }
 
   const now = Date.now()
   const expectedVersion = input.version ?? current.version
@@ -737,13 +923,18 @@ moneyRoutes.patch('/native/money/movements/:id', async (c) => {
         input.merchant ?? null,
         input.purpose !== undefined ? 1 : 0,
         input.purpose ?? null,
-        input.countsInDaily === undefined ? null : Number(input.countsInDaily),
+        countsInDaily === undefined ? null : Number(countsInDaily),
         now,
         id,
         expectedVersion,
       ),
+    guardStatement(db, 'EXISTS (SELECT 1 FROM personal_expenses WHERE id = ? AND version = ?)', [id, expectedVersion + 1]),
+    ...(current.period_id ? [touchPeriod(db, current.period_id, now)] : []),
     bumpRevision(db),
-  ])
+  ]).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    throw error
+  })
   if (!updated?.results[0]) throw conflict()
   return c.json(movementDto(updated.results[0]))
 })
@@ -754,11 +945,19 @@ moneyRoutes.delete('/native/money/movements/:id', async (c) => {
   const current = await db.prepare('SELECT * FROM personal_expenses WHERE id = ?').bind(id).first<MovementRow>()
   if (!current || current.deleted_at !== null) throw notFound()
   if (current.kind === 'opening') throw invalid('Opening balance cannot be deleted; edit its amount instead.')
+  const linkedPayment = await db
+    .prepare('SELECT id FROM money_obligations WHERE payment_expense_id = ?')
+    .bind(id)
+    .first<{ id: string }>()
+  if (linkedPayment) {
+    throw new ApiError(409, 'obligation_payment_locked', 'This is a bill payment. Use Undo on the bill so the bill and the payment stay consistent.')
+  }
   const now = Date.now()
   const [deleted] = await db.batch<{ id: string }>([
     db
       .prepare('UPDATE personal_expenses SET deleted_at = ?1, version = version + 1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL RETURNING id')
       .bind(now, id),
+    ...(current.period_id ? [touchPeriod(db, current.period_id, now)] : []),
     bumpRevision(db),
   ])
   if (!deleted?.results[0]) throw notFound()
@@ -775,7 +974,7 @@ moneyRoutes.get('/native/money/obligations', async (c) => {
       ? all<ObligationRow>(
           db
             .prepare(
-              'SELECT * FROM money_obligations WHERE period_start = ?1 AND period_end = ?2' +
+              'SELECT * FROM money_obligations WHERE ' + OBLIGATION_IN_PERIOD +
                 " ORDER BY CASE state WHEN 'pending' THEN 0 WHEN 'paid' THEN 1 ELSE 2 END, COALESCE(due_date, '9999-99-99'), description COLLATE NOCASE",
             )
             .bind(period.start_date, period.end_date),
@@ -802,6 +1001,8 @@ const createTemplateBody = z.object({
   purpose: z.enum(MONEY_PURPOSES).default('fixed'),
   countsInDaily: z.boolean().optional(),
   createInCurrentPeriod: z.boolean().default(true),
+  periodId: z.string().trim().min(1).max(64).optional(),
+  dueWeekday: z.number().int().min(0).max(6).nullable().optional(),
   idempotencyKey: z.string().trim().min(1).max(128).optional(),
 })
 
@@ -826,7 +1027,8 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
     .first<TemplateRow>()
   if (existing) return c.json(templateDto(existing), 200)
 
-  const period = await resolvePeriod(db)
+  const period = await resolvePeriod(db, input.periodId)
+  if (input.periodId && !period) throw notFound()
   const settings = await readSettings(db)
   const today = localDate(Date.now(), settings.planning_zone)
   const now = Date.now()
@@ -838,8 +1040,8 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        'INSERT INTO money_obligation_templates (id, kind, description, amount_minor, currency, cadence, due_day_of_month, start_date, purpose, counts_in_daily, category, lifecycle, idempotency_key, create_fingerprint, version, created_at, updated_at)' +
-          " VALUES (?1, ?2, ?3, ?4, 'MAD', ?5, ?6, ?7, ?8, ?9, ?10, 'active', ?11, ?11, 1, ?12, ?12)",
+        'INSERT INTO money_obligation_templates (id, kind, description, amount_minor, currency, cadence, due_day_of_month, due_weekday, start_date, purpose, counts_in_daily, category, lifecycle, idempotency_key, create_fingerprint, version, created_at, updated_at)' +
+          " VALUES (?1, ?2, ?3, ?4, 'MAD', ?5, ?6, ?13, ?7, ?8, ?9, ?10, 'active', ?11, ?11, 1, ?12, ?12)",
       )
       .bind(
         id,
@@ -847,13 +1049,14 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
         input.description,
         input.amountMinor,
         input.cadence,
-        input.dueDayOfMonth ?? null,
+        input.cadence === 'weekly' ? null : (input.dueDayOfMonth ?? 1),
         startDate,
         input.purpose,
         countsInDaily ? 1 : 0,
         category,
         key,
         now,
+        input.cadence === 'weekly' ? (input.dueWeekday ?? 1) : null,
       ),
   ]
 
@@ -885,6 +1088,7 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
     )
   }
 
+  if (period) statements.push(touchPeriod(db, period.id, now))
   statements.push(bumpRevision(db))
   await db.batch(statements)
   const created = await db.prepare('SELECT * FROM money_obligation_templates WHERE id = ?').bind(id).first<TemplateRow>()
@@ -914,6 +1118,7 @@ moneyRoutes.post('/native/money/obligations', async (c) => {
 
   const period = await resolvePeriod(db, input.periodId)
   if (!period) throw invalid('Initialize a Money period first.')
+  if (input.dueDate) assertInPeriod(period, input.dueDate)
   const settings = await readSettings(db)
   const today = localDate(Date.now(), settings.planning_zone)
   const now = Date.now()
@@ -941,6 +1146,7 @@ moneyRoutes.post('/native/money/obligations', async (c) => {
         key,
         now,
       ),
+    touchPeriod(db, period.id, now),
     bumpRevision(db),
   ])
 
@@ -970,6 +1176,7 @@ moneyRoutes.post('/native/money/obligations/:id/pay', async (c) => {
   const settings = await readSettings(db)
   const now = Date.now()
   const paidDate = input.paidDate ?? localDate(now, settings.planning_zone)
+  if (period) assertInPeriod(period, paidDate)
   const amount = input.amountMinor ?? ob.amount_minor
   const expenseId = newId('me')
   const history = parseJsonSafe<unknown[]>(ob.state_history, [])
@@ -1001,8 +1208,14 @@ moneyRoutes.post('/native/money/obligations/:id/pay', async (c) => {
           " WHERE id = ?6 AND state = 'pending' AND version = ?7 RETURNING *",
       )
       .bind(paidDate, input.note ?? null, JSON.stringify(history), expenseId, now, ob.id, expectedVersion),
+    // A stale payment must not leave its expense committed while the bill stays pending.
+    guardStatement(db, "EXISTS (SELECT 1 FROM money_obligations WHERE id = ? AND state = 'paid' AND payment_expense_id = ?)", [ob.id, expenseId]),
+    ...(period ? [touchPeriod(db, period.id, now)] : []),
     bumpRevision(db),
-  ])
+  ]).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    throw error
+  })
   if (!updatedOb?.results[0]) throw conflict()
   return c.json(obligationDto(updatedOb.results[0]))
 })
@@ -1033,6 +1246,7 @@ moneyRoutes.post('/native/money/obligations/:id/waive', async (c) => {
           " WHERE id = ?5 AND state = 'pending' AND version = ?6 RETURNING *",
       )
       .bind(today, input.reason ?? null, JSON.stringify(history), now, ob.id, expectedVersion),
+    touchPeriodByRange(db, ob.period_start, ob.period_end, now),
     bumpRevision(db),
   ])
   if (!updated?.results[0]) throw conflict()
@@ -1066,8 +1280,13 @@ moneyRoutes.post('/native/money/obligations/:id/undo', async (c) => {
         .bind(now, ob.payment_expense_id),
     )
   }
+  statements.splice(1, 0, guardStatement(db, "EXISTS (SELECT 1 FROM money_obligations WHERE id = ? AND state = 'pending' AND version = ?)", [ob.id, ob.version + 1]))
+  statements.push(touchPeriodByRange(db, ob.period_start, ob.period_end, now))
   statements.push(bumpRevision(db))
-  const [updated] = await db.batch<ObligationRow>(statements)
+  const [updated] = await db.batch<ObligationRow>(statements).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    throw error
+  })
   if (!updated?.results[0]) throw conflict()
   return c.json(obligationDto(updated.results[0]))
 })
@@ -1215,6 +1434,11 @@ moneyRoutes.post('/native/money/day-close', async (c) => {
     .bind(period.id, closeDate)
     .first()
   if (already) throw new ApiError(409, 'day_already_closed', 'That day is already closed.')
+  if (closeDate > period.active_date) {
+    throw invalid('Close ' + period.active_date + ' first; days are closed in order.')
+  }
+  // Closing an earlier day records it but never moves the active date backward.
+  const advances = closeDate === period.active_date
 
   const snap = await computePeriodSnapshot(db, period, closeDate)
   const reserves =
@@ -1235,8 +1459,8 @@ moneyRoutes.post('/native/money/day-close', async (c) => {
       .bind(period.id, closeDate),
   )
 
-  const isFinalDay = closeDate >= period.end_date
-  const nextDate = isFinalDay ? closeDate : addDays(closeDate, 1)
+  const isFinalDay = advances && closeDate >= period.end_date
+  const nextDate = !advances ? period.active_date : isFinalDay ? closeDate : addDays(closeDate, 1)
   const nextLifecycle = isFinalDay ? 'ended' : 'tracking'
   const now = Date.now()
   const closeId = newId('mdc')
@@ -1277,10 +1501,12 @@ moneyRoutes.post('/native/money/day-close', async (c) => {
         'UPDATE money_periods SET active_date = ?1, lifecycle = ?2, version = version + 1, updated_at = ?3 WHERE id = ?4 AND version = ?5 RETURNING id',
       )
       .bind(nextDate, nextLifecycle, now, period.id, period.version),
+    // The version also moves on ledger writes, so a concurrent movement or bill change invalidates this snapshot.
+    guardStatement(db, 'EXISTS (SELECT 1 FROM money_periods WHERE id = ? AND version = ?)', [period.id, period.version + 1]),
   ]
 
   // Record next day's start-of-day baseline evidence when not final day and cash is known.
-  if (!isFinalDay && snap.recordedCashMinor !== null) {
+  if (advances && !isFinalDay && snap.recordedCashMinor !== null) {
     statements.push(
       db
         .prepare(
@@ -1304,7 +1530,10 @@ moneyRoutes.post('/native/money/day-close', async (c) => {
   }
 
   statements.push(bumpRevision(db))
-  const results = await db.batch<{ id?: string }>(statements)
+  const results = await db.batch<{ id?: string }>(statements).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    throw error
+  })
   if (!results[1]?.results?.[0]) throw conflict()
 
   return c.json(
@@ -1355,16 +1584,25 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
   const startDate = input.startDate ?? range.startDate
   const endDate = input.endDate ?? range.endDate
   if (endDate < startDate) throw invalid('Successor end date must be on or after start date.')
+  if (startDate <= source.end_date) throw invalid('The next period must start after this period ends (' + source.end_date + ').')
+  const overlap = await db
+    .prepare('SELECT id FROM money_periods WHERE id <> ?1 AND start_date <= ?3 AND end_date >= ?2 LIMIT 1')
+    .bind(source.id, startDate, endDate)
+    .first()
+  if (overlap) throw new ApiError(409, 'period_overlap', 'The next period would overlap an existing Money period.')
+  if (input.openingMode === 'verified_source' && input.verifiedOpeningMinor === undefined) {
+    throw invalid('Enter the verified opening amount.')
+  }
 
   const [snap, pendingObs, activeTemplates] = await Promise.all([
     computePeriodSnapshot(db, source, source.end_date),
     all<ObligationRow>(
       db
-        .prepare("SELECT * FROM money_obligations WHERE period_start = ?1 AND period_end = ?2 AND state = 'pending'")
+        .prepare("SELECT * FROM money_obligations WHERE " + OBLIGATION_IN_PERIOD + " AND state = 'pending'")
         .bind(source.start_date, source.end_date),
     ),
     all<TemplateRow>(
-      db.prepare("SELECT * FROM money_obligation_templates WHERE lifecycle = 'active' AND cadence = 'monthly'"),
+      db.prepare("SELECT * FROM money_obligation_templates WHERE lifecycle = 'active'"),
     ),
   ])
 
@@ -1389,8 +1627,6 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
   const successorId = newId('mp')
   const openingId = newId('me')
   const rolloverId = newId('mpr')
-  const settings = await readSettings(db)
-  const today = localDate(now, settings.planning_zone)
   // EGA House: the successor active date is its start date.
   const successorActive = startDate
 
@@ -1422,6 +1658,7 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
         "UPDATE money_periods SET lifecycle = 'rolled_over', successor_period_id = ?1, rolled_over_at = ?2, version = version + 1, updated_at = ?2 WHERE id = ?3 AND version = ?4 RETURNING id",
       )
       .bind(successorId, now, source.id, source.version),
+    guardStatement(db, "EXISTS (SELECT 1 FROM money_periods WHERE id = ? AND lifecycle = 'rolled_over' AND successor_period_id = ?)", [source.id, successorId]),
   ]
 
   // Copy budget plan targets if source had one.
@@ -1495,32 +1732,31 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
 
   let generatedCount = 0
   for (const tpl of activeTemplates) {
-    if (tpl.end_date && tpl.end_date < startDate) continue
-    generatedCount += 1
-    const due = dueDateInPeriod(startDate, endDate, tpl.due_day_of_month)
-    statements.push(
-      db
-        .prepare(
-          'INSERT OR IGNORE INTO money_obligations (id, template_id, kind, description, amount_minor, currency, period_start, period_end, due_date, purpose, counts_in_daily, category, state, state_effective_date, state_history, idempotency_key, create_fingerprint, version, created_at, updated_at)' +
-            " VALUES (?1, ?2, ?3, ?4, ?5, 'MAD', ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, '[]', ?13, ?13, 1, ?14, ?14)",
-        )
-        .bind(
-          newId('mo'),
-          tpl.id,
-          tpl.kind,
-          tpl.description,
-          tpl.amount_minor,
-          startDate,
-          endDate,
-          due,
-          tpl.purpose ?? 'fixed',
-          tpl.counts_in_daily ?? 0,
-          tpl.category ?? 'bills',
-          today,
-          'ob:' + tpl.id + ':' + startDate,
-          now,
-        ),
-    )
+    for (const occ of templateOccurrencesForRange(tpl, startDate, endDate)) {
+      generatedCount += 1
+      statements.push(
+        db
+          .prepare(
+            'INSERT OR IGNORE INTO money_obligations (id, template_id, kind, description, amount_minor, currency, period_start, period_end, due_date, purpose, counts_in_daily, category, state, state_effective_date, state_history, idempotency_key, create_fingerprint, version, created_at, updated_at)' +
+              " VALUES (?1, ?2, ?3, ?4, ?5, 'MAD', ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?6, '[]', ?12, ?12, 1, ?13, ?13)",
+          )
+          .bind(
+            newId('mo'),
+            tpl.id,
+            tpl.kind,
+            tpl.description,
+            tpl.amount_minor,
+            occ.periodStart,
+            occ.periodEnd,
+            occ.dueDate,
+            tpl.purpose ?? 'fixed',
+            tpl.counts_in_daily ?? 0,
+            tpl.category ?? (tpl.kind === 'subscription' ? 'subscriptions' : 'bills'),
+            'obligation-template:' + tpl.id + ':' + occ.periodStart,
+            now,
+          ),
+      )
+    }
   }
 
   statements.push(
@@ -1550,7 +1786,10 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
     bumpRevision(db),
   )
 
-  const results = await db.batch<{ id?: string }>(statements)
+  const results = await db.batch<{ id?: string }>(statements).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    throw error
+  })
   if (!results[2]?.results?.[0]) throw conflict()
 
   return c.json(

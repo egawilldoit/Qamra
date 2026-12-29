@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Trash2, Undo2, Wallet, X } from 'lucide-react'
@@ -49,6 +49,7 @@ type MoneySummaryDto =
             available: true
             basis: string
             daysRemaining: number
+            allowanceAvailable: boolean
             safePoolMinor: number
             referenceMinor: number
             dailyIncludedExpenseMinor: number
@@ -191,7 +192,7 @@ export function MoneySummaryCard() {
         <div>
           <p className="text-xs text-ink-soft">Today left</p>
           <p className="font-semibold tabular-nums">
-            {dailyAllowance.available ? formatMadMinor(dailyAllowance.dailyRemainingMinor) : '—'}
+            {dailyAllowance.available && dailyAllowance.allowanceAvailable ? formatMadMinor(dailyAllowance.dailyRemainingMinor) : '—'}
           </p>
         </div>
       </div>
@@ -200,6 +201,7 @@ export function MoneySummaryCard() {
 }
 
 function InitPeriodForm({ today }: { today: string }) {
+  const ids = { start: useId(), end: useId(), opening: useId() }
   const [startDate, setStartDate] = useState(today.slice(0, 7) + '-01')
   const [endDate, setEndDate] = useState(() => {
     const [y = 2026, m = 1] = today.split('-').map(Number)
@@ -231,16 +233,16 @@ function InitPeriodForm({ today }: { today: string }) {
       <form onSubmit={submit} className="space-y-3 rounded-panel border border-line bg-surface p-4">
         <div className="grid grid-cols-1 gap-3 min-[540px]:grid-cols-3">
           <div>
-            <label className="mb-1 block text-sm font-medium">Start date</label>
-            <TextInput type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+            <label htmlFor={ids.start} className="mb-1 block text-sm font-medium">Start date</label>
+            <TextInput id={ids.start} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">End date</label>
-            <TextInput type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
+            <label htmlFor={ids.end} className="mb-1 block text-sm font-medium">End date</label>
+            <TextInput id={ids.end} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Opening cash (MAD)</label>
-            <TextInput inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} required />
+            <label htmlFor={ids.opening} className="mb-1 block text-sm font-medium">Opening cash (MAD)</label>
+            <TextInput id={ids.opening} inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} required />
           </div>
         </div>
         {err ? <p role="alert" className="text-sm text-warn">{err}</p> : null}
@@ -261,6 +263,10 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
   const [idemKey, setIdemKey] = useState(() => 'ui:' + crypto.randomUUID())
   const announce = useAnnounce()
   const amountId = useId()
+  const ids = { category: useId(), label: useId(), date: useId(), note: useId() }
+  // An uncertain failure (network, 5xx) keeps the same key so a retry is recognised as the same entry.
+  // If the user then changes the entry, it is a new entry and gets a new key.
+  const sentPayload = useRef<string | null>(null)
 
   const add = useMoneyMutation((body: Record<string, unknown>) =>
     api('/api/native/money/movements', { method: 'POST', body }),
@@ -274,23 +280,31 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
       setErr('Enter a positive MAD amount (e.g. 45.50).')
       return
     }
+    const payload = {
+      periodId,
+      kind,
+      amountMinor: minor,
+      bookingDate: date,
+      category: kind === 'expense' ? category : null,
+      itemLabel: itemLabel.trim() || null,
+      note: note.trim() || null,
+    }
+    const fingerprint = JSON.stringify(payload)
+    let key = idemKey
+    if (sentPayload.current !== null && sentPayload.current !== fingerprint) {
+      key = 'ui:' + crypto.randomUUID()
+      setIdemKey(key)
+    }
+    sentPayload.current = fingerprint
     add.mutate(
-      {
-        periodId,
-        kind,
-        amountMinor: minor,
-        bookingDate: date,
-        category: kind === 'expense' ? category : null,
-        itemLabel: itemLabel.trim() || null,
-        note: note.trim() || null,
-        idempotencyKey: idemKey,
-      },
+      { ...payload, idempotencyKey: key },
       {
         onSuccess: () => {
           announce('Entry saved')
           setAmount('')
           setItemLabel('')
           setNote('')
+          sentPayload.current = null
           setIdemKey('ui:' + crypto.randomUUID())
         },
         onError: (error) => setErr(error instanceof Error ? error.message : 'Could not save entry.'),
@@ -331,15 +345,16 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
         </div>
         {kind === 'expense' ? (
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-soft">Category</label>
-            <Select value={category} disabled={add.isPending} onChange={(e) => setCategory(e.target.value)} className="w-full">
+            <label htmlFor={ids.category} className="mb-1 block text-xs font-medium text-ink-soft">Category</label>
+            <Select id={ids.category} value={category} disabled={add.isPending} onChange={(e) => setCategory(e.target.value)} className="w-full">
               <CategoryOptions />
             </Select>
           </div>
         ) : null}
         <div>
-          <label className="mb-1 block text-xs font-medium text-ink-soft">Label</label>
+          <label htmlFor={ids.label} className="mb-1 block text-xs font-medium text-ink-soft">Label</label>
           <TextInput
+            id={ids.label}
             value={itemLabel}
             maxLength={120}
             placeholder="What was it?"
@@ -348,12 +363,14 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-ink-soft">Date</label>
-          <TextInput type="date" value={date} disabled={add.isPending} onChange={(e) => setDate(e.target.value)} required />
+          <label htmlFor={ids.date} className="mb-1 block text-xs font-medium text-ink-soft">Date</label>
+          <TextInput id={ids.date} type="date" value={date} disabled={add.isPending} onChange={(e) => setDate(e.target.value)} required />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <TextInput
+          id={ids.note}
+          aria-label="Note"
           value={note}
           maxLength={500}
           placeholder="Optional note"
@@ -453,12 +470,27 @@ function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone:
   )
 }
 
+const MOVEMENTS_PAGE = 100
+
 function MovementsTab({ periodId }: { periodId: string }) {
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [pages, setPages] = useState(1)
   const query = useQuery({
-    queryKey: ['native', 'money', 'movements', periodId] as const,
-    queryFn: ({ signal }) =>
-      api<{ data: MovementDto[] }>('/api/native/money/movements?periodId=' + encodeURIComponent(periodId), { signal }),
+    queryKey: ['native', 'money', 'movements', periodId, pages] as const,
+    queryFn: async ({ signal }) => {
+      const data: MovementDto[] = []
+      let nextOffset: number | null = 0
+      for (let page = 0; page < pages && nextOffset !== null; page++) {
+        const res: { data: MovementDto[]; nextOffset: number | null } = await api(
+          '/api/native/money/movements?periodId=' + encodeURIComponent(periodId) + '&limit=' + MOVEMENTS_PAGE + '&offset=' + nextOffset,
+          { signal },
+        )
+        data.push(...res.data)
+        nextOffset = res.nextOffset
+      }
+      return { data, nextOffset }
+    },
+    placeholderData: (previous) => previous,
   })
   const remove = useMoneyMutation((id: string) =>
     api('/api/native/money/movements/' + encodeURIComponent(id), { method: 'DELETE' }),
@@ -467,6 +499,8 @@ function MovementsTab({ periodId }: { periodId: string }) {
   const rows = query.data?.data ?? []
   if (rows.length === 0) return <p className="py-3 text-sm text-ink-soft">No movements in this period yet.</p>
   return (
+    <>
+    {remove.isError ? <p role="alert" className="text-xs text-warn">{remove.error instanceof Error ? remove.error.message : 'The movement was not deleted.'}</p> : null}
     <ul className="divide-y divide-line">
       {rows.map((m) => {
         const title = m.itemLabel || m.merchant || (m.category ? moneyCategoryLabel(m.category) : KIND_LABEL[m.kind])
@@ -503,6 +537,15 @@ function MovementsTab({ periodId }: { periodId: string }) {
         )
       })}
     </ul>
+    {query.data?.nextOffset != null ? (
+      <div className="flex items-center gap-2 pt-2">
+        <Button variant="quiet" size="sm" pending={query.isFetching} onClick={() => setPages((n) => n + 1)}>
+          Load more
+        </Button>
+        <span className="text-xs text-ink-soft">{rows.length} shown</span>
+      </div>
+    ) : null}
+    </>
   )
 }
 
@@ -520,6 +563,7 @@ function ObligationsTab({ periodId }: { periodId: string }) {
   const [dueDay, setDueDay] = useState('1')
   const [recurring, setRecurring] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const ids = { desc: useId(), amount: useId(), day: useId() }
 
   const pay = useMoneyMutation((ob: ObligationDto) =>
     api('/api/native/money/obligations/' + encodeURIComponent(ob.id) + '/pay', { method: 'POST', body: { version: ob.version } }),
@@ -553,7 +597,7 @@ function ObligationsTab({ periodId }: { periodId: string }) {
       onError: (error: unknown) => setErr(error instanceof Error ? error.message : 'Could not add bill.'),
     }
     if (recurring) {
-      createTpl.mutate({ description: desc.trim(), amountMinor: minor, dueDayOfMonth: Number(dueDay) || 1, cadence: 'monthly' }, done)
+      createTpl.mutate({ periodId, description: desc.trim(), amountMinor: minor, dueDayOfMonth: Number(dueDay) || 1, cadence: 'monthly' }, done)
     } else {
       createOne.mutate({ periodId, description: desc.trim(), amountMinor: minor }, done)
     }
@@ -564,17 +608,17 @@ function ObligationsTab({ periodId }: { periodId: string }) {
     <div className="space-y-4">
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2 rounded-panel border border-line bg-surface p-3">
         <div className="min-w-0 flex-1 basis-40">
-          <label className="mb-1 block text-xs font-medium text-ink-soft">Bill / obligation</label>
-          <TextInput value={desc} placeholder="Internet, Rent..." onChange={(e) => setDesc(e.target.value)} required />
+          <label htmlFor={ids.desc} className="mb-1 block text-xs font-medium text-ink-soft">Bill / obligation</label>
+          <TextInput id={ids.desc} value={desc} placeholder="Internet, Rent..." onChange={(e) => setDesc(e.target.value)} required />
         </div>
         <div className="w-28">
-          <label className="mb-1 block text-xs font-medium text-ink-soft">MAD</label>
-          <TextInput inputMode="decimal" value={amount} placeholder="250" onChange={(e) => setAmount(e.target.value)} required />
+          <label htmlFor={ids.amount} className="mb-1 block text-xs font-medium text-ink-soft">MAD</label>
+          <TextInput id={ids.amount} inputMode="decimal" value={amount} placeholder="250" onChange={(e) => setAmount(e.target.value)} required />
         </div>
         {recurring ? (
           <div className="w-20">
-            <label className="mb-1 block text-xs font-medium text-ink-soft">Day</label>
-            <TextInput type="number" min={1} max={31} value={dueDay} onChange={(e) => setDueDay(e.target.value)} />
+            <label htmlFor={ids.day} className="mb-1 block text-xs font-medium text-ink-soft">Day</label>
+            <TextInput id={ids.day} type="number" min={1} max={31} value={dueDay} onChange={(e) => setDueDay(e.target.value)} />
           </div>
         ) : null}
         <label className="inline-flex min-h-11 items-center gap-1.5 text-xs">
@@ -585,6 +629,14 @@ function ObligationsTab({ periodId }: { periodId: string }) {
         {err ? <p role="alert" className="w-full text-xs text-warn">{err}</p> : null}
       </form>
 
+      {[pay, waive, undo].some((m) => m.isError) ? (
+        <p role="alert" className="text-xs text-warn">
+          {[pay, waive, undo].find((m) => m.isError)?.error instanceof Error
+            ? ([pay, waive, undo].find((m) => m.isError)?.error as Error).message
+            : 'The bill was not updated.'}{' '}
+          Refresh and try again.
+        </p>
+      ) : null}
       {obligations.length === 0 ? (
         <p className="text-sm text-ink-soft">No obligations for this period.</p>
       ) : (
@@ -633,6 +685,7 @@ function BudgetCapsTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod: t
   const [capCat, setCapCat] = useState<string>('groceries')
   const [capAmt, setCapAmt] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
+  const ids = { savings: useId(), emergency: useId(), capCat: useId(), capAmt: useId() }
 
   const savePlan = useMoneyMutation((body: Record<string, unknown>) =>
     api('/api/native/money/budget', { method: 'PUT', body }),
@@ -648,7 +701,7 @@ function BudgetCapsTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod: t
     if (s === null || em === null) return
     savePlan.mutate(
       { periodId: data.period.id, savingsTargetMinor: s, emergencyTargetMinor: em },
-      { onSuccess: () => setMsg('Budget targets saved.') },
+      { onSuccess: () => setMsg('Budget targets saved.'), onError: () => setMsg(null) },
     )
   }
 
@@ -665,27 +718,29 @@ function BudgetCapsTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod: t
         <h3 className="text-sm font-semibold">Period protection targets</h3>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-soft">Savings target (MAD)</label>
-            <TextInput inputMode="decimal" value={savings} onChange={(e) => setSavings(e.target.value)} />
+            <label htmlFor={ids.savings} className="mb-1 block text-xs font-medium text-ink-soft">Savings target (MAD)</label>
+            <TextInput id={ids.savings} inputMode="decimal" value={savings} onChange={(e) => setSavings(e.target.value)} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-soft">Emergency target (MAD)</label>
-            <TextInput inputMode="decimal" value={emergency} onChange={(e) => setEmergency(e.target.value)} />
+            <label htmlFor={ids.emergency} className="mb-1 block text-xs font-medium text-ink-soft">Emergency target (MAD)</label>
+            <TextInput id={ids.emergency} inputMode="decimal" value={emergency} onChange={(e) => setEmergency(e.target.value)} />
           </div>
         </div>
         <Button type="submit" size="sm" pending={savePlan.isPending}>Save targets</Button>
         {msg ? <p className="text-xs text-ink-soft">{msg}</p> : null}
+        {savePlan.isError ? <p role="alert" className="text-xs text-warn">{savePlan.error instanceof Error ? savePlan.error.message : 'The budget targets were not saved.'}</p> : null}
       </form>
 
       <div className="space-y-3">
         <h3 className="text-sm font-semibold">Monthly category caps</h3>
         <form onSubmit={submitCap} className="flex flex-wrap items-end gap-2">
-          <Select value={capCat} onChange={(e) => setCapCat(e.target.value)}>
+          <Select id={ids.capCat} aria-label="Cap category" value={capCat} onChange={(e) => setCapCat(e.target.value)}>
             <CategoryOptions />
           </Select>
-          <TextInput inputMode="decimal" placeholder="Cap (MAD)" value={capAmt} onChange={(e) => setCapAmt(e.target.value)} className="w-32" />
+          <TextInput id={ids.capAmt} aria-label="Cap amount (MAD)" inputMode="decimal" placeholder="Cap (MAD)" value={capAmt} onChange={(e) => setCapAmt(e.target.value)} className="w-32" />
           <Button type="submit" size="sm" pending={saveCap.isPending}>Set cap</Button>
         </form>
+        {saveCap.isError ? <p role="alert" className="text-xs text-warn">{saveCap.error instanceof Error ? saveCap.error.message : 'The category cap was not saved.'}</p> : null}
         {data.caps.length === 0 ? (
           <p className="text-sm text-ink-soft">No category caps set.</p>
         ) : (
@@ -734,6 +789,7 @@ function CloseRolloverTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod
           <div className="flex flex-wrap items-center gap-2">
             <TextInput
               value={closeNote}
+              aria-label="Day close note"
               placeholder="Optional note"
               onChange={(e) => setCloseNote(e.target.value)}
               className="min-w-0 flex-1"
@@ -872,10 +928,10 @@ export function MoneyView() {
             <div className="rounded-panel border border-line bg-surface p-3">
               <p className="text-xs text-ink-soft">
                 Today left
-                {query.data.dailyAllowance.available ? ' (' + query.data.dailyAllowance.daysRemaining + 'd)' : ''}
+                {query.data.dailyAllowance.available && query.data.dailyAllowance.allowanceAvailable ? ' (' + query.data.dailyAllowance.daysRemaining + 'd)' : ''}
               </p>
               <p className="mt-1 text-lg font-semibold tabular-nums">
-                {query.data.dailyAllowance.available
+                {query.data.dailyAllowance.available && query.data.dailyAllowance.allowanceAvailable
                   ? formatMadMinor(query.data.dailyAllowance.dailyRemainingMinor)
                   : '—'}
               </p>
@@ -888,7 +944,7 @@ export function MoneyView() {
             </div>
           </div>
 
-          <QuickEntryForm periodId={query.data.period.id} defaultDate={query.data.selectedDate} />
+          <QuickEntryForm key={query.data.period.id} periodId={query.data.period.id} defaultDate={query.data.selectedDate} />
 
           <div role="tablist" aria-label="Money sections" className="flex flex-wrap gap-1 border-b border-line pb-2">
             {(
@@ -914,7 +970,7 @@ export function MoneyView() {
 
           {tab === 'movements' ? <MovementsTab periodId={query.data.period.id} /> : null}
           {tab === 'obligations' ? <ObligationsTab periodId={query.data.period.id} /> : null}
-          {tab === 'budget' ? <BudgetCapsTab data={query.data} /> : null}
+          {tab === 'budget' ? <BudgetCapsTab key={query.data.period.id} data={query.data} /> : null}
           {tab === 'close' ? <CloseRolloverTab data={query.data} /> : null}
         </div>
       )}

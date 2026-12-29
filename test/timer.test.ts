@@ -181,8 +181,28 @@ test('timer: manual sessions reject overlaps, support edit/delete and optimistic
   assert.equal(stale.status, 409)
 
   // Delete clears time_daily
-  const del = await call('DELETE', '/api/native/timer/sessions/' + m1.body.id)
+  const before = db.prepare('SELECT revision FROM task_sessions WHERE id = ?').get(m1.body.id) as { revision: number }
+  const staleDel = await call('DELETE', '/api/native/timer/sessions/' + m1.body.id + '?revision=' + (before.revision + 5))
+  assert.equal(staleDel.status, 409)
+  const del = await call('DELETE', '/api/native/timer/sessions/' + m1.body.id + '?revision=' + before.revision)
   assert.equal(del.status, 200)
   const daily = db.prepare('SELECT COALESCE(SUM(total_seconds), 0) AS s FROM time_daily WHERE project_id = ?').get(p.body.id) as { s: number }
   assert.equal(Number(daily.s), 0)
+})
+
+test('timer: a rejected stop or switch leaves the task outcome untouched, and delete needs the revision', async () => {
+  const { db, call } = setup()
+  const project = await call('POST', '/api/native/projects', { name: 'Guard' })
+  const task = await call('POST', '/api/native/tasks', { title: 'Guarded', projectId: project.body.id })
+  const started = await call('POST', '/api/native/timer/start', { taskId: task.body.id })
+  assert.equal(started.status, 201, JSON.stringify(started.body))
+  const session = started.body.session ?? started.body
+  const stale = await call('POST', '/api/native/timer/stop', { sessionId: session.id, outcome: 'done', revision: session.revision + 7 })
+  assert.equal(stale.status, 409)
+  assert.equal((db.prepare('SELECT status FROM tasks WHERE id = ?').get(task.body.id) as { status: string }).status, 'in_progress')
+  assert.equal((db.prepare('SELECT ended_at FROM task_sessions WHERE id = ?').get(session.id) as { ended_at: number | null }).ended_at, null)
+  const stopped = await call('POST', '/api/native/timer/stop', { sessionId: session.id, outcome: 'in_progress', revision: session.revision })
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body))
+  const noRevision = await call('DELETE', '/api/native/timer/sessions/' + session.id)
+  assert.equal(noRevision.status, 400)
 })

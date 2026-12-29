@@ -121,6 +121,23 @@ export function ProjectsView() {
   const [adding, setAdding] = useState(false)
   const query = useProjects()
   const nativeQuery = useNativeProjects()
+  // Native projects must render even while the cached-project request is pending or failed.
+  const projectsForRender =
+    query.data === undefined && nativeQuery.data !== undefined
+      ? {
+          ...query,
+          data: {
+            revision: 0,
+            data: [],
+            exact: false,
+            unmapped: { units: {}, attention: 0, running: 0 },
+            coverage: [],
+          },
+          isError: false,
+          isPending: false,
+          status: 'success',
+        } as unknown as typeof query
+      : query
 
   return (
     <>
@@ -140,7 +157,13 @@ export function ProjectsView() {
           <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
         </p>
       ) : null}
-      <Loaded query={query}>
+      {query.isError && query.data === undefined && nativeQuery.data !== undefined ? (
+        <p role="alert" className="mb-3 text-sm text-warn">
+          Cached project activity could not be loaded; showing Qamra projects only.{' '}
+          <Button variant="quiet" size="sm" onClick={() => void query.refetch()}>Try again</Button>
+        </p>
+      ) : null}
+      <Loaded query={projectsForRender}>
         {({ data, unmapped, coverage, exact }) => {
           const nativeMap = new Map((nativeQuery.data?.data ?? []).map((p) => [p.id, p]))
           const cachedMap = new Map(data.map((p) => [p.id, p]))

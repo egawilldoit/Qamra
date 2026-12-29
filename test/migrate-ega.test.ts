@@ -289,3 +289,32 @@ test('pre-import report flags merged projects, new project statuses, duplicates 
   assert.equal(report.duplicates[0].egaName, 'Old site')
   assert.equal(report.duplicates[0].candidates[0].id, 'p_old_site_dup')
 })
+
+test('import loads overlapping historical EGA sessions, while native writes still reject overlaps', () => {
+  const db = migratedDb()
+  withLinkedQamraProject(db)
+  const file = fixture()
+  const base = file.tables.task_sessions[3]
+  // Two historical sessions that overlap, as the real EGA House history may contain.
+  file.tables.task_sessions.push(
+    { ...base, id: '00000000-0000-4000-8000-000000000094', started_at: '2026-11-10 10:05:00+00', ended_at: '2026-11-10 10:30:00+00', duration_seconds: 1500 },
+  )
+  const { sql } = convert(file)
+  db.exec(sql)
+  db.exec(sql) // replay stays safe
+  assert.equal(count(db, "task_sessions WHERE id IN ('00000000-0000-4000-8000-000000000093', '00000000-0000-4000-8000-000000000094')"), 2)
+
+  const taskId = db.prepare('SELECT task_id FROM task_sessions WHERE id = ?').get('00000000-0000-4000-8000-000000000093').task_id
+  const start = Date.parse('2026-11-10T10:02:00Z')
+  const insertNative = (id, s, e) =>
+    db.prepare('INSERT INTO task_sessions (id, task_id, started_at, ended_at, duration_seconds, actor_kind, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
+      .run(id, taskId, s, e, Math.round((e - s) / 1000), 'owner', s, e)
+  // A native session overlapping the imported history is rejected.
+  assert.throws(() => insertNative('ts_overlap', start, start + 60_000), /timer_overlap/)
+  // A native session in a free slot is accepted, and a second native overlap is rejected.
+  const free = Date.parse('2026-11-12T10:00:00Z')
+  insertNative('ts_free', free, free + 600_000)
+  assert.throws(() => insertNative('ts_free2', free + 300_000, free + 900_000), /timer_overlap/)
+  // Moving a native session into an overlap is rejected too.
+  assert.throws(() => db.prepare('UPDATE task_sessions SET started_at = ?, ended_at = ? WHERE id = ?').run(start, start + 60_000, 'ts_free'), /timer_overlap/)
+})

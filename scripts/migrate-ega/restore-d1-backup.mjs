@@ -11,24 +11,54 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
 /** Splits a SQL dump into top-level statements, respecting single-quoted strings and -- comments. */
+/**
+ * Splits a SQL dump into top-level statements, respecting single-quoted strings, -- comments,
+ * and CREATE TRIGGER bodies (whose statements end with semicolons of their own, up to END;).
+ */
 export function splitSqlStatements(sql) {
   const statements = []
   let current = ''
   let inString = false
   let inLineComment = false
+  let inTrigger = false
+  let triggerDepth = 0
+  let triggerSawBegin = false
+  let word = ''
+
+  const finishWord = () => {
+    if (!inTrigger && /^CREATE$/i.test(current.trim()) === false) {
+      // handled below via statement text
+    }
+    if (inTrigger) {
+      const w = word.toUpperCase()
+      if (w === 'BEGIN' || w === 'CASE') {
+        triggerDepth++
+        if (w === 'BEGIN') triggerSawBegin = true
+      } else if (w === 'END' && triggerDepth > 0) {
+        triggerDepth--
+      }
+    }
+    word = ''
+  }
+
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i]
     const next = sql[i + 1]
     if (inLineComment) {
-      if (ch === '\n') inLineComment = false
+      if (ch === '\n') {
+        inLineComment = false
+        current += ch
+      }
       continue
     }
     if (!inString && ch === '-' && next === '-') {
+      finishWord()
       inLineComment = true
       i++
       continue
     }
     if (ch === "'") {
+      finishWord()
       current += ch
       if (inString && next === "'") {
         current += next
@@ -38,11 +68,24 @@ export function splitSqlStatements(sql) {
       }
       continue
     }
+    if (!inString && /[A-Za-z_]/.test(ch)) word += ch
+    else finishWord()
+
+    if (!inString && !inTrigger && /^\s*CREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(current + ch)) {
+      inTrigger = true
+      triggerDepth = 0
+      triggerSawBegin = false
+    }
+
     if (!inString && ch === ';') {
-      const trimmed = current.trim()
-      if (trimmed) statements.push(trimmed + ';')
-      current = ''
-      continue
+      const triggerDone = !inTrigger || (triggerSawBegin && triggerDepth === 0)
+      if (triggerDone) {
+        const trimmed = current.trim()
+        if (trimmed) statements.push(trimmed + ';')
+        current = ''
+        inTrigger = false
+        continue
+      }
     }
     current += ch
   }

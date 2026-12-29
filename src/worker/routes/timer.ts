@@ -171,6 +171,24 @@ async function checkOverlap(
   if (hit) throw new ApiError(409, 'timer_overlap', 'That time range overlaps an existing session.')
 }
 
+/**
+ * Aborts the whole db.batch() unless `conditionSql` (with `binds`) matches a row.
+ * A conditional UPDATE that matches 0 rows does not fail a batch by itself, so
+ * this guard turns a lost optimistic-concurrency race into a rolled-back batch.
+ */
+function guardStatement(db: D1Database, conditionSql: string, binds: unknown[]): D1PreparedStatement {
+  return db
+    .prepare(
+      'INSERT INTO lease_guard (id, ok) VALUES (1, (SELECT 1 WHERE ' + conditionSql + '))' +
+        ' ON CONFLICT (id) DO UPDATE SET ok = excluded.ok',
+    )
+    .bind(...binds)
+}
+
+const isGuardFailure = (error: unknown) => String(error).includes('lease_guard')
+const isOverlapFailure = (error: unknown) => String(error).includes('timer_overlap')
+const overlapError = () => new ApiError(409, 'timer_overlap', 'That time range overlaps an existing session.')
+
 function weekStartMonday(isoDate: string): string {
   const ms = Date.parse(isoDate + 'T00:00:00Z')
   const dow = new Date(ms).getUTCDay() // 0 = Sun, 1 = Mon
@@ -374,7 +392,18 @@ timerRoutes.post('/native/timer/start', async (c) => {
         )
         .bind(stopAt, duration, outcome, input.handoffNote ?? null, now, running.id, running.revision),
     )
+    // If the running session changed since it was read, abort before the outcome or the new session is written.
+    statements.push(
+      guardStatement(db, 'EXISTS (SELECT 1 FROM task_sessions WHERE id = ? AND ended_at = ? AND revision = ?)', [
+        running.id,
+        stopAt,
+        running.revision + 1,
+      ]),
+    )
     statements.push(...outcomeTaskStatements(db, running.task_id, outcome, input.blockedReason, now))
+  } else {
+    // Starting without switching must not race another start that committed after the pre-read.
+    statements.push(guardStatement(db, 'NOT EXISTS (SELECT 1 FROM task_sessions WHERE ended_at IS NULL AND id <> ?)', [newSessionId]))
   }
 
   statements.push(
@@ -386,21 +415,26 @@ timerRoutes.post('/native/timer/start', async (c) => {
       .bind(newSessionId, input.taskId, startedAt, day, input.idempotencyKey ?? null, now),
   )
 
-  if (task.status === 'todo') {
-    statements.push(
-      db
-        .prepare("UPDATE tasks SET status = 'in_progress', revision = revision + 1, updated_at = ?1 WHERE id = ?2")
-        .bind(now, input.taskId),
-    )
-  }
+  // The predicate, not the pre-read, decides: a task completed meanwhile is not moved back to in progress.
+  statements.push(
+    db
+      .prepare("UPDATE tasks SET status = 'in_progress', revision = revision + 1, updated_at = ?1 WHERE id = ?2 AND status = 'todo'")
+      .bind(now, input.taskId),
+  )
+  void task
 
   statements.push(...rollupStatements(db, now), bumpRevision(db))
 
   try {
     const results = await db.batch<{ id?: string }>(statements)
-    if (running && !results[0]?.results?.[0]) throw conflict()
+    void results
   } catch (error) {
     if (error instanceof ApiError) throw error
+    if (isOverlapFailure(error)) throw overlapError()
+    if (isGuardFailure(error)) {
+      if (running) throw conflict()
+      throw new ApiError(409, 'timer_already_running', 'A timer is already running. Stop or switch it first.')
+    }
     if (String(error).includes('UNIQUE constraint failed')) {
       if (input.idempotencyKey) {
         const existing = await db
@@ -448,10 +482,20 @@ timerRoutes.post('/native/timer/stop', async (c) => {
           ' revision = revision + 1, updated_at = ?5 WHERE id = ?6 AND ended_at IS NULL AND revision = ?7 RETURNING id',
       )
       .bind(endedAt, duration, input.outcome, input.handoffNote ?? null, now, current.id, expectedRev),
+    // A rejected stop must not still apply the outcome to the task.
+    guardStatement(db, 'EXISTS (SELECT 1 FROM task_sessions WHERE id = ? AND ended_at = ? AND revision = ?)', [
+      current.id,
+      endedAt,
+      expectedRev + 1,
+    ]),
     ...outcomeTaskStatements(db, current.task_id, input.outcome, input.blockedReason, now),
     ...rollupStatements(db, now),
     bumpRevision(db),
-  ])
+  ]).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    if (isOverlapFailure(error)) throw overlapError()
+    throw error
+  })
   if (!stopped?.results[0]) throw conflict()
   return c.json({ session: await loadSession(db, current.id) })
 })
@@ -508,6 +552,7 @@ timerRoutes.post('/native/timer/sessions', async (c) => {
         .first<SessionJoinRow>()
       if (existing) return c.json(sessionDto(existing), 200)
     }
+    if (isOverlapFailure(error)) throw overlapError()
     throw error
   }
 
@@ -568,9 +613,14 @@ timerRoutes.patch('/native/timer/sessions/:id', async (c) => {
         id,
         expectedRev,
       ),
+    guardStatement(db, 'EXISTS (SELECT 1 FROM task_sessions WHERE id = ? AND revision = ?)', [id, expectedRev + 1]),
     ...rollupStatements(db, now),
     bumpRevision(db),
-  ])
+  ]).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    if (isOverlapFailure(error)) throw overlapError()
+    throw error
+  })
   if (!updated?.results[0]) throw conflict()
   return c.json(await loadSession(db, id))
 })
@@ -578,12 +628,22 @@ timerRoutes.patch('/native/timer/sessions/:id', async (c) => {
 timerRoutes.delete('/native/timer/sessions/:id', async (c) => {
   const id = readId(c)
   const db = c.env.DB
+  const revisionRaw = c.req.query('revision')
+  const revision = revisionRaw === undefined ? NaN : Number(revisionRaw)
+  if (!Number.isInteger(revision) || revision < 1) throw invalid('Pass the session revision you saw as ?revision=.')
+  const existing = await db.prepare('SELECT id, revision FROM task_sessions WHERE id = ?').bind(id).first<{ id: string; revision: number }>()
+  if (!existing) throw notFound()
+  if (existing.revision !== revision) throw conflict()
   const now = Date.now()
   const [deleted] = await db.batch<{ id: string }>([
-    db.prepare('DELETE FROM task_sessions WHERE id = ? RETURNING id').bind(id),
+    db.prepare('DELETE FROM task_sessions WHERE id = ? AND revision = ? RETURNING id').bind(id, revision),
+    guardStatement(db, 'NOT EXISTS (SELECT 1 FROM task_sessions WHERE id = ?)', [id]),
     ...rollupStatements(db, now),
     bumpRevision(db),
-  ])
-  if (!deleted?.results[0]) throw notFound()
+  ]).catch((error: unknown) => {
+    if (isGuardFailure(error)) throw conflict()
+    throw error
+  })
+  if (!deleted?.results[0]) throw conflict()
   return c.json({ deleted: id })
 })

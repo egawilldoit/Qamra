@@ -244,7 +244,8 @@ test('money API: period, movements, obligations pay/undo, caps, day close and ro
     operationId: 'dc-1',
   })
   assert.equal(dc.status, 201)
-  assert.equal(dc.body.activeDateAfter, '2026-12-02')
+  // Dec 1 is earlier than the active date (today, Dec 29), so recording it does not move the active date backward.
+  assert.equal(dc.body.activeDateAfter, p.body.activeDate)
 
   // Period rollover carries forward cash & pending obligation and generates template occurrence
   const ro = await call('POST', '/api/native/money/rollover', {
@@ -359,4 +360,75 @@ test('money API: rollover stores EGA enum values and cancels carried source bill
   assert.equal(carried.length, 1)
   assert.equal(carried[0]!.description, 'Internet')
   assert.equal(carried[0]!.due_date, '2027-01-10')
+})
+
+test('money API: rollover rejects overlap and missing verified amount, and generates non-monthly templates', async () => {
+  const { db, call } = setup()
+  const p = await call('POST', '/api/native/money/periods', { startDate: '2026-12-01', endDate: '2026-12-31', openingAmountMinor: 100_000 })
+  assert.equal(p.status, 201)
+
+  const overlap = await call('POST', '/api/native/money/rollover', {
+    sourcePeriodId: p.body.id, startDate: '2026-12-15', endDate: '2027-01-15', openingMode: 'carry_forward', unpaidTreatment: 'carry_forward', operationId: 'ro-overlap',
+  })
+  assert.equal(overlap.status, 400, JSON.stringify(overlap.body))
+
+  const missing = await call('POST', '/api/native/money/rollover', {
+    sourcePeriodId: p.body.id, openingMode: 'verified_source', differenceAccepted: true, unpaidTreatment: 'carry_forward', operationId: 'ro-missing',
+  })
+  assert.equal(missing.status, 400, JSON.stringify(missing.body))
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM money_periods').get() as { n: number }).n), 1)
+
+  const quarterly = await call('POST', '/api/native/money/obligation-templates', {
+    periodId: p.body.id, description: 'Quarterly tax', amountMinor: 30_000, cadence: 'quarterly', dueDayOfMonth: 15, startDate: '2026-10-01',
+  })
+  assert.equal(quarterly.status, 201, JSON.stringify(quarterly.body))
+  const weekly = await call('POST', '/api/native/money/obligation-templates', {
+    periodId: p.body.id, description: 'Weekly market', amountMinor: 5_000, cadence: 'weekly', dueWeekday: 3, startDate: '2026-12-01',
+  })
+  assert.equal(weekly.status, 201, JSON.stringify(weekly.body))
+
+  const ro = await call('POST', '/api/native/money/rollover', {
+    sourcePeriodId: p.body.id, openingMode: 'carry_forward', unpaidTreatment: 'carry_forward', operationId: 'ro-cadence',
+  })
+  assert.equal(ro.status, 201, JSON.stringify(ro.body))
+  const generated = db.prepare("SELECT description, period_start FROM money_obligations WHERE template_id IS NOT NULL AND period_start >= '2027-01-01' ORDER BY description, period_start").all() as { description: string; period_start: string }[]
+  assert.equal(generated.filter((g) => g.description === 'Quarterly tax').length, 1)
+  assert.equal(generated.filter((g) => g.description === 'Weekly market').length, 4)
+})
+
+test('money API: booking dates stay in the period, opening movements are refused, linked payments cannot be deleted', async () => {
+  const { db, call } = setup()
+  const p = await call('POST', '/api/native/money/periods', { startDate: '2026-12-01', endDate: '2026-12-31', openingAmountMinor: 100_000 })
+  const outside = await call('POST', '/api/native/money/movements', { periodId: p.body.id, kind: 'expense', amountMinor: 1_000, bookingDate: '2027-01-02', category: 'groceries' })
+  assert.equal(outside.status, 400, JSON.stringify(outside.body))
+  const opening = await call('POST', '/api/native/money/movements', { periodId: p.body.id, kind: 'opening', amountMinor: 1_000, bookingDate: '2026-12-02' })
+  assert.equal(opening.status, 400, JSON.stringify(opening.body))
+
+  const bill = await call('POST', '/api/native/money/obligations', { periodId: p.body.id, description: 'Water', amountMinor: 8_000, dueDate: '2026-12-10' })
+  const paid = await call('POST', '/api/native/money/obligations/' + bill.body.id + '/pay', { version: bill.body.version, paidDate: '2026-12-10' })
+  assert.equal(paid.status, 200, JSON.stringify(paid.body))
+  const paymentId = (db.prepare('SELECT payment_expense_id FROM money_obligations WHERE id = ?').get(bill.body.id) as { payment_expense_id: string }).payment_expense_id
+  const del = await call('DELETE', '/api/native/money/movements/' + paymentId)
+  assert.equal(del.status, 409, JSON.stringify(del.body))
+  assert.equal((db.prepare('SELECT state FROM money_obligations WHERE id = ?').get(bill.body.id) as { state: string }).state, 'paid')
+})
+
+test('money API: paying a fixed bill today does not raise the start-of-day daily reference', async () => {
+  const { db, call } = setup()
+  const today = new Date().toISOString().slice(0, 10)
+  const monthStart = today.slice(0, 7) + '-01'
+  const [y, m] = today.split('-').map(Number)
+  const monthEnd = new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10)
+  const p = await call('POST', '/api/native/money/periods', { startDate: monthStart, endDate: monthEnd, openingAmountMinor: 100_000 })
+  assert.equal(p.status, 201, JSON.stringify(p.body))
+  const bill = await call('POST', '/api/native/money/obligations', { periodId: p.body.id, description: 'Rent', amountMinor: 25_000, dueDate: today, purpose: 'fixed' })
+  assert.equal(bill.status, 201, JSON.stringify(bill.body))
+  // The bill existed before today, so it is part of today's start-of-day commitments.
+  db.prepare('UPDATE money_obligations SET created_at = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, bill.body.id)
+  const before = await call('GET', '/api/native/money/summary')
+  const paid = await call('POST', '/api/native/money/obligations/' + bill.body.id + '/pay', { version: bill.body.version, paidDate: today })
+  assert.equal(paid.status, 200, JSON.stringify(paid.body))
+  const after = await call('GET', '/api/native/money/summary')
+  assert.equal(before.body.dailyAllowance.available, true)
+  assert.equal(after.body.dailyAllowance.referenceMinor, before.body.dailyAllowance.referenceMinor)
 })

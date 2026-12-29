@@ -351,6 +351,10 @@ export async function missingPins(view: View): Promise<ItemDto[]> {
     view.db.prepare(
       `SELECT * FROM pins WHERE item_id NOT IN (
          SELECT i.id ${FROM_ITEMS})
+       -- An EGA pin hidden only because EGA sync is off still exists; it is not a missing item.
+       AND NOT (connection_id = 'ega'
+         AND (SELECT ega_sync_enabled FROM settings WHERE id = 1) = 0
+         AND EXISTS (SELECT 1 FROM items i WHERE i.id = pins.item_id))
        ORDER BY pinned_at DESC LIMIT 100`,
     ),
   )

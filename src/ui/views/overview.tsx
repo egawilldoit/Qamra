@@ -3,6 +3,7 @@ import { localDate } from '../../domain/time'
 import { ItemList } from '../components/item-row'
 import { Loaded } from '../components/loader'
 import { NativeTaskRow, useEgaSync, useNativeToday } from '../components/native'
+import { Button } from '../components/button'
 import { PageHeader, Section } from '../components/section'
 import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
 import { formatUnits } from '../lib/format'
@@ -27,7 +28,7 @@ function OverviewSections({ data }: { data: OverviewDto }) {
   const todayCoverage = egaSyncEnabled ? coverage.filter((scope) => scope.scopeId === 'ega:today') : []
   const ega = egaSyncEnabled ? connections.filter((connection) => connection.id === 'ega') : []
 
-  const totalTodayCount = nativeTasks.length + (egaSyncEnabled ? today.items.length : 0)
+  const totalTodayCount = nativeTasks.length + (egaSyncEnabled ? today.count.value : 0)
 
   return (
     <div className="space-y-8">
@@ -54,6 +55,14 @@ function OverviewSections({ data }: { data: OverviewDto }) {
         )}
       </Section>
       <Section title="Today" count={totalTodayCount} to="/today" linkLabel="See the plan">
+        {nativeToday.isError ? (
+          <p role="alert" className="py-2 text-sm text-warn">
+            Qamra tasks could not be loaded.{' '}
+            <Button variant="quiet" size="sm" onClick={() => void nativeToday.refetch()}>Try again</Button>
+          </p>
+        ) : nativeToday.isPending ? (
+          <p className="py-2 text-sm text-ink-soft">Loading Qamra tasks…</p>
+        ) : null}
         {nativeTasks.length > 0 ? (
           <ul className="divide-y divide-line">
             {nativeTasks.slice(0, 6).map((task) => (
@@ -70,7 +79,7 @@ function OverviewSections({ data }: { data: OverviewDto }) {
         {egaSyncEnabled && today.items.length > 0 ? (
           <ItemList items={today.items.map((row) => row.item)} label="Today" flat />
         ) : null}
-        {totalTodayCount === 0 ? (
+        {totalTodayCount === 0 && !nativeToday.isError && !nativeToday.isPending ? (
           egaSyncEnabled ? (
             <EmptyState
               kind={emptyKind(todayCoverage, ega, today.count.exact)}

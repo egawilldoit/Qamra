@@ -86,6 +86,7 @@ export function TodayView() {
   const inProgress = nativeTasks.filter((t) => t.status === 'in_progress')
   const blocked = nativeTasks.filter((t) => t.status === 'blocked')
   const planned = nativeTasks.filter((t) => t.status !== 'in_progress' && t.status !== 'blocked' && t.status !== 'done' && t.status !== 'canceled')
+  const done = nativeTasks.filter((t) => t.status === 'done')
 
   return (
     <>
@@ -116,6 +117,8 @@ export function TodayView() {
             Today tasks could not be loaded.{' '}
             <Button variant="quiet" size="sm" onClick={() => void nativeToday.refetch()}>Try again</Button>
           </div>
+        ) : nativeToday.isPending ? (
+          <p className="text-sm text-ink-soft">Loading tasks…</p>
         ) : nativeTasks.length === 0 ? (
           <p className="text-sm text-ink-soft">
             No tasks planned, pinned, or in progress for this day. Plan tasks from any project.
@@ -144,6 +147,15 @@ export function TodayView() {
               <Section title="Blocked" count={blocked.length}>
                 <ul className="divide-y divide-line">
                   {blocked.map((task) => (
+                    <NativeTaskRow key={task.id} task={task} today={shown ?? planningToday} planningToday={planningToday} showProject />
+                  ))}
+                </ul>
+              </Section>
+            ) : null}
+            {done.length > 0 ? (
+              <Section title="Completed" count={done.length}>
+                <ul className="divide-y divide-line">
+                  {done.map((task) => (
                     <NativeTaskRow key={task.id} task={task} today={shown ?? planningToday} planningToday={planningToday} showProject />
                   ))}
                 </ul>

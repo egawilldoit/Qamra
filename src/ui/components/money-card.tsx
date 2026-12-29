@@ -10,7 +10,7 @@ type CardSummary =
       hasPeriod: true
       cash: { recordedCashMinor: number | null }
       reserves: { safeFlexibleMinor: number } | null
-      dailyAllowance: { available: false } | { available: true; dailyRemainingMinor: number }
+      dailyAllowance: { available: false } | { available: true; allowanceAvailable: boolean; dailyRemainingMinor: number }
     }
 
 /** Compact Money summary strip for Overview. */
@@ -48,7 +48,7 @@ export function MoneySummaryCard() {
         <div>
           <p className="text-xs text-ink-soft">Today left</p>
           <p className="font-semibold tabular-nums">
-            {dailyAllowance.available ? formatMadMinor(dailyAllowance.dailyRemainingMinor) : '—'}
+            {dailyAllowance.available && dailyAllowance.allowanceAvailable ? formatMadMinor(dailyAllowance.dailyRemainingMinor) : "—"}
           </p>
         </div>
       </div>

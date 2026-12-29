@@ -47,7 +47,10 @@ export function buildPreImportReport(exportFile, d1State) {
     .filter((p) => p.norm.length > 0)
 
   for (const p of egaProjects) {
-    const linkedId = mapByEga.get(p.id) ?? linkByEga.get(p.id) ?? null
+    // Same precedence as convert-to-d1.mjs: earlier map, project link, projects.ega_project_id, projects.id.
+    const byEgaColumn = d1State.projects.find((q) => q.ega_project_id === p.id)?.id ?? null
+    const byOwnId = qamraById.has(p.id) ? p.id : null
+    const linkedId = mapByEga.get(p.id) ?? linkByEga.get(p.id) ?? byEgaColumn ?? byOwnId
     const tasks = taskCountByEga.get(p.id) ?? 0
     if (linkedId && qamraById.has(linkedId)) {
       merged.push({
@@ -145,7 +148,7 @@ function main() {
   }
   const exportFile = JSON.parse(readFileSync(input, 'utf8'))
   const [projects, links, projectMap, sessionCount, expenseCount] = queryD1(args, [
-    'SELECT id, name, archived, is_inbox FROM projects',
+    'SELECT id, name, archived, is_inbox, ega_project_id FROM projects',
     'SELECT connection_id, identity_type, native_id, project_id FROM project_links',
     'SELECT ega_project_id, project_id FROM ega_project_map',
     'SELECT COUNT(*) AS n FROM task_sessions',
@@ -161,7 +164,13 @@ function main() {
 
   console.log('Pre-import report (' + report.totalEgaProjects + ' EGA projects):')
   console.log('  Will merge into existing Qamra projects: ' + report.merged.length)
+  for (const m of report.merged) {
+    console.log('    - EGA "' + m.egaName + '" (' + m.egaId + ') -> Qamra "' + m.qamraName + '" (' + m.qamraId + ')')
+  }
   console.log('  Will be created NEW:                     ' + report.created.length)
+  for (const c of report.created) {
+    console.log('    - EGA "' + c.egaName + '" (' + c.egaId + ') [' + c.status + ', ' + c.tasks + ' tasks]')
+  }
   for (const [status, count] of Object.entries(report.byStatus)) {
     console.log('    - ' + status + ': ' + count)
   }
