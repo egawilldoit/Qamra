@@ -14,8 +14,9 @@ import {
   canonicalDirection,
   defaultCountsInDaily,
   defaultMoneyRolloverRange,
+  isMoneyCategory,
 } from '../../domain/money'
-import { addDays, localDate } from '../../domain/time'
+import { addDays, daysBetween, localDate } from '../../domain/time'
 import { ApiError, conflict, invalid, notFound } from '../errors'
 import { type AppEnv, planDate, readBody, readId } from './input'
 
@@ -25,6 +26,16 @@ const newId = (prefix: string) => prefix + '_' + crypto.randomUUID().replaceAll(
 const optText = (max: number) => z.string().trim().max(max).nullable().optional()
 const minorInt = z.number().int().min(1).max(2_147_483_647)
 const nonNegMinor = z.number().int().min(0).max(2_147_483_647)
+
+/** New writes accept only EGA House categories; '' clears the category. */
+function checkCategory(category: string | null | undefined, kind: string | null, keep: string | null = null): string | null {
+  if (category === undefined || category === null || category === '') return null
+  if (kind !== null && kind !== 'expense') throw invalid('Only expense movements have a spending category.')
+  if (!isMoneyCategory(category) && category !== keep) throw invalid('Choose a supported category.')
+  return category
+}
+
+const OBLIGATION_KINDS = ['bill', 'subscription'] as const
 
 type PeriodRow = {
   id: string
@@ -623,7 +634,7 @@ moneyRoutes.post('/native/money/movements', async (c) => {
   if (!direction) throw invalid('Direction (in or out) is required for reconciliation adjustments.')
   const bookingDate = input.bookingDate ?? localDate(Date.now(), settings.planning_zone)
   const purpose = input.purpose ?? null
-  const category = input.category ?? null
+  const category = checkCategory(input.category, input.kind)
   const countsInDaily =
     input.countsInDaily !== undefined
       ? input.countsInDaily
@@ -695,6 +706,8 @@ moneyRoutes.patch('/native/money/movements/:id', async (c) => {
   if (!current || current.deleted_at !== null) throw notFound()
   const amount = input.amountMinor ?? current.amount_minor
   if (current.kind !== 'opening' && amount < 1) throw invalid('Amount must be at least 0.01 MAD.')
+  // An imported category outside the EGA list may stay; changing it requires a supported one.
+  const category = input.category === undefined ? null : checkCategory(input.category, current.kind, current.category)
 
   const now = Date.now()
   const expectedVersion = input.version ?? current.version
@@ -715,7 +728,7 @@ moneyRoutes.patch('/native/money/movements/:id', async (c) => {
         amount,
         input.bookingDate ?? current.booking_date,
         input.category !== undefined ? 1 : 0,
-        input.category ?? null,
+        category,
         input.itemLabel !== undefined ? 1 : 0,
         input.itemLabel ?? null,
         input.note !== undefined ? 1 : 0,
@@ -780,10 +793,10 @@ moneyRoutes.get('/native/money/obligations', async (c) => {
 })
 
 const createTemplateBody = z.object({
-  kind: z.string().trim().min(1).max(40).default('bill'),
+  kind: z.enum(OBLIGATION_KINDS).default('bill'),
   description: z.string().trim().min(1).max(160),
   amountMinor: minorInt,
-  cadence: z.enum(['monthly', 'weekly', 'once']).default('monthly'),
+  cadence: z.enum(['monthly', 'weekly', 'quarterly', 'semiannual', 'annual']).default('monthly'),
   dueDayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
   category: optText(64),
   purpose: z.enum(MONEY_PURPOSES).default('fixed'),
@@ -820,6 +833,7 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
   const id = newId('mot')
   const startDate = period?.start_date ?? today
   const countsInDaily = input.countsInDaily ?? (input.purpose !== 'fixed')
+  const category = checkCategory(input.category, null) ?? 'bills'
 
   const statements: D1PreparedStatement[] = [
     db
@@ -837,7 +851,7 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
         startDate,
         input.purpose,
         countsInDaily ? 1 : 0,
-        input.category ?? 'bills',
+        category,
         key,
         now,
       ),
@@ -863,7 +877,7 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
           due,
           input.purpose,
           countsInDaily ? 1 : 0,
-          input.category ?? 'bills',
+          category,
           today,
           'ob:' + id + ':' + period.start_date,
           now,
@@ -879,7 +893,7 @@ moneyRoutes.post('/native/money/obligation-templates', async (c) => {
 
 const createObligationBody = z.object({
   periodId: z.string().trim().min(1).max(64).optional(),
-  kind: z.string().trim().min(1).max(40).default('bill'),
+  kind: z.enum(OBLIGATION_KINDS).default('bill'),
   description: z.string().trim().min(1).max(160),
   amountMinor: minorInt,
   dueDate: planDate.nullable().optional(),
@@ -904,6 +918,7 @@ moneyRoutes.post('/native/money/obligations', async (c) => {
   const today = localDate(Date.now(), settings.planning_zone)
   const now = Date.now()
   const id = newId('mo')
+  const category = checkCategory(input.category, null) ?? 'bills'
 
   await db.batch([
     db
@@ -921,7 +936,7 @@ moneyRoutes.post('/native/money/obligations', async (c) => {
         input.dueDate ?? null,
         input.purpose,
         input.purpose === 'fixed' ? 0 : 1,
-        input.category ?? 'bills',
+        category,
         today,
         key,
         now,
@@ -1130,6 +1145,13 @@ const capBody = z.object({
 moneyRoutes.put('/native/money/caps', async (c) => {
   const input = await readBody(c, capBody)
   const db = c.env.DB
+  if (!isMoneyCategory(input.category)) {
+    // Removing a cap imported under an older category stays possible.
+    const existing = input.capMinor === null
+      ? await db.prepare('SELECT category FROM money_category_caps WHERE category = ?').bind(input.category).first()
+      : null
+    if (!existing) throw invalid('Choose a supported category.')
+  }
   const now = Date.now()
   if (input.capMinor === null) {
     await db.batch([
@@ -1301,7 +1323,11 @@ const rolloverBody = z.object({
   sourcePeriodId: z.string().trim().min(1).max(64).optional(),
   startDate: planDate.optional(),
   endDate: planDate.optional(),
-  openingMode: z.enum(['carry_forward', 'verified']).default('carry_forward'),
+  // EGA House stores 'verified_source'; 'verified' is accepted as an older alias.
+  openingMode: z
+    .enum(['carry_forward', 'verified_source', 'verified'])
+    .default('carry_forward')
+    .transform((mode) => (mode === 'verified' ? 'verified_source' : mode)),
   verifiedOpeningMinor: nonNegMinor.optional(),
   differenceAccepted: z.boolean().default(false),
   unpaidTreatment: z.enum(['keep_pending', 'carry_forward', 'cancel']).default('carry_forward'),
@@ -1344,18 +1370,18 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
 
   const assessment = assessMoneyRollover({
     modeledClosingCashMinor: snap.recordedCashMinor,
-    verifiedClosingCashMinor: input.openingMode === 'verified' ? (input.verifiedOpeningMinor ?? null) : null,
+    verifiedClosingCashMinor: input.openingMode === 'verified_source' ? (input.verifiedOpeningMinor ?? null) : null,
     differenceAccepted: input.differenceAccepted,
     pendingOccurrences: pendingObs.map((o) => ({ id: o.id, amountMinor: o.amount_minor })),
     unpaidTreatment: input.unpaidTreatment,
-    openingMode: input.openingMode,
+    openingMode: input.openingMode === 'verified_source' ? 'verified' : 'carry_forward',
   })
   if (!assessment.canProceed) {
     throw invalid([...assessment.blockers, ...assessment.choices].join(' '))
   }
 
   const openingMinor =
-    input.openingMode === 'verified'
+    input.openingMode === 'verified_source'
       ? input.verifiedOpeningMinor!
       : (snap.recordedCashMinor as number)
 
@@ -1365,15 +1391,26 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
   const rolloverId = newId('mpr')
   const settings = await readSettings(db)
   const today = localDate(now, settings.planning_zone)
-  const successorActive = today >= startDate && today <= endDate ? today : startDate
+  // EGA House: the successor active date is its start date.
+  const successorActive = startDate
 
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         'INSERT INTO money_periods (id, start_date, end_date, currency, timezone, active_date, lifecycle, initialization, opening_movement_id, day_start_setup_completed, version, created_at, updated_at)' +
-          " VALUES (?1, ?2, ?3, 'MAD', ?4, ?5, 'tracking', 'initialized', ?6, 1, 1, ?7, ?7)",
+          " VALUES (?1, ?2, ?3, 'MAD', ?4, ?5, 'tracking', ?8, ?6, 1, 1, ?7, ?7)",
       )
-      .bind(successorId, startDate, endDate, source.timezone, successorActive, openingId, now),
+      .bind(
+        successorId,
+        startDate,
+        endDate,
+        source.timezone,
+        successorActive,
+        openingId,
+        now,
+        // EGA House: a verified opening keeps reconciled evidence; a carried one is initialized.
+        input.openingMode === 'verified_source' ? 'reconciled' : 'initialized',
+      ),
     db
       .prepare(
         'INSERT INTO personal_expenses (id, kind, direction, occurred_at, booking_date, amount_minor, currency, item_label, note, counts_in_daily, period_id, idempotency_key, create_fingerprint, version, created_at, updated_at)' +
@@ -1409,41 +1446,49 @@ moneyRoutes.post('/native/money/rollover', async (c) => {
   let cancelledCount = 0
   for (const ob of pendingObs) {
     if (input.unpaidTreatment === 'carry_forward') {
+      // EGA House: template-backed occurrences are regenerated by their template, so they are not carried.
+      if (ob.template_id !== null) continue
       carriedCount += 1
+      const due =
+        ob.due_date === null
+          ? null
+          : (() => {
+              const shifted = addDays(startDate, Math.max(0, daysBetween(source.start_date, ob.due_date)))
+              return shifted > endDate ? endDate : shifted
+            })()
       statements.push(
         db
           .prepare(
             'INSERT OR IGNORE INTO money_obligations (id, template_id, kind, description, amount_minor, currency, period_start, period_end, due_date, purpose, counts_in_daily, category, state, state_effective_date, state_history, idempotency_key, create_fingerprint, version, created_at, updated_at)' +
-              " VALUES (?1, ?2, ?3, ?4, ?5, 'MAD', ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, '[]', ?13, ?13, 1, ?14, ?14)",
+              " VALUES (?1, NULL, ?2, ?3, ?4, 'MAD', ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?5, '[]', ?11, ?11, 1, ?12, ?12)",
           )
           .bind(
             newId('mo'),
-            ob.template_id,
             ob.kind,
-            ob.description + ' (carried)',
+            ob.description,
             ob.amount_minor,
             startDate,
             endDate,
-            startDate,
+            due,
             ob.purpose,
             ob.counts_in_daily,
-            ob.category,
-            today,
+            ob.category ?? (ob.kind === 'subscription' ? 'subscriptions' : 'bills'),
             'carry:' + ob.id + ':' + successorId,
             now,
           ),
       )
+      // EGA House cancels the carried source occurrence and keeps the reason.
       statements.push(
         db
-          .prepare("UPDATE money_obligations SET state = 'waived', state_reason = 'Carried forward', version = version + 1, updated_at = ?1 WHERE id = ?2")
-          .bind(now, ob.id),
+          .prepare("UPDATE money_obligations SET state = 'cancelled', state_effective_date = ?1, state_reason = 'Carried forward', version = version + 1, updated_at = ?2 WHERE id = ?3")
+          .bind(source.end_date, now, ob.id),
       )
     } else if (input.unpaidTreatment === 'cancel') {
       cancelledCount += 1
       statements.push(
         db
-          .prepare("UPDATE money_obligations SET state = 'waived', state_reason = 'Cancelled at rollover', version = version + 1, updated_at = ?1 WHERE id = ?2")
-          .bind(now, ob.id),
+          .prepare("UPDATE money_obligations SET state = 'cancelled', state_effective_date = ?1, state_reason = 'Cancelled at rollover', version = version + 1, updated_at = ?2 WHERE id = ?3")
+          .bind(source.end_date, now, ob.id),
       )
     }
   }

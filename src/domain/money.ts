@@ -23,22 +23,52 @@ export type MoneyPurpose = (typeof MONEY_PURPOSES)[number]
 export const MONEY_PERIOD_LIFECYCLES = ['tracking', 'superseded', 'ended', 'rolled_over'] as const
 export type MoneyPeriodLifecycle = (typeof MONEY_PERIOD_LIFECYCLES)[number]
 
+/** EGA House expense categories (packages/domain/src/expenses.ts, MONEY-05 taxonomy), in EGA order. */
 export const MONEY_CATEGORIES = [
-  'food',
-  'groceries',
   'coffee',
+  'groceries',
+  'eating_out',
   'transport',
   'bills',
   'subscriptions',
+  'household',
   'health',
-  'shopping',
-  'entertainment',
-  'education',
-  'family',
-  'personal',
   'other',
+  'daily_usage',
+  'personal_care',
+  'work_tools',
+  'fun',
+  'emergency',
 ] as const
 export type MoneyCategory = (typeof MONEY_CATEGORIES)[number]
+
+export const MONEY_CATEGORY_LABELS: Readonly<Record<MoneyCategory, string>> = {
+  coffee: 'Coffee',
+  groceries: 'Groceries',
+  eating_out: 'Eating out',
+  transport: 'Transport',
+  bills: 'Bills',
+  subscriptions: 'Subscriptions',
+  household: 'Household',
+  health: 'Health',
+  other: 'Other',
+  daily_usage: 'Daily usage',
+  personal_care: 'Personal care',
+  work_tools: 'Work tools',
+  fun: 'Fun',
+  emergency: 'Emergency',
+}
+
+export function isMoneyCategory(value: unknown): value is MoneyCategory {
+  return typeof value === 'string' && (MONEY_CATEGORIES as readonly string[]).includes(value)
+}
+
+/** Readable label; an imported category outside the EGA list is shown as stored, made readable. */
+export function moneyCategoryLabel(value: string): string {
+  if (isMoneyCategory(value)) return MONEY_CATEGORY_LABELS[value]
+  const words = value.replaceAll('_', ' ').trim()
+  return words ? words[0]!.toUpperCase() + words.slice(1) : value
+}
 
 export const MONEY_FIXED_EXPENSE_CATEGORIES: ReadonlySet<string> = new Set([
   'bills',
@@ -196,20 +226,51 @@ function addIsoDays(iso: string, delta: number): string {
   return date.toISOString().slice(0, 10)
 }
 
-/** Default successor range for a period: next calendar month if full month, else same span. */
+function isoParts(iso: string): { year: number; month: number; day: number } {
+  const [year = 0, month = 1, day = 1] = iso.split('-').map(Number)
+  return { year, month, day }
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+/**
+ * Default successor range, identical to EGA House money-rollover.ts:
+ * a source covering whole calendar months (starts on the 1st, ends on a month's
+ * last day) is followed by the same number of whole months; otherwise the
+ * successor keeps the source length in days.
+ */
 export function defaultMoneyRolloverRange(source: Readonly<{ startDate: string; endDate: string }>): {
   startDate: string
   endDate: string
 } {
   const startDate = addIsoDays(source.endDate, 1)
-  const [y = 2026, m = 1, d = 1] = startDate.split('-').map(Number)
-  if (d === 1) {
-    const nextMonthStart = new Date(Date.UTC(y, m, 1))
-    const lastDay = new Date(nextMonthStart.getTime() - 86_400_000)
-    return { startDate, endDate: lastDay.toISOString().slice(0, 10) }
+  const sourceStart = isoParts(source.startDate)
+  const sourceEnd = isoParts(source.endDate)
+  const fullMonths =
+    sourceStart.day === 1 &&
+    sourceEnd.day === daysInMonth(sourceEnd.year, sourceEnd.month)
+  if (fullMonths) {
+    const monthSpan =
+      (sourceEnd.year - sourceStart.year) * 12 +
+      (sourceEnd.month - sourceStart.month) +
+      1
+    const successorStart = isoParts(startDate)
+    const endMonthIndex = successorStart.month - 1 + (monthSpan - 1)
+    const endYear = successorStart.year + Math.floor(endMonthIndex / 12)
+    const endMonth = (endMonthIndex % 12) + 1
+    const endDay = daysInMonth(endYear, endMonth)
+    return {
+      startDate,
+      endDate: String(endYear).padStart(4, '0') + '-' + String(endMonth).padStart(2, '0') + '-' + String(endDay).padStart(2, '0'),
+    }
   }
-  const span = Math.max(1, inclusiveDayCount(source.startDate, source.endDate))
-  return { startDate, endDate: addIsoDays(startDate, span - 1) }
+  const length = inclusiveDayCount(source.startDate, source.endDate)
+  return {
+    startDate,
+    endDate: addIsoDays(startDate, Math.max(length, 1) - 1),
+  }
 }
 
 export type MoneyRolloverUnpaidTreatment = 'keep_pending' | 'carry_forward' | 'cancel'

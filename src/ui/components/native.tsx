@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Pin, PinOff } from 'lucide-react'
+import { MoreHorizontal, Pin, PinOff } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
 import { Button, IconButton, Select, TextInput } from './button'
 import { TaskTimerButton } from './timer'
@@ -265,48 +265,64 @@ export function NativeTaskRow({ task, today, showProject = false, planningToday 
   const total = (task.subtasks ?? []).length
   const plannedToday = task.plannedForDate !== null && task.plannedForDate <= today
   const statusId = useId()
+  const panelId = useId()
+  const closed = task.status === 'done' || task.status === 'canceled'
   return (
-    <li className="py-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <div className="min-w-0 flex-1 basis-48">
-          <p className={'break-words font-medium ' + (task.status === 'done' || task.status === 'canceled' ? 'text-ink-soft' : '')}>
-            {task.focusPin ? <Pin aria-hidden="true" className="mr-1 inline size-4 align-[-2px]" /> : null}
+    <li className="py-1">
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0 flex-1 py-1">
+          <p className={'break-words font-medium leading-snug ' + (closed ? 'text-ink-soft' : '')}>
+            {task.focusPin ? (
+              <>
+                <Pin aria-hidden="true" className="mr-1 inline size-3.5 align-[-1px] text-accent" />
+                <span className="sr-only">Pinned to focus: </span>
+              </>
+            ) : null}
             {task.title}
           </p>
-          <p className="flex flex-wrap gap-x-3 text-sm text-ink-soft">
+          <p className="flex flex-wrap gap-x-2 text-xs text-ink-soft">
             <span>{STATUS_LABEL[task.status]}</span>
-            {task.focusPin ? <span>Pinned to focus</span> : null}
             {showProject && task.projectName ? (
-              <Link to="/projects/$id" params={{ id: task.projectId }} className="inline-flex min-h-11 items-center">{task.projectName}</Link>
+              <Link to="/projects/$id" params={{ id: task.projectId }} className="inline-flex min-h-6 items-center">{task.projectName}</Link>
             ) : null}
             {task.plannedForDate ? <span className="tabular-nums">Planned {task.plannedForDate}</span> : null}
             {task.dueDate ? <span className="tabular-nums">Due {task.dueDate}</span> : null}
             {task.priority !== 'medium' ? <span>{task.priority[0]!.toUpperCase() + task.priority.slice(1)} priority</span> : null}
+            {total > 0 ? <span className="tabular-nums">Subtasks {done}/{total}</span> : null}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <TaskTimerButton taskId={task.id} taskTitle={task.title} />
-          <label htmlFor={statusId} className="sr-only">Status of {task.title}</label>
-          <Select id={statusId} value={task.status} onChange={(e) => update.mutate({ status: e.target.value })}>
-            {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-          </Select>
-          <IconButton
-            label={task.focusPin ? 'Unpin ' + task.title + ' from focus' : 'Pin ' + task.title + ' to focus'}
-            pressed={task.focusPin}
-            onClick={() => update.mutate({ focusPin: !task.focusPin })}
-          >
-            {task.focusPin ? <PinOff aria-hidden="true" className="size-4" /> : <Pin aria-hidden="true" className="size-4" />}
-          </IconButton>
-          <Button variant="quiet" size="sm" aria-pressed={plannedToday} onClick={() => update.mutate({ plannedForDate: plannedToday ? null : today })}>
-            {plannedToday ? 'Unplan' : planningToday !== undefined && planningToday !== today ? 'Plan for ' + today : 'Plan today'}
-          </Button>
-          <Button variant="quiet" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-            Subtasks{total > 0 ? ' ' + done + '/' + total : ''}
-          </Button>
-        </div>
+        <TaskTimerButton taskId={task.id} taskTitle={task.title} />
+        <IconButton
+          label={(open ? 'Hide' : 'Show') + ' actions for ' + task.title}
+          aria-expanded={open}
+          aria-controls={panelId}
+          pressed={open}
+          onClick={() => setOpen(!open)}
+        >
+          <MoreHorizontal aria-hidden="true" className="size-5" />
+        </IconButton>
       </div>
       {update.isError ? <p role="alert" className="text-sm">The change was not saved. Reload and try again.</p> : null}
-      {open ? <Subtasks task={task} /> : null}
+      {open ? (
+        <div id={panelId} role="group" aria-label={'Actions for ' + task.title} className="mb-2 mt-1 space-y-2 rounded-panel border border-line bg-surface p-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 flex-1 basis-36">
+              <label htmlFor={statusId} className="mb-1 block text-xs font-medium text-ink-soft">Status</label>
+              <Select id={statusId} className="w-full" value={task.status} onChange={(e) => update.mutate({ status: e.target.value })}>
+                {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+              </Select>
+            </div>
+            <Button variant="quiet" size="sm" aria-pressed={task.focusPin} onClick={() => update.mutate({ focusPin: !task.focusPin })}>
+              {task.focusPin ? <PinOff aria-hidden="true" className="size-4" /> : <Pin aria-hidden="true" className="size-4" />}
+              {task.focusPin ? 'Unpin from focus' : 'Pin to focus'}
+            </Button>
+            <Button variant="quiet" size="sm" aria-pressed={plannedToday} onClick={() => update.mutate({ plannedForDate: plannedToday ? null : today })}>
+              {plannedToday ? 'Unplan' : planningToday !== undefined && planningToday !== today ? 'Plan for ' + today : 'Plan today'}
+            </Button>
+          </div>
+          <Subtasks task={task} />
+        </div>
+      ) : null}
     </li>
   )
 }

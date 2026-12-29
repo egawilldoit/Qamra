@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
-import { Bot, House, Inbox, Menu, PanelLeftClose, PanelLeftOpen, Timer, X } from 'lucide-react'
+import { Bot, CalendarClock, House, Inbox, Menu, PanelLeftClose, PanelLeftOpen, Timer, Wallet, X } from 'lucide-react'
 import type { ConnectionDto, TimerDto } from '../shared/api'
 import { localDate } from '../domain/time'
 import {
@@ -40,6 +40,8 @@ function cx(...values: Array<string | false | null | undefined>): string {
 
 const TABS = [
   { to: '/', label: 'Overview', icon: House },
+  { to: '/today', label: 'Today', icon: CalendarClock },
+  { to: '/money', label: 'Money', icon: Wallet },
   { to: '/needs-me', label: 'Needs me', icon: Inbox },
   { to: '/bots', label: 'Bots', icon: Bot },
 ] as const
@@ -293,7 +295,7 @@ export function Shell({ children }: { children: ReactNode }) {
         aria-label="Quick"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-rail-ink/15 bg-rail pb-safe text-rail-ink min-[760px]:hidden"
       >
-        <ul className="grid grid-cols-4">
+        <ul className="grid grid-cols-6">
           {TABS.map(({ to, label, icon: Icon }) => {
             const active = to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)
             const count = to === '/needs-me' ? countText : null

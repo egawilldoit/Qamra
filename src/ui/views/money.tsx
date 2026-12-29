@@ -1,8 +1,8 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Plus, Trash2, Undo2, Wallet, X } from 'lucide-react'
-import { MONEY_CATEGORIES, formatMadMinor, parseMadToMinor, type MoneyKind, type MoneyPurpose } from '../../domain/money'
+import { Check, Pencil, Plus, Trash2, Undo2, Wallet, X } from 'lucide-react'
+import { MONEY_CATEGORIES, formatMadMinor, moneyCategoryLabel, parseMadToMinor, type MoneyKind, type MoneyPurpose } from '../../domain/money'
 import { api } from '../lib/api'
 import { Button, IconButton, Select, TextInput } from '../components/button'
 import { useAnnounce } from '../components/live-region'
@@ -111,6 +111,31 @@ type TemplateDto = {
   dueDayOfMonth: number | null
   category: string | null
   lifecycle: string
+}
+
+const KIND_LABEL: Record<MoneyKind, string> = {
+  expense: 'Expense',
+  income: 'Income',
+  opening: 'Opening',
+  savings_transfer: 'Savings',
+  reconciliation_adjustment: 'Adjustment',
+}
+
+function minorToInput(minor: number): string {
+  return Math.floor(minor / 100) + '.' + String(minor % 100).padStart(2, '0')
+}
+
+/** Category picker options: the EGA list plus the current value when it is an imported category outside it. */
+function CategoryOptions({ current }: { current?: string | null }) {
+  const extra = current && !(MONEY_CATEGORIES as readonly string[]).includes(current) ? current : null
+  return (
+    <>
+      {MONEY_CATEGORIES.map((c) => (
+        <option key={c} value={c}>{moneyCategoryLabel(c)}</option>
+      ))}
+      {extra ? <option value={extra}>{moneyCategoryLabel(extra)} (imported)</option> : null}
+    </>
+  )
 }
 
 export const useMoneySummary = (periodId?: string) =>
@@ -228,7 +253,7 @@ function InitPeriodForm({ today }: { today: string }) {
 function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDate: string }) {
   const [kind, setKind] = useState<MoneyKind>('expense')
   const [amount, setAmount] = useState('')
-  const [category, setCategory] = useState('food')
+  const [category, setCategory] = useState<string>('groceries')
   const [itemLabel, setItemLabel] = useState('')
   const [note, setNote] = useState('')
   const [date, setDate] = useState(defaultDate)
@@ -308,9 +333,7 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
           <div>
             <label className="mb-1 block text-xs font-medium text-ink-soft">Category</label>
             <Select value={category} disabled={add.isPending} onChange={(e) => setCategory(e.target.value)} className="w-full">
-              {MONEY_CATEGORIES.filter((c) => c !== 'coffee').map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
+              <CategoryOptions />
             </Select>
           </div>
         ) : null}
@@ -348,7 +371,90 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
   )
 }
 
+function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone: () => void }) {
+  const [amount, setAmount] = useState(minorToInput(movement.amountMinor))
+  const [category, setCategory] = useState(movement.category ?? 'other')
+  const [label, setLabel] = useState(movement.itemLabel ?? '')
+  const [date, setDate] = useState(movement.bookingDate)
+  const [note, setNote] = useState(movement.note ?? '')
+  const [err, setErr] = useState<string | null>(null)
+  const ids = { amount: useId(), category: useId(), label: useId(), date: useId(), note: useId() }
+  const announce = useAnnounce()
+  const save = useMoneyMutation((body: Record<string, unknown>) =>
+    api('/api/native/money/movements/' + encodeURIComponent(movement.id), { method: 'PATCH', body }),
+  )
+  const isExpense = movement.kind === 'expense'
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setErr(null)
+    const minor = parseMadToMinor(amount)
+    if (minor === null || (movement.kind !== 'opening' && minor < 1)) {
+      setErr('Enter a valid MAD amount (e.g. 45.50).')
+      return
+    }
+    if (!date) {
+      setErr('Choose a date.')
+      return
+    }
+    save.mutate(
+      {
+        amountMinor: minor,
+        bookingDate: date,
+        ...(isExpense ? { category: category || null } : {}),
+        itemLabel: label.trim() || null,
+        note: note.trim() || null,
+        version: movement.version,
+      },
+      {
+        onSuccess: () => {
+          announce('Movement updated')
+          onDone()
+        },
+        onError: (error) => setErr(error instanceof Error ? error.message : 'Could not save changes.'),
+      },
+    )
+  }
+
+  return (
+    <form onSubmit={submit} aria-label={'Edit ' + (movement.itemLabel || KIND_LABEL[movement.kind])} className="my-2 space-y-2 rounded-panel border border-line bg-surface p-3">
+      <div className="grid grid-cols-2 gap-2 min-[540px]:grid-cols-4">
+        <div>
+          <label htmlFor={ids.amount} className="mb-1 block text-xs font-medium text-ink-soft">Amount (MAD)</label>
+          <TextInput id={ids.amount} inputMode="decimal" value={amount} disabled={save.isPending} onChange={(e) => setAmount(e.target.value)} required />
+        </div>
+        {isExpense ? (
+          <div>
+            <label htmlFor={ids.category} className="mb-1 block text-xs font-medium text-ink-soft">Category</label>
+            <Select id={ids.category} value={category} disabled={save.isPending} onChange={(e) => setCategory(e.target.value)} className="w-full">
+              <CategoryOptions current={movement.category} />
+            </Select>
+          </div>
+        ) : null}
+        <div>
+          <label htmlFor={ids.label} className="mb-1 block text-xs font-medium text-ink-soft">Label</label>
+          <TextInput id={ids.label} value={label} maxLength={120} disabled={save.isPending} onChange={(e) => setLabel(e.target.value)} />
+        </div>
+        <div>
+          <label htmlFor={ids.date} className="mb-1 block text-xs font-medium text-ink-soft">Date</label>
+          <TextInput id={ids.date} type="date" value={date} disabled={save.isPending} onChange={(e) => setDate(e.target.value)} required />
+        </div>
+      </div>
+      <div>
+        <label htmlFor={ids.note} className="mb-1 block text-xs font-medium text-ink-soft">Note</label>
+        <TextInput id={ids.note} value={note} maxLength={500} disabled={save.isPending} onChange={(e) => setNote(e.target.value)} className="w-full" />
+      </div>
+      {err ? <p role="alert" className="text-sm text-warn">{err}</p> : null}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" pending={save.isPending}>Save</Button>
+        <Button type="button" size="sm" variant="quiet" onClick={onDone}>Cancel</Button>
+      </div>
+    </form>
+  )
+}
+
 function MovementsTab({ periodId }: { periodId: string }) {
+  const [editingId, setEditingId] = useState<string | null>(null)
   const query = useQuery({
     queryKey: ['native', 'money', 'movements', periodId] as const,
     queryFn: ({ signal }) =>
@@ -362,29 +468,40 @@ function MovementsTab({ periodId }: { periodId: string }) {
   if (rows.length === 0) return <p className="py-3 text-sm text-ink-soft">No movements in this period yet.</p>
   return (
     <ul className="divide-y divide-line">
-      {rows.map((m) => (
-        <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-medium">
-              {m.itemLabel || m.merchant || m.category || m.kind}
-            </p>
-            <p className="flex flex-wrap gap-x-2 text-xs text-ink-soft tabular-nums">
-              <span>{m.bookingDate}</span>
-              <span>{m.kind}</span>
-              {m.category ? <span>· {m.category}</span> : null}
-              {m.note ? <span>· {m.note}</span> : null}
-            </p>
-          </div>
-          <span className={'shrink-0 font-semibold tabular-nums ' + (m.direction === 'in' ? 'text-accent' : '')}>
-            {m.direction === 'in' ? '+' : '-'}{formatMadMinor(m.amountMinor)}
-          </span>
-          {m.kind !== 'opening' ? (
-            <IconButton label={'Delete ' + (m.itemLabel || m.kind)} onClick={() => remove.mutate(m.id)}>
-              <Trash2 aria-hidden="true" className="size-4" />
-            </IconButton>
-          ) : null}
-        </li>
-      ))}
+      {rows.map((m) => {
+        const title = m.itemLabel || m.merchant || (m.category ? moneyCategoryLabel(m.category) : KIND_LABEL[m.kind])
+        return (
+          <li key={m.id} className="py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{title}</p>
+                <p className="flex flex-wrap gap-x-2 text-xs text-ink-soft tabular-nums">
+                  <span>{m.bookingDate}</span>
+                  <span>{KIND_LABEL[m.kind]}</span>
+                  {m.category ? <span>· {moneyCategoryLabel(m.category)}</span> : null}
+                  {m.note ? <span>· {m.note}</span> : null}
+                </p>
+              </div>
+              <span className={'shrink-0 font-semibold tabular-nums ' + (m.direction === 'in' ? 'text-accent' : '')}>
+                {m.direction === 'in' ? '+' : '-'}{formatMadMinor(m.amountMinor)}
+              </span>
+              <IconButton
+                label={'Edit ' + title}
+                aria-expanded={editingId === m.id}
+                onClick={() => setEditingId(editingId === m.id ? null : m.id)}
+              >
+                <Pencil aria-hidden="true" className="size-4" />
+              </IconButton>
+              {m.kind !== 'opening' ? (
+                <IconButton label={'Delete ' + title} onClick={() => remove.mutate(m.id)}>
+                  <Trash2 aria-hidden="true" className="size-4" />
+                </IconButton>
+              ) : null}
+            </div>
+            {editingId === m.id ? <MovementEditForm key={m.version} movement={m} onDone={() => setEditingId(null)} /> : null}
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -513,7 +630,7 @@ function ObligationsTab({ periodId }: { periodId: string }) {
 function BudgetCapsTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod: true }> }) {
   const [savings, setSavings] = useState(String((data.budgetPlan.savingsTargetMinor / 100).toFixed(2)))
   const [emergency, setEmergency] = useState(String((data.budgetPlan.emergencyTargetMinor / 100).toFixed(2)))
-  const [capCat, setCapCat] = useState('food')
+  const [capCat, setCapCat] = useState<string>('groceries')
   const [capAmt, setCapAmt] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
 
@@ -564,9 +681,7 @@ function BudgetCapsTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod: t
         <h3 className="text-sm font-semibold">Monthly category caps</h3>
         <form onSubmit={submitCap} className="flex flex-wrap items-end gap-2">
           <Select value={capCat} onChange={(e) => setCapCat(e.target.value)}>
-            {MONEY_CATEGORIES.filter((c) => c !== 'coffee').map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
+            <CategoryOptions />
           </Select>
           <TextInput inputMode="decimal" placeholder="Cap (MAD)" value={capAmt} onChange={(e) => setCapAmt(e.target.value)} className="w-32" />
           <Button type="submit" size="sm" pending={saveCap.isPending}>Set cap</Button>
@@ -579,7 +694,7 @@ function BudgetCapsTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod: t
               const over = cap.spentMinor > cap.capMinor
               return (
                 <li key={cap.category} className="flex items-center justify-between gap-2 py-2 text-sm">
-                  <span className="font-medium capitalize">{cap.category}</span>
+                  <span className="font-medium">{moneyCategoryLabel(cap.category)}</span>
                   <span className={'tabular-nums ' + (over ? 'text-warn font-semibold' : 'text-ink-soft')}>
                     {formatMadMinor(cap.spentMinor)} / {formatMadMinor(cap.capMinor)}
                   </span>

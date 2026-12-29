@@ -471,7 +471,8 @@ export function NativeTimerPanel({
   return (
     <section aria-label="Timer" className="rounded-panel border border-line bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
+        {/* basis keeps the title and totals readable on phones; the buttons wrap below instead of squeezing them. */}
+        <div className="min-w-0 flex-1 basis-60">
           {running ? (
             <div className="flex flex-wrap items-center gap-2">
               <Timer aria-hidden="true" className="size-4 shrink-0 text-accent" />
