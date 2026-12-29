@@ -15,7 +15,6 @@ import {
   OctagonAlert,
   PieChart,
   Pin,
-  Plus,
   Receipt,
   Search,
   Settings,
@@ -33,7 +32,7 @@ import { storeFlag, storedFlag } from '../lib/flags'
 import { formatElapsed, useNow } from '../lib/format'
 import { useBots, useItems, useOverview, useUnread } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
-import { SPACE_CREATE_LABEL, SPACE_HOME, type MoneySection, type Space } from '../lib/spaces'
+import { SPACE_HOME, type MoneySection, type Space } from '../lib/spaces'
 import { useMoneySummary } from '../lib/money-summary'
 import { Face, MOOD_LABEL, botName, moodOf } from './face'
 import { useNativeProjects } from './native'
@@ -218,7 +217,7 @@ export function SpaceRail({
   )
 }
 
-function WorkSidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavigate?: () => void }) {
+function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useLocation().pathname
   const search = useAppSearch()
   const counts = useNativeTaskCounts().data
@@ -239,17 +238,8 @@ function WorkSidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavigat
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex items-center justify-between px-1">
+      <div className="flex min-h-7 items-center px-1">
         <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">Work</span>
-        <button
-          type="button"
-          onClick={onCreate}
-          aria-label="New task"
-          title="New task (N)"
-          className="inline-flex size-7 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-bubble hover:text-ink"
-        >
-          <Plus aria-hidden="true" className="size-4" strokeWidth={2} />
-        </button>
       </div>
 
       <div className="space-y-0.5">
@@ -394,7 +384,7 @@ function WorkSidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavigat
   )
 }
 
-function MoneySidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavigate?: () => void }) {
+function MoneySidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useLocation().pathname
   const search = useAppSearch()
   const summary = useMoneySummary().data
@@ -411,17 +401,8 @@ function MoneySidebar({ onCreate, onNavigate }: { onCreate: () => void; onNaviga
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex items-center justify-between px-1">
+      <div className="flex min-h-7 items-center px-1">
         <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">Money</span>
-        <button
-          type="button"
-          onClick={onCreate}
-          aria-label="Add expense"
-          title="Add expense (N)"
-          className="inline-flex size-7 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-bubble hover:text-ink"
-        >
-          <Plus aria-hidden="true" className="size-4" strokeWidth={2} />
-        </button>
       </div>
 
       <div className="space-y-0.5">
@@ -558,7 +539,7 @@ function AgentItemRow({ item, end, onNavigate }: { item: ItemDto; end?: ReactNod
   )
 }
 
-function AgentsSidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavigate?: () => void }) {
+function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useLocation().pathname
   const overview = useOverview().data
   const bots = useBots()
@@ -572,17 +553,8 @@ function AgentsSidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavig
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex items-center justify-between px-1">
-        <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">Sessions</span>
-        <button
-          type="button"
-          onClick={onCreate}
-          aria-label={SPACE_CREATE_LABEL.agents}
-          title="New thread (N)"
-          className="inline-flex size-7 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-bubble hover:text-ink"
-        >
-          <Plus aria-hidden="true" className="size-4" strokeWidth={2} />
-        </button>
+      <div className="flex min-h-7 items-center px-1">
+        <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">Bots</span>
       </div>
 
       {/* Bench-inspired bots grid at the top */}
@@ -677,21 +649,19 @@ function AgentsSidebar({ onCreate, onNavigate }: { onCreate: () => void; onNavig
 
 export function SpaceSidebar({
   space,
-  onCreate,
   onNavigate,
 }: {
   space: Space
-  onCreate: () => void
   onNavigate?: () => void
 }) {
   return (
     <div className="flex h-full w-full flex-col bg-sidebar p-3 text-ink select-none">
       {space === 'work' ? (
-        <WorkSidebar onCreate={onCreate} onNavigate={onNavigate} />
+        <WorkSidebar onNavigate={onNavigate} />
       ) : space === 'money' ? (
-        <MoneySidebar onCreate={onCreate} onNavigate={onNavigate} />
+        <MoneySidebar onNavigate={onNavigate} />
       ) : (
-        <AgentsSidebar onCreate={onCreate} onNavigate={onNavigate} />
+        <AgentsSidebar onNavigate={onNavigate} />
       )}
     </div>
   )

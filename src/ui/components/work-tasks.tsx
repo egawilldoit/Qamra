@@ -3,6 +3,7 @@ import {
   Calendar,
   Check,
   CircleAlert,
+  Minus,
   Flag,
   ListChecks,
   Pin,
@@ -15,6 +16,7 @@ import { type FormEvent, useId, useRef, useState } from 'react'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
 import { useSettings } from '../lib/queries'
+import { formatShortDate } from '../lib/format'
 import { Button, Field, IconButton, Select, TextArea, TextInput } from './button'
 import { useAnnounce } from './live-region'
 import {
@@ -192,7 +194,7 @@ export function WorkTaskRow({
   }
 
   return (
-    <li className="group flex items-center gap-3 rounded-control px-2.5 py-2 transition-colors duration-150 hover:bg-surface/90 focus-within:bg-surface/90">
+    <li className="group flex items-start gap-3 rounded-control px-2.5 py-2 transition-colors duration-150 hover:bg-surface/90 focus-within:bg-surface/90 min-[760px]:items-center">
       <button
         type="button"
         onClick={toggleDone}
@@ -200,7 +202,7 @@ export function WorkTaskRow({
         aria-label={done ? 'Mark ' + task.title + ' not done' : 'Complete ' + task.title}
         aria-pressed={done}
         className={
-          'flex size-5 shrink-0 items-center justify-center rounded-full border transition-all duration-150 active:scale-90 ' +
+          'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border transition-all duration-150 active:scale-90 min-[760px]:mt-0 ' +
           (done
             ? 'border-ok bg-ok text-accent-ink'
             : blocked
@@ -210,7 +212,15 @@ export function WorkTaskRow({
                 : 'border-line-strong text-transparent hover:border-accent hover:text-accent/50')
         }
       >
-        <Check aria-hidden="true" className="size-3" strokeWidth={2.5} />
+        {done ? (
+          <Check aria-hidden="true" className="size-3" strokeWidth={2.5} />
+        ) : blocked ? (
+          <Minus aria-hidden="true" className="size-3" strokeWidth={2.5} />
+        ) : inProgress ? (
+          <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
+        ) : (
+          <Check aria-hidden="true" className="size-3 opacity-0 group-hover:opacity-40" strokeWidth={2.5} />
+        )}
       </button>
 
       <button
@@ -220,7 +230,7 @@ export function WorkTaskRow({
       >
         <span
           className={
-            'w-full truncate text-[14.5px] leading-snug ' +
+            'w-full text-[14.5px] leading-snug break-words line-clamp-2 min-[760px]:truncate ' +
             (done ? 'text-ink-soft line-through' : 'font-medium text-ink')
           }
         >
@@ -258,12 +268,12 @@ export function WorkTaskRow({
               }
             >
               <Flag aria-hidden="true" className="size-3" />
-              {dueToday ? 'today' : task.dueDate}
+              {dueToday ? 'today' : formatShortDate(task.dueDate, today)}
             </span>
           ) : task.plannedForDate && task.plannedForDate > today ? (
             <span className="inline-flex items-center gap-1 tabular-nums">
               <Calendar aria-hidden="true" className="size-3" />
-              {task.plannedForDate}
+              {formatShortDate(task.plannedForDate, today)}
             </span>
           ) : null}
         </span>
@@ -275,7 +285,7 @@ export function WorkTaskRow({
             'shrink-0 transition-opacity duration-150 ' +
             (isTiming
               ? 'opacity-100'
-              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100')
+              : 'opacity-100 min-[760px]:opacity-0 min-[760px]:group-hover:opacity-100 min-[760px]:group-focus-within:opacity-100')
           }
         >
           <TaskTimerButton taskId={task.id} taskTitle={task.title} />

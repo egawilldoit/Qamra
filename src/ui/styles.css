@@ -217,7 +217,8 @@ body[data-scroll-locked] {
   }
 
   .pb-nav {
-    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    /* Clears the bottom tabs and the floating + so the last row can scroll above it. */
+    padding-bottom: calc(9.75rem + env(safe-area-inset-bottom));
   }
 }
 

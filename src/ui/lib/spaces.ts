@@ -63,7 +63,7 @@ const TITLES: Record<string, string> = {
   '/projects': 'Projects',
   '/money': 'Overview',
   '/analytics': 'Analytics',
-  '/agents': 'Sessions',
+  '/agents': 'Agents',
   '/needs-me': 'Needs me',
   '/running': 'Working',
   '/pinned': 'Pinned',

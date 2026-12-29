@@ -261,7 +261,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <SpaceRail space={space} needsMe={needsMe} theme={theme} onToggleTheme={toggleTheme} />
         {sidebarOpen ? (
           <aside aria-label={SPACE_LABEL[space] + ' navigation'} className="h-full w-[248px] shrink-0 border-r border-line">
-            <SpaceSidebar space={space} onCreate={() => setCreateOpen(true)} />
+            <SpaceSidebar space={space} />
           </aside>
         ) : null}
       </div>
@@ -438,10 +438,6 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="min-h-0 flex-1 overflow-y-auto">
               <SpaceSidebar
                 space={space}
-                onCreate={() => {
-                  setPhoneSpaceDrawer(false)
-                  setCreateOpen(true)
-                }}
                 onNavigate={() => setPhoneSpaceDrawer(false)}
               />
             </div>

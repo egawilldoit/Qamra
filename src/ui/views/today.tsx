@@ -14,7 +14,7 @@ import { formatHoursShort } from '../components/timer'
 import { Section } from '../components/section'
 import { CoverageNote } from '../components/states'
 import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow } from '../components/work-tasks'
-import { formatInstant, formatPlanDate } from '../lib/format'
+import { formatInstant, formatPlanDate, formatWeekdayDate } from '../lib/format'
 import { useOverview, useSettings, useToday } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
 import { useMoneySummary } from '../lib/money-summary'
@@ -34,7 +34,6 @@ function EgaPlan({ data }: { data: TodayDto }) {
   }
   return (
     <div className="space-y-5 border-t border-line pt-5">
-      <CoverageNote coverage={data.coverage} />
       {timer ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span className="font-medium">
@@ -105,6 +104,7 @@ export function TodayView() {
 
   return (
     <div className="mx-auto max-w-[780px] space-y-6">
+      {overview ? <CoverageNote coverage={overview.coverage} /> : null}
       {/* Things-inspired Today Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -114,7 +114,7 @@ export function TodayView() {
               {isActualToday ? 'Today' : formatPlanDate(selectedDate)}
             </h1>
             <p className="text-xs text-ink-soft tabular-nums">
-              {formatPlanDate(selectedDate)} · {selectedDate}
+              {formatWeekdayDate(selectedDate)}
             </p>
           </div>
         </div>
@@ -140,7 +140,7 @@ export function TodayView() {
       </div>
 
       {/* Compact Daily Summary Strip: Hours, Money Left, Agents Needing You */}
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-3 gap-2 min-[480px]:gap-2.5 [&>*]:min-w-0">
         <Link
           to="/analytics"
           search={{ tab: 'work' }}
@@ -209,7 +209,7 @@ export function TodayView() {
         <div className="space-y-6">
           {openTasks.length === 0 && blockedTasks.length === 0 && doneTasks.length === 0 ? (
             <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center">
-              <p className="text-sm font-medium text-ink">Nothing planned for {isActualToday ? 'today' : selectedDate}.</p>
+              <p className="text-sm font-medium text-ink">Nothing planned for {isActualToday ? 'today' : formatWeekdayDate(selectedDate)}.</p>
               <p className="mt-1 text-xs text-ink-soft">Type above or press N to add a task, or pick one from Inbox or Anytime.</p>
             </div>
           ) : null}

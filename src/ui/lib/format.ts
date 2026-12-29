@@ -86,6 +86,49 @@ export function formatPlanDate(date: string): string {
   return planDateFormatter.format(parsed)
 }
 
+const weekdayDateFormatter = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+
+const shortDateFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+
+function parseIsoDay(date: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const parsed = new Date(Date.UTC(year, month - 1, day))
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null
+  return parsed
+}
+
+/** "Tue, Dec 29". */
+export function formatWeekdayDate(date: string): string {
+  const parsed = parseIsoDay(date)
+  return parsed ? weekdayDateFormatter.format(parsed) : date
+}
+
+/** "Dec 29", with the year added when it differs from the year of `today`. */
+export function formatShortDate(date: string, today?: string): string {
+  const parsed = parseIsoDay(date)
+  if (!parsed) return date
+  if (today && date.slice(0, 4) !== today.slice(0, 4)) return formatPlanDate(date)
+  return shortDateFormatter.format(parsed)
+}
+
+/** "Dec 1, 2026 – Dec 31, 2026". */
+export function formatDateRange(start: string, end: string): string {
+  return formatPlanDate(start) + ' – ' + formatPlanDate(end)
+}
+
 export function formatDuration(seconds: number): string {
   const total = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
   const hours = Math.floor(total / 3600)

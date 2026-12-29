@@ -1,9 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { Bot, Clock, Inbox, Pin } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import { Face, MOOD_LABEL, botName, moodOf } from '../components/face'
 import { ItemList } from '../components/item-row'
 import { NewDot } from '../components/new-dot'
+import { Button } from '../components/button'
 import { Section } from '../components/section'
+import { CoverageNote } from '../components/states'
 import { useBotBusy } from '../lib/bot-chat'
 import { formatElapsed, useNow } from '../lib/format'
 import { useBots, useItems, useOverview, useUnread } from '../lib/queries'
@@ -30,7 +32,42 @@ function BotCard({ bot }: { bot: ItemDto }) {
   )
 }
 
-/** Bench-inspired Agents workspace home. */
+function WorkingList({ rows, now }: { rows: ItemDto[]; now: number }) {
+  return (
+    <ul className="divide-y divide-line rounded-panel border border-line bg-surface">
+      {rows.map((item) => (
+        <li key={item.id}>
+          <Link
+            to="/items/$id"
+            params={{ id: item.id }}
+            className="flex min-h-12 items-center justify-between gap-3 px-3.5 py-2 text-sm text-ink no-underline transition-colors hover:bg-bubble/60"
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span aria-hidden="true" className="pulse-soft size-2 shrink-0 rounded-full bg-ok" />
+              <span className="truncate font-medium">{item.title}</span>
+              {item.projectName ? (
+                <span className="hidden truncate text-xs text-ink-soft min-[520px]:inline">
+                  · {item.projectName}
+                </span>
+              ) : null}
+            </span>
+            {item.runningSince ? (
+              <span className="shrink-0 text-xs tabular-nums text-ink-soft">
+                {formatElapsed(Math.max(0, now - item.runningSince))}
+              </span>
+            ) : null}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * Agents home. On desktop the sidebar already lists bots, Needs me, Pinned and Working,
+ * so the page focuses on what needs attention. On phone there is no sidebar, so the
+ * bots grid and the lists are shown here.
+ */
 export function AgentsView() {
   const bots = useBots()
   const overview = useOverview().data
@@ -41,123 +78,97 @@ export function AgentsView() {
   const runningRows = running.data?.pages[0]?.data ?? []
   const pinnedRows = pinned.data?.pages[0]?.data ?? []
   const now = useNow(15_000)
+  const needsCount = overview?.attention.count.value ?? needsRows.length
+  const runningCount = overview?.running.count.value ?? runningRows.length
+
+  const botsGrid = (
+    <Section title="Bots" count={bots.length}>
+      {bots.length > 0 ? (
+        <div className="grid grid-cols-1 gap-2.5 min-[520px]:grid-cols-2">
+          {bots.map((bot) => (
+            <BotCard key={bot.id} bot={bot} />
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-panel border border-dashed border-line px-4 py-6 text-center text-sm text-ink-soft">
+          No bots connected yet. Connect Hermes in{' '}
+          <Link to="/settings/connections">Connections</Link> to chat with your bots here.
+        </div>
+      )}
+    </Section>
+  )
 
   return (
     <div className="mx-auto max-w-[860px] space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {overview ? <CoverageNote coverage={overview.coverage} /> : null}
+
+      {/* Phone: bots grid and lists, since there is no sidebar. */}
+      <div className="space-y-6 min-[760px]:hidden">
         <div className="flex items-center gap-2.5">
           <Bot aria-hidden="true" className="size-6 text-accent" strokeWidth={2} />
+          <h1 className="text-xl font-bold tracking-tight text-ink">Agents</h1>
+        </div>
+        {botsGrid}
+        {needsRows.length > 0 ? (
+          <Section title="Needs me" count={needsCount} to="/needs-me" linkLabel="See all">
+            <ItemList items={needsRows} label="Needs me" />
+          </Section>
+        ) : null}
+        {runningRows.length > 0 ? (
+          <Section title="Working" count={runningCount} to="/running" linkLabel="See all">
+            <WorkingList rows={runningRows} now={now} />
+          </Section>
+        ) : null}
+        {pinnedRows.length > 0 ? (
+          <Section title="Pinned" count={pinnedRows.length} to="/pinned" linkLabel="See all">
+            <ItemList items={pinnedRows} label="Pinned" />
+          </Section>
+        ) : null}
+      </div>
+
+      {/* Desktop: what needs attention, without repeating the sidebar. */}
+      <div className="hidden space-y-6 min-[760px]:block">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-ink">Agents</h1>
+            <h1 className="text-xl font-bold tracking-tight text-ink">
+              {needsCount > 0 ? 'Needs your attention' : 'Nothing needs you'}
+            </h1>
             <p className="text-xs text-ink-soft">
-              Chat with your bots, review approvals, and monitor live runs.
+              {needsCount > 0
+                ? needsCount + (needsCount === 1 ? ' item is' : ' items are') + ' waiting for your review or reply.'
+                : runningCount > 0
+                  ? runningCount + (runningCount === 1 ? ' agent is' : ' agents are') + ' working. Pick a bot in the sidebar to chat.'
+                  : 'Pick a bot in the sidebar to chat.'}
             </p>
           </div>
+          {needsCount > needsRows.length ? (
+            <Link to="/needs-me" className="text-xs font-medium text-accent no-underline hover:underline">
+              See all {needsCount} →
+            </Link>
+          ) : null}
         </div>
-        <Link to="/bots" className="text-xs font-medium text-accent no-underline hover:underline">
-          All bots &amp; jobs →
-        </Link>
-      </div>
 
-      {/* Quick status strip */}
-      <div className="grid grid-cols-3 gap-2.5">
-        <Link
-          to="/needs-me"
-          className={
-            'rounded-panel border px-3.5 py-2.5 no-underline transition-colors ' +
-            ((overview?.attention.count.value ?? 0) > 0
-              ? 'border-warn/40 bg-warn-soft/50'
-              : 'border-line bg-surface/80 hover:border-line-strong')
-          }
-        >
-          <span className="inline-flex items-center gap-1.5 text-xs text-ink-soft">
-            <Inbox aria-hidden="true" className="size-3.5 text-warn" />
-            Needs me
-          </span>
-          <p className="mt-1 text-base font-semibold tabular-nums text-ink">
-            {overview?.attention.count.value ?? needsRows.length}
+        {needs.isError ? (
+          <p role="alert" className="text-sm text-warn">
+            Items that need you could not be loaded.{' '}
+            <Button variant="quiet" size="sm" onClick={() => void needs.refetch()}>Try again</Button>
           </p>
-        </Link>
-        <Link
-          to="/running"
-          className="rounded-panel border border-line bg-surface/80 px-3.5 py-2.5 no-underline transition-colors hover:border-line-strong"
-        >
-          <span className="inline-flex items-center gap-1.5 text-xs text-ink-soft">
-            <Clock aria-hidden="true" className="size-3.5 text-accent" />
-            Working
-          </span>
-          <p className="mt-1 text-base font-semibold tabular-nums text-ink">
-            {overview?.running.count.value ?? runningRows.length}
-          </p>
-        </Link>
-        <Link
-          to="/pinned"
-          className="rounded-panel border border-line bg-surface/80 px-3.5 py-2.5 no-underline transition-colors hover:border-line-strong"
-        >
-          <span className="inline-flex items-center gap-1.5 text-xs text-ink-soft">
-            <Pin aria-hidden="true" className="size-3.5 text-ink-soft" />
-            Pinned
-          </span>
-          <p className="mt-1 text-base font-semibold tabular-nums text-ink">
-            {pinnedRows.length}
-          </p>
-        </Link>
-      </div>
-
-      {/* Bots Grid */}
-      <Section title="Bots" count={bots.length}>
-        {bots.length > 0 ? (
-          <div className="grid grid-cols-1 gap-2.5 min-[520px]:grid-cols-2 min-[860px]:grid-cols-3">
-            {bots.map((bot) => (
-              <BotCard key={bot.id} bot={bot} />
-            ))}
-          </div>
+        ) : needs.isPending ? (
+          <p className="py-2 text-sm text-ink-soft">Loading…</p>
+        ) : needsRows.length > 0 ? (
+          <ItemList items={needsRows} label="Needs me" />
         ) : (
           <div className="rounded-panel border border-dashed border-line px-4 py-6 text-center text-sm text-ink-soft">
-            No bots connected yet. Connect Hermes in{' '}
-            <Link to="/settings/connections">Connections</Link> to chat with your bots here.
+            All clear. Nothing is waiting on you.
           </div>
         )}
-      </Section>
 
-      {/* Needs me */}
-      {needsRows.length > 0 ? (
-        <Section title="Needs me" count={needsRows.length}>
-          <ItemList items={needsRows} label="Needs me" />
-        </Section>
-      ) : null}
-
-      {/* Working */}
-      {runningRows.length > 0 ? (
-        <Section title="Working" count={runningRows.length}>
-          <ul className="divide-y divide-line rounded-panel border border-line bg-surface">
-            {runningRows.map((item) => (
-              <li key={item.id}>
-                <Link
-                  to="/items/$id"
-                  params={{ id: item.id }}
-                  className="flex min-h-12 items-center justify-between gap-3 px-3.5 py-2 text-sm text-ink no-underline transition-colors hover:bg-bubble/60"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span aria-hidden="true" className="pulse-soft size-2 shrink-0 rounded-full bg-ok" />
-                    <span className="truncate font-medium">{item.title}</span>
-                    {item.projectName ? (
-                      <span className="hidden truncate text-xs text-ink-soft min-[520px]:inline">
-                        · {item.projectName}
-                      </span>
-                    ) : null}
-                  </span>
-                  {item.runningSince ? (
-                    <span className="shrink-0 text-xs tabular-nums text-ink-soft">
-                      {formatElapsed(Math.max(0, now - item.runningSince))}
-                    </span>
-                  ) : null}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
+        {needsRows.length === 0 && runningRows.length > 0 ? (
+          <Section title="Working now" count={runningCount} to="/running" linkLabel="See all">
+            <WorkingList rows={runningRows} now={now} />
+          </Section>
+        ) : null}
+      </div>
     </div>
   )
 }
