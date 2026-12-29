@@ -229,7 +229,7 @@ export function NativeTimerMark({ session }: { session: TimerSessionDto }) {
         aria-label={'Stop timer for ' + session.taskTitle}
       >
         <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={2} />
-        <span className="max-w-[9rem] truncate text-ink-soft min-[760px]:max-w-[14rem]">
+        <span className="hidden max-w-[9rem] truncate text-ink-soft min-[640px]:inline min-[960px]:max-w-[14rem]">
           {session.taskTitle}
         </span>
         <span className="tabular-nums whitespace-nowrap font-medium text-ink">

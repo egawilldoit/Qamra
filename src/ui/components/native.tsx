@@ -19,6 +19,7 @@ export type NativeTask = {
   projectName: string | null
   title: string
   description: string | null
+  blockedReason?: string | null
   status: NativeTaskStatus
   priority: 'low' | 'medium' | 'high' | 'urgent'
   estimateMinutes: number | null

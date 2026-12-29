@@ -1,35 +1,56 @@
 import { useNavigate } from '@tanstack/react-router'
-import { Search as SearchIcon } from 'lucide-react'
+import { Plus, Search as SearchIcon } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useState } from 'react'
 import { KIND_LABEL } from '../../domain/labels'
 import { useItems, useProjects } from '../lib/queries'
+import { useNativeProjects } from './native'
 
-type Hit = { key: string; label: string; what: string; to: string; id?: string }
+type Hit = {
+  key: string
+  label: string
+  what: string
+  to?: string
+  search?: Record<string, string>
+  id?: string
+  action?: () => void
+}
 
 const PAGES: Hit[] = [
-  ['/', 'Overview'],
-  ['/needs-me', 'Needs me'],
-  ['/running', 'Running'],
-  ['/today', 'Today'],
-  ['/projects', 'Projects'],
-  ['/bots', 'Bots'],
-  ['/activity', 'Activity'],
-  ['/completed', 'Completed'],
-  ['/pinned', 'Pinned'],
-  ['/settings', 'Settings'],
-  ['/settings/connections', 'Connections'],
-].map(([to = '/', label = '']) => ({ key: to, label, what: 'Page', to }))
+  { key: '/', label: 'Today', what: 'Work', to: '/' },
+  { key: '/inbox', label: 'Inbox', what: 'Work', to: '/inbox' },
+  { key: '/upcoming', label: 'Upcoming', what: 'Work', to: '/upcoming' },
+  { key: '/anytime', label: 'Anytime', what: 'Work', to: '/anytime' },
+  { key: '/blocked', label: 'Blocked', what: 'Work', to: '/blocked' },
+  { key: '/done', label: 'Done', what: 'Work', to: '/done' },
+  { key: '/projects', label: 'Projects', what: 'Work', to: '/projects' },
+  { key: '/analytics:work', label: 'Work analytics', what: 'Work', to: '/analytics', search: { tab: 'work' } },
+  { key: '/money', label: 'Money overview', what: 'Money', to: '/money' },
+  { key: '/money:movements', label: 'Spending', what: 'Money', to: '/money', search: { section: 'movements' } },
+  { key: '/money:obligations', label: 'Bills', what: 'Money', to: '/money', search: { section: 'obligations' } },
+  { key: '/money:budget', label: 'Budget', what: 'Money', to: '/money', search: { section: 'budget' } },
+  { key: '/money:close', label: 'Close month', what: 'Money', to: '/money', search: { section: 'close' } },
+  { key: '/analytics:money', label: 'Money analytics', what: 'Money', to: '/analytics', search: { tab: 'money' } },
+  { key: '/agents', label: 'Agents', what: 'Agents', to: '/agents' },
+  { key: '/needs-me', label: 'Needs me', what: 'Agents', to: '/needs-me' },
+  { key: '/running', label: 'Working', what: 'Agents', to: '/running' },
+  { key: '/pinned', label: 'Pinned', what: 'Agents', to: '/pinned' },
+  { key: '/bots', label: 'Bots & jobs', what: 'Agents', to: '/bots' },
+  { key: '/activity', label: 'Activity', what: 'System', to: '/activity' },
+  { key: '/settings', label: 'Settings', what: 'System', to: '/settings' },
+  { key: '/settings/connections', label: 'Connections', what: 'System', to: '/settings/connections' },
+]
 
-const MAX_HITS = 12
+const MAX_HITS = 14
 
 /** Titles are matched in this page, so what is typed never leaves the browser. */
-function Finder({ onDone }: { onDone: () => void }) {
+function Finder({ onDone, onQuickCreate }: { onDone: () => void; onQuickCreate?: () => void }) {
   const id = useId()
   const navigate = useNavigate()
   const [text, setText] = useState('')
   const [at, setAt] = useState(0)
-  const projects = useProjects().data?.data ?? []
+  const nativeProjects = useNativeProjects().data?.data ?? []
+  const cachedProjects = useProjects().data?.data ?? []
   const work = useItems({ view: 'all', limit: 100 })
   const { hasNextPage, isFetchingNextPage, fetchNextPage, data } = work
   const pages = data?.pages.length ?? 0
@@ -37,111 +58,148 @@ function Finder({ onDone }: { onDone: () => void }) {
     if (hasNextPage && !isFetchingNextPage && pages < 6) void fetchNextPage()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages])
 
+  const projectMap = new Map<string, { id: string; name: string }>()
+  for (const p of nativeProjects) {
+    if (!p.archived && !p.isInbox) projectMap.set(p.id, { id: p.id, name: p.name })
+  }
+  for (const p of cachedProjects) {
+    if (!p.archived && !projectMap.has(p.id)) projectMap.set(p.id, { id: p.id, name: p.name })
+  }
+
+  const actions: Hit[] = onQuickCreate
+    ? [
+        {
+          key: 'action:create',
+          label: 'Create new (task, expense, or thread)',
+          what: 'Action · N',
+          action: () => {
+            onDone()
+            onQuickCreate()
+          },
+        },
+      ]
+    : []
+
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const all: Hit[] = [
+    ...actions,
     ...PAGES,
-    ...projects
-      .filter((project) => !project.archived)
-      .map((project) => ({ key: project.id, label: project.name, what: 'Project', to: '/projects/$id', id: project.id })),
+    ...[...projectMap.values()].map((project) => ({
+      key: 'proj:' + project.id,
+      label: project.name,
+      what: 'Project',
+      to: '/projects/$id',
+      id: project.id,
+    })),
     ...(data?.pages.flatMap((page) => page.data) ?? []).map((item) => ({
-      key: item.id,
+      key: 'item:' + item.id,
       label: item.title,
       what: [KIND_LABEL[item.kind].one, item.projectName].filter(Boolean).join(', '),
       to: '/items/$id',
       id: item.id,
     })),
   ]
+
   const hits = all
-    .filter(({ label, what }) => words.every((word) => `${label} ${what}`.toLowerCase().includes(word)))
+    .filter(({ label, what }) => words.every((word) => (label + ' ' + what).toLowerCase().includes(word)))
     .slice(0, MAX_HITS)
-  const current = Math.min(at, Math.max(0, hits.length - 1))
+  const current = Math.min(at, Math.max(hits.length - 1, 0))
 
-  useEffect(() => {
-    document.getElementById(`${id}-${current}`)?.scrollIntoView({ block: 'nearest' })
-  }, [id, current])
-
-  const open = (hit: Hit | undefined) => {
-    if (!hit) return
+  const go = (hit: Hit) => {
+    if (hit.action) {
+      hit.action()
+      return
+    }
     onDone()
-    void navigate(hit.id ? { to: hit.to, params: { id: hit.id } } : { to: hit.to })
-  }
-  const key = (event: KeyboardEvent) => {
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      event.preventDefault()
-      open(hits[current])
-    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && hits.length > 0) {
-      event.preventDefault()
-      setAt((current + (event.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length)
+    if (hit.id && hit.to) {
+      void navigate({ to: hit.to, params: { id: hit.id } })
+    } else if (hit.to) {
+      void navigate({ to: hit.to, ...(hit.search ? { search: hit.search } : {}) })
     }
   }
+
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setAt((i) => Math.min(i + 1, Math.max(hits.length - 1, 0)))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setAt((i) => Math.max(i - 1, 0))
+    } else if (event.key === 'Enter' && hits[current]) {
+      event.preventDefault()
+      go(hits[current])
+    }
+  }
+
   return (
     <>
-      <div className="flex items-center gap-2 border-b border-line px-4">
+      <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-2.5">
         <SearchIcon aria-hidden="true" className="size-4 shrink-0 text-ink-soft" />
         <input
+          type="search"
           autoFocus
-          type="text"
-          role="combobox"
-          aria-label="Search"
-          aria-expanded="true"
-          aria-controls={`${id}-list`}
-          aria-activedescendant={hits.length > 0 ? `${id}-${current}` : undefined}
-          autoComplete="off"
-          placeholder="Search work, projects and bots"
           value={text}
-          onChange={(event) => {
-            setText(event.target.value)
+          onChange={(e) => {
+            setText(e.target.value)
             setAt(0)
           }}
-          onKeyDown={key}
-          className="min-h-13 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-soft"
+          onKeyDown={onKey}
+          placeholder="Jump to a page, project, or session…"
+          aria-label="Search pages, projects, and sessions"
+          aria-controls={id}
+          aria-activedescendant={hits[current] ? id + '-' + current : undefined}
+          className="min-h-8 min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-soft focus:outline-none"
         />
+        <kbd className="rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft">ESC</kbd>
       </div>
-      <ul id={`${id}-list`} role="listbox" aria-label="Results" className="max-h-[min(60dvh,28rem)] overflow-y-auto p-1.5">
-        {hits.map((hit, index) => (
+      <ul id={id} role="listbox" className="max-h-[60dvh] overflow-y-auto p-1.5">
+        {hits.map((hit, i) => (
           <li
             key={hit.key}
-            id={`${id}-${index}`}
+            id={id + '-' + i}
             role="option"
-            aria-selected={index === current}
-            onMouseMove={() => setAt(index)}
-            onClick={() => open(hit)}
-            className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-control px-3 ${index === current ? 'bg-accent-soft' : ''}`}
+            aria-selected={i === current}
+            onMouseEnter={() => setAt(i)}
+            onClick={() => go(hit)}
+            className={
+              'flex min-h-10 cursor-pointer items-center justify-between gap-3 rounded-control px-3 py-1.5 text-sm transition-colors ' +
+              (i === current ? 'bg-accent-soft/80 text-ink' : 'text-ink hover:bg-bubble/60')
+            }
           >
-            <span className="min-w-0 flex-1 truncate text-base">{hit.label}</span>
-            <span className="max-w-[45%] shrink-0 truncate text-xs text-ink-soft">{hit.what}</span>
+            <span className="flex min-w-0 items-center gap-2 truncate font-medium">
+              {hit.action ? <Plus aria-hidden="true" className="size-3.5 shrink-0 text-accent" /> : null}
+              <span className="truncate">{hit.label}</span>
+            </span>
+            <span className="shrink-0 text-xs text-ink-soft">{hit.what}</span>
           </li>
         ))}
+        {hits.length === 0 ? (
+          <li className="px-3 py-6 text-center text-sm text-ink-soft">Nothing matches “{text}”.</li>
+        ) : null}
       </ul>
-      {hits.length === 0 ? (
-        <p role="status" className="px-4 pb-5 pt-2 text-sm text-ink-soft">
-          {work.isFetching ? 'Still loading.' : 'Nothing has that name.'}
-        </p>
-      ) : null}
     </>
   )
 }
 
-export function Palette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
-      event.preventDefault()
-      onOpenChange(!open)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onOpenChange])
+export function Palette({
+  open,
+  onOpenChange,
+  onQuickCreate,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onQuickCreate?: () => void
+}) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-rail/60" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-[12dvh] z-50 w-[calc(100vw_-_2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-panel bg-surface text-ink shadow-overlay outline-none"
+          className="dialog-in fixed inset-x-3 top-[12vh] z-50 mx-auto max-w-[540px] overflow-hidden rounded-panel border border-line bg-surface text-ink shadow-overlay focus:outline-none"
         >
-          <Dialog.Title className="sr-only">Search</Dialog.Title>
-          <Finder onDone={() => onOpenChange(false)} />
+          <Dialog.Title className="sr-only">Command palette</Dialog.Title>
+          <Finder onDone={() => onOpenChange(false)} onQuickCreate={onQuickCreate} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

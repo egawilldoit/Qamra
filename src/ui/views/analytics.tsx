@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft } from 'lucide-react'
 import { formatMadMinor } from '../../domain/money'
 import { api } from '../lib/api'
+import { useAppSearch, useSetSearch } from '../lib/search'
 import { Button, Select, TextInput } from '../components/button'
 import { PageHeader, Section } from '../components/section'
 
@@ -659,7 +660,10 @@ function MoneyTab() {
 }
 
 export function AnalyticsView() {
-  const [tab, setTab] = useState<'work' | 'money'>('work')
+  const search = useAppSearch()
+  const setSearch = useSetSearch()
+  const tab: 'work' | 'money' = search.tab === 'money' ? 'money' : 'work'
+  const setTab = (next: 'work' | 'money') => setSearch({ tab: next })
   return (
     <>
       <PageHeader title="Analytics" />

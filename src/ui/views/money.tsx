@@ -4,78 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Trash2, Undo2, Wallet, X } from 'lucide-react'
 import { MONEY_CATEGORIES, formatMadMinor, moneyCategoryLabel, parseMadToMinor, type MoneyKind, type MoneyPurpose } from '../../domain/money'
 import { api } from '../lib/api'
+import { useMoneySummary, type MoneySummaryDto } from '../lib/money-summary'
+export { useMoneySummary }
+import { useAppSearch, useSetSearch } from '../lib/search'
 import { Button, IconButton, Select, TextInput } from '../components/button'
 import { useAnnounce } from '../components/live-region'
 import { PageHeader, Section } from '../components/section'
-
-type PeriodDto = {
-  id: string
-  startDate: string
-  endDate: string
-  activeDate: string
-  lifecycle: string
-  version: number
-}
-
-type MoneySummaryDto =
-  | { hasPeriod: false; today: string; periods: []; caps: { category: string; capMinor: number; spentMinor: number }[] }
-  | {
-      hasPeriod: true
-      today: string
-      selectedDate: string
-      period: PeriodDto
-      periods: PeriodDto[]
-      cash: {
-        openingMinor: number | null
-        inflowsMinor: number
-        outflowsMinor: number
-        expensesTotalMinor: number
-        recordedCashMinor: number | null
-      }
-      reserves: {
-        recordedCashMinor: number
-        unpaidCommitmentsMinor: number
-        savingsTargetMinor: number
-        fundedSavingsMinor: number
-        unfundedSavingsMinor: number
-        emergencyTargetMinor: number
-        emergencyUsedMinor: number
-        remainingEmergencyMinor: number
-        safeFlexibleMinor: number
-      } | null
-      dailyAllowance:
-        | { available: false; reason: string; basis: string | null }
-        | {
-            available: true
-            basis: string
-            daysRemaining: number
-            allowanceAvailable: boolean
-            safePoolMinor: number
-            referenceMinor: number
-            dailyIncludedExpenseMinor: number
-            dailyRemainingMinor: number
-          }
-      pendingObligations: { count: number; totalMinor: number }
-      budgetPlan: {
-        id: string | null
-        allocations: Record<string, number>
-        savingsTargetMinor: number
-        emergencyTargetMinor: number
-        version: number
-      }
-      caps: { category: string; capMinor: number; spentMinor: number }[]
-      spendByCategory: Record<string, number>
-      dayCloses: {
-        id: string
-        closeDate: string
-        note: string | null
-        activeDateAfter: string
-        lifecycleAfter: string
-        isFinalDay: boolean
-        snapshot: Record<string, unknown>
-      }[]
-      rolloverSuggestion: { startDate: string; endDate: string }
-    }
 
 type MovementDto = {
   id: string
@@ -139,16 +73,6 @@ function CategoryOptions({ current }: { current?: string | null }) {
     </>
   )
 }
-
-export const useMoneySummary = (periodId?: string) =>
-  useQuery({
-    queryKey: ['native', 'money', 'summary', periodId ?? 'active'] as const,
-    queryFn: ({ signal }) =>
-      api<MoneySummaryDto>(
-        '/api/native/money/summary' + (periodId ? '?periodId=' + encodeURIComponent(periodId) : ''),
-        { signal },
-      ),
-  })
 
 function useMoneyMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
   const client = useQueryClient()
@@ -904,7 +828,13 @@ function CloseRolloverTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod
 
 export function MoneyView() {
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | undefined>(undefined)
-  const [tab, setTab] = useState<'movements' | 'obligations' | 'budget' | 'close'>('movements')
+  const search = useAppSearch()
+  const setSearch = useSetSearch()
+  const tab: 'movements' | 'obligations' | 'budget' | 'close' =
+    search.section === 'obligations' || search.section === 'budget' || search.section === 'close'
+      ? search.section
+      : 'movements'
+  const setTab = (next: 'movements' | 'obligations' | 'budget' | 'close') => setSearch({ section: next })
   const query = useMoneySummary(selectedPeriodId)
 
   return (

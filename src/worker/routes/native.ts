@@ -15,6 +15,8 @@ export const nativeRoutes = new Hono<AppEnv>()
 export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done', 'blocked', 'canceled'] as const
 export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 export const PROJECT_STATUSES = ['planned', 'active', 'done', 'paused', 'archived'] as const
+export const TASK_VIEWS = ['inbox', 'today', 'upcoming', 'anytime', 'blocked', 'done', 'all_open'] as const
+export type TaskView = (typeof TASK_VIEWS)[number]
 export const INBOX_ID = 'p_inbox'
 
 type TaskStatus = (typeof TASK_STATUSES)[number]
@@ -140,12 +142,15 @@ const taskUpdate = taskCreate.partial().extend({
   revision: revision.optional(),
 })
 const taskListQuery = z.object({
+  view: z.enum(TASK_VIEWS).optional(),
+  q: z.string().trim().max(120).optional(),
   projectId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).optional(),
   status: z.enum(TASK_STATUSES).optional(),
   plannedForDate: planDate.optional(),
   focusPin: flag.optional(),
   includeArchived: flag.optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(200),
+  offset: z.coerce.number().int().min(0).max(50_000).default(0),
+  limit: z.coerce.number().int().min(1).max(500).default(50),
 })
 const subtaskCreate = z.strictObject({ title })
 const subtaskUpdate = z.strictObject({ title: title.optional(), completed: z.boolean().optional() })
@@ -385,23 +390,112 @@ async function checkProject(db: D1Database, projectId: string) {
   if (!project) throw invalid('That project does not exist.')
 }
 
-nativeRoutes.get('/native/tasks', async (c) => {
-  const q = readQuery(c, taskListQuery)
-  const rows = await all<TaskRow & { project_name: string }>(
-    c.env.DB
+nativeRoutes.get('/native/tasks/counts', async (c) => {
+  const db = c.env.DB
+  await ensureInbox(db)
+  const { today } = await planningToday(db)
+  const [counts, tracked] = await Promise.all([
+    db
       .prepare(
-        'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
-          ' WHERE (?1 IS NULL OR t.project_id = ?1) AND (?2 IS NULL OR t.status = ?2)' +
-          ' AND (?3 IS NULL OR t.planned_for_date = ?3) AND (?4 IS NULL OR t.focus_pin = ?4)' +
-          ' AND (?5 = 1 OR t.archived_at IS NULL)' +
-          ' ORDER BY t.focus_pin DESC, t.planned_for_date, t.board_rank, t.updated_at DESC, t.id LIMIT ?6',
+        'SELECT' +
+          " COALESCE(SUM(CASE WHEN p.is_inbox = 1 AND t.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END), 0) AS inbox," +
+          " COALESCE(SUM(CASE WHEN t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?1) OR (t.due_date IS NOT NULL AND t.due_date <= ?1)) THEN 1 ELSE 0 END), 0) AS today," +
+          " COALESCE(SUM(CASE WHEN t.status NOT IN ('done', 'canceled') AND ((t.planned_for_date IS NOT NULL AND t.planned_for_date > ?1) OR (t.due_date IS NOT NULL AND t.due_date > ?1)) THEN 1 ELSE 0 END), 0) AS upcoming," +
+          " COALESCE(SUM(CASE WHEN t.status IN ('todo', 'in_progress', 'review') AND p.is_inbox = 0 AND (t.planned_for_date IS NULL OR t.planned_for_date <= ?1) THEN 1 ELSE 0 END), 0) AS anytime," +
+          " COALESCE(SUM(CASE WHEN t.status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked," +
+          " COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done" +
+          ' FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.archived_at IS NULL',
       )
-      .bind(
-        q.projectId ?? null, q.status ?? null, q.plannedForDate ?? null,
-        q.focusPin === undefined ? null : Number(q.focusPin), q.includeArchived ? 1 : 0, q.limit,
-      ),
-  )
-  return c.json({ data: rows.map((r) => taskDto(r, r.project_name)) })
+      .bind(today)
+      .first<{ inbox: number; today: number; upcoming: number; anytime: number; blocked: number; done: number }>(),
+    db
+      .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?1')
+      .bind(today)
+      .first<{ seconds: number }>(),
+  ])
+  return c.json({
+    date: today,
+    inbox: Number(counts?.inbox ?? 0),
+    today: Number(counts?.today ?? 0),
+    upcoming: Number(counts?.upcoming ?? 0),
+    anytime: Number(counts?.anytime ?? 0),
+    blocked: Number(counts?.blocked ?? 0),
+    done: Number(counts?.done ?? 0),
+    todayTrackedSeconds: Number(tracked?.seconds ?? 0),
+  })
+})
+
+nativeRoutes.get('/native/tasks', async (c) => {
+  const db = c.env.DB
+  const q = readQuery(c, taskListQuery)
+  const { today } = await planningToday(db)
+  const where: string[] = []
+  const params: unknown[] = []
+  const add = (clause: string, ...values: unknown[]) => {
+    let idx = params.length
+    const rewritten = clause.replace(/\?/g, () => '?' + ++idx)
+    params.push(...values)
+    where.push(rewritten)
+  }
+
+  if (!q.includeArchived) where.push('t.archived_at IS NULL')
+  if (q.projectId) add('t.project_id = ?', q.projectId)
+  if (q.status) add('t.status = ?', q.status)
+  if (q.plannedForDate) add('t.planned_for_date = ?', q.plannedForDate)
+  if (q.focusPin !== undefined) add('t.focus_pin = ?', Number(q.focusPin))
+  if (q.q) {
+    const like = '%' + q.q.replace(/[\%_]/g, (m) => '\\' + m) + '%'
+    add("(t.title LIKE ? ESCAPE '\\' OR COALESCE(t.description, '') LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')", like, like, like)
+  }
+
+  let orderBy = 't.focus_pin DESC, t.planned_for_date, t.board_rank, t.updated_at DESC, t.id'
+  if (q.view === 'inbox') {
+    where.push("p.is_inbox = 1 AND t.status NOT IN ('done', 'canceled')")
+  } else if (q.view === 'today') {
+    add("t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?) OR (t.due_date IS NOT NULL AND t.due_date <= ?))", today, today)
+    orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 ELSE 1 END, t.focus_pin DESC, t.planned_for_date, t.due_date, t.board_rank, t.id"
+  } else if (q.view === 'upcoming') {
+    add("t.status NOT IN ('done', 'canceled') AND ((t.planned_for_date IS NOT NULL AND t.planned_for_date > ?) OR (t.due_date IS NOT NULL AND t.due_date > ?))", today, today)
+    orderBy = 'COALESCE(t.planned_for_date, t.due_date), t.focus_pin DESC, t.updated_at DESC, t.id'
+  } else if (q.view === 'anytime') {
+    add("t.status IN ('todo', 'in_progress', 'review') AND p.is_inbox = 0 AND (t.planned_for_date IS NULL OR t.planned_for_date <= ?)", today)
+    orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'review' THEN 1 ELSE 2 END, t.focus_pin DESC, t.updated_at DESC, t.id"
+  } else if (q.view === 'blocked') {
+    where.push("t.status = 'blocked'")
+  } else if (q.view === 'done') {
+    where.push("t.status = 'done'")
+    orderBy = 'COALESCE(t.completed_at, t.updated_at) DESC, t.id'
+  } else if (q.view === 'all_open') {
+    where.push("t.status NOT IN ('done', 'canceled')")
+  }
+
+  const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
+  const limitParam = params.length + 1
+  const offsetParam = params.length + 2
+  const [totalRow, rows] = await Promise.all([
+    db
+      .prepare('SELECT COUNT(*) AS n FROM tasks t JOIN projects p ON p.id = t.project_id' + whereSql)
+      .bind(...params)
+      .first<{ n: number }>(),
+    all<TaskRow & { project_name: string }>(
+      db
+        .prepare(
+          'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
+            whereSql +
+            ' ORDER BY ' + orderBy +
+            ' LIMIT ?' + limitParam + ' OFFSET ?' + offsetParam,
+        )
+        .bind(...params, q.limit, q.offset),
+    ),
+  ])
+  const total = Number(totalRow?.n ?? 0)
+  const nextOffset = q.offset + rows.length
+  return c.json({
+    data: await withSubtasks(db, rows),
+    total,
+    hasMore: nextOffset < total,
+    nextOffset: nextOffset < total ? nextOffset : null,
+  })
 })
 
 async function loadTask(db: D1Database, id: string) {
@@ -595,7 +689,7 @@ nativeRoutes.get('/native/today', async (c) => {
       .prepare(
         'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
           ' WHERE t.archived_at IS NULL AND (' +
-          "   (t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?1)))" +
+          "   (t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?1) OR (t.due_date IS NOT NULL AND t.due_date <= ?1)))" +
           "   OR (t.status = 'done' AND t.planned_for_date = ?1))" +
           " ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 WHEN 'done' THEN 3 ELSE 1 END," +
           ' t.focus_pin DESC, t.planned_for_date, t.board_rank, t.id LIMIT 300',
