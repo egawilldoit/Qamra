@@ -20,7 +20,7 @@ function formatterFor(zone: string): Intl.DateTimeFormat {
   return formatter
 }
 
-type ZonedParts = {
+export type ZonedParts = {
   year: number
   month: number
   day: number
@@ -29,7 +29,7 @@ type ZonedParts = {
   second: number
 }
 
-function zonedParts(instant: number, zone: string): ZonedParts {
+export function zonedParts(instant: number, zone: string): ZonedParts {
   const parts = formatterFor(zone).formatToParts(new Date(instant))
   let year = 0
   let month = 0

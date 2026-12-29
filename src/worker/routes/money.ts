@@ -37,7 +37,7 @@ function checkCategory(category: string | null | undefined, kind: string | null,
 
 const OBLIGATION_KINDS = ['bill', 'subscription'] as const
 
-type PeriodRow = {
+export type PeriodRow = {
   id: string
   start_date: string
   end_date: string
@@ -377,7 +377,7 @@ const parseJsonSafe = <T,>(raw: string | null | undefined, fallback: T): T => {
   }
 }
 
-async function resolvePeriod(db: D1Database, periodId?: string | null): Promise<PeriodRow | null> {
+export async function resolvePeriod(db: D1Database, periodId?: string | null): Promise<PeriodRow | null> {
   if (periodId) {
     return (await db.prepare('SELECT * FROM money_periods WHERE id = ?').bind(periodId).first<PeriodRow>()) ?? null
   }
@@ -389,7 +389,7 @@ async function resolvePeriod(db: D1Database, periodId?: string | null): Promise<
 }
 
 /** Compute period ledger totals through cutoffDate (inclusive) in pure SQL. */
-async function computePeriodSnapshot(db: D1Database, period: PeriodRow, cutoffDate: string) {
+export async function computePeriodSnapshot(db: D1Database, period: PeriodRow, cutoffDate: string) {
   const [openingRow, ledgerRow, pendingRow, dailyRow, planRow] = await Promise.all([
     period.opening_movement_id
       ? db
@@ -484,7 +484,7 @@ async function commitmentsAt(db: D1Database, period: PeriodRow, cutoff: string, 
   return total
 }
 
-async function computeDailyAllowance(
+export async function computeDailyAllowance(
   db: D1Database,
   period: PeriodRow,
   selectedDate: string,
@@ -858,6 +858,7 @@ const updateMovementBody = z.object({
   note: optText(500),
   merchant: optText(120),
   purpose: z.enum(MONEY_PURPOSES).nullable().optional(),
+  needVsWant: z.enum(['need', 'want']).nullable().optional(),
   countsInDaily: z.boolean().optional(),
   version: z.number().int().positive().optional(),
 })
@@ -907,6 +908,7 @@ moneyRoutes.patch('/native/money/movements/:id', async (c) => {
           ' merchant = CASE WHEN ?9 = 1 THEN ?10 ELSE merchant END,' +
           ' purpose = CASE WHEN ?11 = 1 THEN ?12 ELSE purpose END,' +
           ' counts_in_daily = COALESCE(?13, counts_in_daily),' +
+          ' need_vs_want = CASE WHEN ?17 = 1 THEN ?18 ELSE need_vs_want END,' +
           ' version = version + 1, updated_at = ?14' +
           ' WHERE id = ?15 AND deleted_at IS NULL AND version = ?16 RETURNING *',
       )
@@ -927,6 +929,8 @@ moneyRoutes.patch('/native/money/movements/:id', async (c) => {
         now,
         id,
         expectedVersion,
+        input.needVsWant !== undefined ? 1 : 0,
+        input.needVsWant ?? null,
       ),
     guardStatement(db, 'EXISTS (SELECT 1 FROM personal_expenses WHERE id = ? AND version = ?)', [id, expectedVersion + 1]),
     ...(current.period_id ? [touchPeriod(db, current.period_id, now)] : []),

@@ -62,6 +62,7 @@ function useTimerMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
   return useMutation({
     mutationFn: fn,
     onSettled: () => {
+      // ['native'] includes ['native', 'analytics'] through prefix matching.
       void client.invalidateQueries({ queryKey: ['native'] })
       void client.invalidateQueries({ queryKey: ['projects'] })
       void client.invalidateQueries({ queryKey: ['project'] })

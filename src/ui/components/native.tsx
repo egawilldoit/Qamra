@@ -101,6 +101,7 @@ function useNativeMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
   return useMutation({
     mutationFn: fn,
     onSettled: () => {
+      // ['native'] includes ['native', 'analytics'] through prefix matching.
       void client.invalidateQueries({ queryKey: ['native'] })
       // Shared caches: settings carry the revision a preference save sends, and project lists show native counts.
       void client.invalidateQueries({ queryKey: ['settings'] })

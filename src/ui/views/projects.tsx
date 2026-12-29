@@ -78,6 +78,7 @@ function NewProjectForm({ onClose }: { onClose: () => void }) {
   const create = useMutation({
     mutationFn: (value: string) => api('/api/native/projects', { method: 'POST', body: { name: value } }),
     onSettled: () => {
+      // ['native'] includes ['native', 'analytics'] through prefix matching.
       void client.invalidateQueries({ queryKey: ['native'] })
       void client.invalidateQueries({ queryKey: ['projects'] })
       void client.invalidateQueries({ queryKey: ['settings'] })
