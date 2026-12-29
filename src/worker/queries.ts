@@ -75,6 +75,7 @@ export function coverageOf(view: View, filter: { source?: Provider; scopes?: str
       !definition ||
       scope.scope === CONTRACT_SCOPE ||
       state.get(scope.connection_id) !== 'connected' ||
+      (scope.connection_id === 'ega' && view.settings.ega_sync_enabled === 0) ||
       (filter.source && scope.connection_id !== filter.source) ||
       (filter.scopes && !filter.scopes.includes(`${scope.connection_id}:${scope.scope}`))
     ) {
@@ -116,7 +117,11 @@ export const RUNNING_SCOPES = ['t3:active', 'hermes:bot']
  */
 export function isExact(view: View, scopeNames: string[]): boolean {
   const state = new Map<string, string>(view.connections.map((row) => [row.id, row.auth_state]))
-  const wanted = scopeNames.filter((name) => state.get(name.split(':')[0] ?? '') !== 'disconnected')
+  const wanted = scopeNames.filter((name) => {
+    const provider = name.split(':')[0] ?? ''
+    if (provider === 'ega' && view.settings.ega_sync_enabled === 0) return false
+    return state.get(provider) !== 'disconnected'
+  })
   if (wanted.length === 0) return false
   const coverage = coverageOf(view, { scopes: scopeNames })
   const covered = new Set(coverage.map((row) => row.scopeId.split(':').slice(0, 2).join(':')))
@@ -147,7 +152,7 @@ const EFFECTIVE_RANK = `COALESCE(i.attention_rank, CASE WHEN ${OVERDUE} THEN 4 E
 const EFFECTIVE_SINCE = `COALESCE(i.attention_since, CASE WHEN ${OVERDUE} THEN (unixepoch(i.due_date) + 86400) * 1000 END, 0)`
 
 /** A blank digest marks a row whose source has denied access to it. */
-const VISIBLE = "c.auth_state = 'connected' AND i.digest <> ''"
+const VISIBLE = "c.auth_state = 'connected' AND i.digest <> '' AND (i.connection_id <> 'ega' OR (SELECT ega_sync_enabled FROM settings WHERE id = 1) = 1)"
 /** ?1 is always the planning day. Disconnected sources never pass the join. */
 const FROM_ITEMS = `FROM items i JOIN connections c ON c.id = i.connection_id AND ${VISIBLE}`
 const SELECT_ITEMS = `SELECT i.*, p.name AS project_name, parent.id AS parent_id,
@@ -423,7 +428,9 @@ export async function readPlan(
   view: View,
   date: string,
 ): Promise<{ selections: PlanRowDto[]; suggestions: ItemDto[]; timer: TimerDto; observed: boolean }> {
-  const connected = view.connections.some((row) => row.id === 'ega' && row.auth_state === 'connected')
+  const connected =
+    view.settings.ega_sync_enabled === 1 &&
+    view.connections.some((row) => row.id === 'ega' && row.auth_state === 'connected')
   if (!connected) return { selections: [], suggestions: [], timer: null, observed: false }
   const [day, entries] = await Promise.all([
     view.db

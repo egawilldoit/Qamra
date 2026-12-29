@@ -514,7 +514,7 @@ function rollupStatements(db: D1Database): D1PreparedStatement[] {
       'INSERT INTO time_daily (local_date, project_id, total_seconds, session_count, updated_at)' +
         " SELECT COALESCE(s.local_date, date(s.started_at / 1000, 'unixepoch')), t.project_id," +
         ' SUM(COALESCE(s.duration_seconds, 0)), COUNT(*), ?1' +
-        ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id GROUP BY 1, 2',
+        ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id WHERE s.ended_at IS NOT NULL GROUP BY 1, 2',
     ).bind(Date.now()),
   ]
 }

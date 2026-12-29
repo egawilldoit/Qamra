@@ -101,6 +101,9 @@ export function convert(file, options = {}) {
   }
   const open = rows.task_sessions.filter((s) => s.ended_at === null)
   if (open.length > 1) fail('task_sessions: ' + open.length + ' timers are running; D1 allows one')
+  if (open.length === 1 && !options.allowOpenTimer) {
+    fail('task_sessions: a timer is still running in EGA House (session ' + open[0].id + '). Stop it before the final export, or pass --allow-open-timer for a dry run.')
+  }
 
   // Money must be whole centimes.
   for (const table of TABLES) {
@@ -154,6 +157,28 @@ function buildSql(rows, zone, file) {
   out.push('-- Match file exported at ' + (file.exportedAt ?? 'unknown') + ', planning zone ' + zone + '.')
   out.push('-- Safe to run again: every insert is INSERT OR IGNORE.')
   out.push("INSERT OR IGNORE INTO projects (id, name, sort_order, status, is_inbox, created_at, updated_at) VALUES ('p_inbox', 'Inbox', 0, 'active', 1, " + now + ', ' + now + ');')
+  // Safety guard: refuse to run if D1 already contains native sessions or money entries
+  // that did not come from this match file (so reloading after cutover never corrupts live data).
+  out.push('CREATE TABLE IF NOT EXISTS _ega_import_ids (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id));')
+  out.push('DELETE FROM _ega_import_ids;')
+  const sessionIds = rows.task_sessions.map((s) => "('s'," + L(s.id) + ')')
+  for (let i = 0; i < sessionIds.length; i += 200) {
+    out.push('INSERT OR IGNORE INTO _ega_import_ids (kind, id) VALUES ' + sessionIds.slice(i, i + 200).join(', ') + ';')
+  }
+  const expenseIds = rows.personal_expenses.map((e) => "('e'," + L(e.id) + ')')
+  for (let i = 0; i < expenseIds.length; i += 200) {
+    out.push('INSERT OR IGNORE INTO _ega_import_ids (kind, id) VALUES ' + expenseIds.slice(i, i + 200).join(', ') + ';')
+  }
+  out.push('DROP TABLE IF EXISTS _ega_import_guard;')
+  out.push('CREATE TABLE _ega_import_guard (ok INTEGER NOT NULL CHECK (ok = 1));')
+  out.push(
+    'INSERT INTO _ega_import_guard (ok) SELECT CASE WHEN' +
+      " EXISTS (SELECT 1 FROM task_sessions s WHERE NOT EXISTS (SELECT 1 FROM _ega_import_ids i WHERE i.kind = 's' AND i.id = s.id))" +
+      " OR EXISTS (SELECT 1 FROM personal_expenses e WHERE NOT EXISTS (SELECT 1 FROM _ega_import_ids i WHERE i.kind = 'e' AND i.id = e.id))" +
+      ' THEN 0 ELSE 1 END;',
+  )
+  out.push('DROP TABLE _ega_import_guard;')
+  out.push('DROP TABLE _ega_import_ids;')
 
   for (const a of rows.areas) {
     out.push(insert('areas', ['id', 'name', 'icon', 'color', 'description', 'sort_order', 'created_at', 'updated_at'],
@@ -332,7 +357,11 @@ function main() {
   const checksumsPath = option('--checksums', 'checksums.json')
   try {
     const file = JSON.parse(readFileSync(input, 'utf8'))
-    const { sql, checksums } = convert(file, { zone: option('--zone', undefined) })
+    const allowOpenTimer = args.includes('--allow-open-timer')
+    const { sql, checksums } = convert(file, { zone: option('--zone', undefined), allowOpenTimer })
+    if (allowOpenTimer && (file.tables?.task_sessions ?? []).some((s) => s.ended_at === null || s.ended_at === undefined)) {
+      console.warn('WARNING: export contains an open timer (--allow-open-timer). Stop the EGA timer before final cutover.')
+    }
     writeFileSync(outPath, sql)
     writeFileSync(checksumsPath, JSON.stringify(checksums, null, 2) + '\n')
     console.log('Wrote ' + outPath + ' (' + sql.split('\n').length + ' lines) and ' + checksumsPath)

@@ -29,6 +29,8 @@ import { Sidebar } from './components/sidebar'
 import { storeFlag, storedFlag } from './lib/flags'
 import { useWideLayout } from './detail-panel'
 import { CreateButton } from './components/create'
+import { useEgaSync } from './components/native'
+import { NativeTimerMark, useNativeTimer } from './components/timer'
 import { Announcer, useAnnounce } from './components/live-region'
 import { syncAppBadge } from './lib/pwa'
 
@@ -127,6 +129,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const reachable = useRevisionSync()
   const overview = useOverview()
   const connectionsQuery = useConnections()
+  const nativeTimer = useNativeTimer().data?.running ?? null
+  const egaSyncEnabled = useEgaSync().data?.egaSyncEnabled ?? true
   const settings = useSettings()
   const now = useNow()
   const announce = useAnnounce()
@@ -253,10 +257,16 @@ export function Shell({ children }: { children: ReactNode }) {
                   {dateText}
                 </span>
               ) : null}
-              {timer ? <TimerMark timer={timer} /> : null}
+              {nativeTimer ? (
+                <NativeTimerMark session={nativeTimer} />
+              ) : egaSyncEnabled && timer ? (
+                <TimerMark timer={timer} />
+              ) : null}
             </div>
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-0">
-              {connections.map((connection) => (
+              {connections
+                .filter((connection) => connection.id !== 'ega' || egaSyncEnabled)
+                .map((connection) => (
                 <SourceFreshness key={connection.id} connection={connection} />
               ))}
               <CreateButton />

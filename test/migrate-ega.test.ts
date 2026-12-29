@@ -210,3 +210,82 @@ test('verifier checks per-project time and each daily rollup group', () => {
   assert.equal(badDay.status, 1)
   assert.match(badDay.stderr, /time_daily/)
 })
+
+import { reorderD1Export } from '../scripts/migrate-ega/restore-d1-backup.mjs'
+import { buildPreImportReport } from '../scripts/migrate-ega/pre-import-report.mjs'
+
+test('restore-d1-backup reorders wrangler d1 export dumps so empty SQLite loads cleanly', () => {
+  const rawDump = [
+    'PRAGMA defer_foreign_keys=TRUE;',
+    'CREATE TABLE events (id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id));',
+    "INSERT INTO events VALUES ('e1', 'p1');",
+    'CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL);',
+    "INSERT INTO projects VALUES ('p1', 'Alpha');",
+    'CREATE INDEX idx_events_project ON events (project_id);',
+  ].join('\n')
+
+  // Raw dump fails because INSERT into events references projects before CREATE TABLE projects.
+  const rawDb = new DatabaseSync(':memory:')
+  rawDb.exec('PRAGMA foreign_keys = ON')
+  assert.throws(() => rawDb.exec(rawDump))
+  rawDb.close()
+
+  // Reordered dump loads cleanly with 0 FK violations.
+  const fixedDb = new DatabaseSync(':memory:')
+  fixedDb.exec(reorderD1Export(rawDump))
+  assert.equal(Number(fixedDb.prepare('SELECT COUNT(*) AS n FROM pragma_foreign_key_check').get().n), 0)
+  assert.equal(Number(fixedDb.prepare('SELECT COUNT(*) AS n FROM events').get().n), 1)
+  fixedDb.close()
+})
+
+test('converter refuses open timers unless allowOpenTimer is set, and import.sql refuses post-native writes', () => {
+  const openFix = fixture()
+  openFix.tables.task_sessions.push({
+    id: '00000000-0000-4000-8000-000000000099',
+    task_id: ID.taskA,
+    work_block_id: null,
+    started_at: '2026-12-28 17:00:00+00',
+    ended_at: null,
+    duration_seconds: null,
+    handoff_note: null,
+    actor_kind: 'owner',
+    actor_label: null,
+    created_at: '2026-12-28 17:00:00+00',
+    updated_at: '2026-12-28 17:00:00+00',
+  })
+  assert.throws(() => convert(openFix), /timer is still running/)
+  assert.doesNotThrow(() => convert(openFix, { allowOpenTimer: true }))
+
+  // Post-native-write guard: after a native session is added in D1, re-running import.sql aborts.
+  const db = migratedDb()
+  withLinkedQamraProject(db)
+  const { sql } = convert(fixture())
+  db.exec(sql)
+  db.exec(
+    "INSERT INTO task_sessions (id, task_id, started_at, ended_at, duration_seconds, actor_kind, local_date, created_at, updated_at)" +
+      " VALUES ('ts_native_1', '" + ID.taskA + "', 1798500000000, 1798500600000, 600, 'owner', '2026-12-29', 1, 1)",
+  )
+  assert.throws(() => db.exec(sql), /CHECK constraint failed/)
+})
+
+test('pre-import report flags merged projects, new project statuses, duplicates and warnings', () => {
+  const report = buildPreImportReport(fixture(), {
+    projects: [
+      { id: ID.qamraLinked, name: 'Qamra app', archived: 0, is_inbox: 0 },
+      { id: 'p_old_site_dup', name: 'old-site', archived: 0, is_inbox: 0 },
+      { id: 'p_inbox', name: 'Inbox', archived: 0, is_inbox: 1 },
+    ],
+    links: [
+      { connection_id: 'ega', identity_type: 'ega_project', native_id: ID.projectA, project_id: ID.qamraLinked },
+    ],
+    projectMap: [],
+    nativeSessionCount: 0,
+    nativeExpenseCount: 0,
+  })
+  assert.equal(report.merged.length, 1)
+  assert.equal(report.created.length, 1)
+  assert.equal(report.byStatus.archived, 1)
+  assert.equal(report.duplicates.length, 1)
+  assert.equal(report.duplicates[0].egaName, 'Old site')
+  assert.equal(report.duplicates[0].candidates[0].id, 'p_old_site_dup')
+})

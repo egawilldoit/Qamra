@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Pin, PinOff } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
 import { Button, IconButton, Select, TextInput } from './button'
+import { TaskTimerButton } from './timer'
 import { localDate } from '../../domain/time'
 import { useSettings } from '../lib/queries'
 import { Section } from './section'
@@ -284,6 +285,7 @@ export function NativeTaskRow({ task, today, showProject = false, planningToday 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          <TaskTimerButton taskId={task.id} taskTitle={task.title} />
           <label htmlFor={statusId} className="sr-only">Status of {task.title}</label>
           <Select id={statusId} value={task.status} onChange={(e) => update.mutate({ status: e.target.value })}>
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
