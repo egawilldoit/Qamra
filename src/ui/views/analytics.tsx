@@ -120,8 +120,10 @@ function BarChart({
   format,
   reference,
   referenceLabel,
+  weekly = false,
 }: {
   label: string
+  weekly?: boolean
   data: { key: string; label: string; value: number; reference?: number | null }[]
   format: (v: number) => string
   reference?: number | null
@@ -140,7 +142,7 @@ function BarChart({
           />
         ) : null}
         {data.map((d) => (
-          <div key={d.key} className="relative flex h-full min-w-0 flex-1 items-end" title={d.label + ': ' + format(d.value)}>
+          <div key={d.key} className="relative flex h-full min-w-0 flex-1 items-end" title={d.key + ': ' + format(d.value)}>
             <div className="w-full rounded-t-[3px] bg-accent" style={{ height: Math.max(d.value > 0 ? 2 : 0, (d.value / max) * 100) + '%' }} />
           </div>
         ))}
@@ -164,14 +166,14 @@ function BarChart({
           <caption className="sr-only">{label}</caption>
           <thead>
             <tr className="text-left text-ink-soft">
-              <th scope="col" className="py-1 font-medium">When</th>
+              <th scope="col" className="py-1 font-medium">{weekly ? 'Week starting' : 'Date'}</th>
               <th scope="col" className="py-1 text-right font-medium">Value</th>
             </tr>
           </thead>
           <tbody>
             {data.map((d) => (
               <tr key={d.key} className="border-t border-line">
-                <td className="py-1">{d.label}</td>
+                <td className="py-1"><time dateTime={d.key}>{d.key}</time></td>
                 <td className="py-1 text-right">{format(d.value)}</td>
               </tr>
             ))}
@@ -368,7 +370,12 @@ function WorkTab() {
         {controls}
         <p className="text-xs text-ink-soft tabular-nums">{d.window.startDate} – {d.window.endDate} · {d.zone}</p>
       </div>
-      {query.isError ? <StateNote alert>Could not refresh. Showing the last loaded data.</StateNote> : null}
+      {query.isError ? (
+        <StateNote alert>
+          Could not refresh. Showing the last loaded data.{' '}
+          <Button variant="quiet" size="sm" onClick={() => void query.refetch()}>Try again</Button>
+        </StateNote>
+      ) : null}
       <div className="grid grid-cols-2 gap-2 min-[640px]:grid-cols-4">
         <Metric label="Tracked time" value={hours(t.totalSeconds)}>
           {delta === null ? (
@@ -406,7 +413,9 @@ function WorkTab() {
           format={hours}
           reference={d.bucket === 'day' && d.dailyTargetMinutes !== null ? d.dailyTargetMinutes * 60 : null}
           referenceLabel="Daily target"
+          weekly={d.bucket === 'week'}
         />
+        <p className="mt-1 text-xs text-ink-soft">Sessions that cross midnight are split between the days in your planning time zone.</p>
         {d.bucket === 'week' && d.dailyTargetMinutes !== null ? (
           <p className="mt-1 text-xs text-ink-soft">Weekly target: {hours(d.dailyTargetMinutes * 60 * 7)} for a full week (daily target × days in the week).</p>
         ) : null}
@@ -513,12 +522,26 @@ function MoneyTab() {
   }
   if (!query.data) return <StateNote>Loading Money analytics…</StateNote>
   const d = query.data
-  if (!d.hasPeriod) return <StateNote>No Money period yet. Start one on the Money page to see analytics.</StateNote>
+  const refreshError = query.isError ? (
+    <StateNote alert>
+      Could not refresh. Showing the last loaded data.{' '}
+      <Button variant="quiet" size="sm" onClick={() => void query.refetch()}>Try again</Button>
+    </StateNote>
+  ) : null
+  if (!d.hasPeriod) {
+    return (
+      <div className="space-y-3">
+        {refreshError}
+        <StateNote>No Money period yet. Start one on the Money page to see analytics.</StateNote>
+      </div>
+    )
+  }
   const t = d.totals
   const nw = d.needVsWant
   const classified = nw.needMinor + nw.wantMinor
   return (
     <div className="space-y-6">
+      {refreshError}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={periodSelectId} className="text-sm font-medium">Period</label>
         <Select id={periodSelectId} value={d.period.id} onChange={(e) => setPeriodId(e.target.value)}>
@@ -542,12 +565,12 @@ function MoneyTab() {
       </div>
 
       <Panel title="Daily spend against the daily allowance">
-        {d.daily.days.every((x) => x.spendMinor === 0) ? (
-          <p className="text-sm text-ink-soft">No spending recorded in this period yet.</p>
+        {d.daily.days.every((x) => x.dailySpendMinor === 0) ? (
+          <p className="text-sm text-ink-soft">No spending that counts against the daily allowance recorded in this period yet.</p>
         ) : (
           <BarChart
-            label={'Spending per day, ' + d.period.startDate + ' to ' + d.period.endDate}
-            data={d.daily.days.map((x) => ({ key: x.date, label: shortDate(x.date), value: x.spendMinor }))}
+            label={'Spending against the daily allowance per day, ' + d.period.startDate + ' to ' + d.period.endDate}
+            data={d.daily.days.map((x) => ({ key: x.date, label: shortDate(x.date), value: x.dailySpendMinor }))}
             format={mad}
             reference={d.daily.allowanceMinor}
             referenceLabel={'Daily allowance on ' + d.daily.allowanceDate}
@@ -620,7 +643,7 @@ function MoneyTab() {
 
       <Panel title="Compared with the previous period">
         {!d.comparisonAvailable || !d.comparison ? (
-          <p className="text-sm text-ink-soft">There is only one Money period so far. A comparison will appear after the next period starts.</p>
+          <p className="text-sm text-ink-soft">No earlier Money period is available for comparison.</p>
         ) : (
           <dl className="divide-y divide-line text-sm">
             <div className="flex justify-between py-1.5"><dt>Previous period</dt><dd className="tabular-nums">{d.comparison.startDate} – {d.comparison.endDate}</dd></div>
@@ -652,7 +675,14 @@ export function AnalyticsView() {
             tabIndex={tab === k ? 0 : -1}
             onClick={() => setTab(k)}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') setTab(k === 'work' ? 'money' : 'work')
+              let next: 'work' | 'money' | null = null
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') next = k === 'work' ? 'money' : 'work'
+              else if (e.key === 'Home') next = 'work'
+              else if (e.key === 'End') next = 'money'
+              if (next === null) return
+              e.preventDefault()
+              setTab(next)
+              document.getElementById('analytics-tab-' + next)?.focus()
             }}
             className={'min-h-11 border-b-2 px-3 text-sm font-medium ' + (tab === k ? 'border-accent text-ink' : 'border-transparent text-ink-soft')}
           >

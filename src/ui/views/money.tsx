@@ -156,6 +156,7 @@ function useMoneyMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
     mutationFn: fn,
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['native', 'money'] })
+      void client.invalidateQueries({ queryKey: ['native', 'analytics'] })
       void client.invalidateQueries({ queryKey: ['settings'] })
     },
   })

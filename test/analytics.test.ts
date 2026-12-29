@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Hono } from 'hono'
-import { addSessionToRhythm, emptyRhythm, sessionSecondsWithin, workWindow } from '../src/domain/analytics.ts'
+import { addSessionToRhythm, distributeSession, emptyRhythm, sessionSecondsWithin, WORK_RANGES, workWindow } from '../src/domain/analytics.ts'
 import { localDate, startOfLocalDay } from '../src/domain/time.ts'
 import { analyticsRoutes } from '../src/worker/routes/analytics.ts'
 import { moneyRoutes } from '../src/worker/routes/money.ts'
@@ -184,4 +184,146 @@ test('money analytics excludes deleted movements and compares periods only when 
   const compared = await call('GET', '/api/native/analytics/money?periodId=' + p.body.id)
   assert.equal(compared.body.comparisonAvailable, true)
   assert.equal(compared.body.comparison.periodId, 'mp_prev')
+})
+
+
+test('API returns every work range and every money period, with or without data', async (t) => {
+  const now = Date.parse('2026-12-29T18:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { db, call } = setup()
+  const sum = (rows: { seconds: number }[]) => rows.reduce((a, r) => a + r.seconds, 0)
+
+  for (const range of WORK_RANGES) {
+    const res = await call('GET', '/api/native/analytics/work?range=' + range)
+    assert.equal(res.status, 200, range + ': ' + JSON.stringify(res.body))
+    assert.equal(res.body.totals.totalSeconds, 0)
+  }
+  const noMoney = await call('GET', '/api/native/analytics/money')
+  assert.equal(noMoney.status, 200)
+  assert.equal(noMoney.body.hasPeriod, false)
+
+  db.exec("INSERT INTO projects (id, name, status, created_at, updated_at) VALUES ('p_a', 'Alpha', 'active', 0, 0)")
+  db.exec("INSERT INTO tasks (id, project_id, title, status, created_at, updated_at) VALUES ('t_a', 'p_a', 'Task A', 'todo', 0, 0)")
+  const insert = (id: string, startLocal: string, minutes: number) => {
+    const s = at(startLocal)
+    db.prepare('INSERT INTO task_sessions (id, task_id, started_at, ended_at, duration_seconds, actor_kind, local_date, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)')
+      .run(id, 't_a', s, s + minutes * 60_000, minutes * 60, 'owner', startLocal.slice(0, 10), s, s)
+  }
+  insert('old', '2025-06-01 10:00', 60)
+  insert('autumn', '2026-10-20 10:00', 30)
+  insert('month', '2026-12-10 10:00', 20)
+  // Starts before the seven-day window (2026-12-23) and crosses into it.
+  insert('boundary', '2026-12-22 23:30', 60)
+  insert('midnight', '2026-12-27 23:15', 90)
+
+  const expected: Record<(typeof WORK_RANGES)[number], number> = {
+    '7d': 30 * 60 + 90 * 60,
+    '30d': (20 + 60 + 90) * 60,
+    '90d': (30 + 20 + 60 + 90) * 60,
+    ytd: (30 + 20 + 60 + 90) * 60,
+    all: (60 + 30 + 20 + 60 + 90) * 60,
+  }
+  for (const range of WORK_RANGES) {
+    for (const filter of ['', '&projectId=p_a']) {
+      const res = await call('GET', '/api/native/analytics/work?range=' + range + filter)
+      assert.equal(res.status, 200, range + ': ' + JSON.stringify(res.body))
+      assert.equal(res.body.range, range)
+      assert.equal(res.body.totals.totalSeconds, expected[range], range)
+      assert.equal(sum(res.body.series), expected[range], range + ' series')
+      assert.equal(res.body.rhythm.flat().reduce((a: number, b: number) => a + b, 0), expected[range], range + ' rhythm')
+      if (filter) assert.equal(sum(res.body.drilldown.tasks), expected[range])
+      if (range === '7d') {
+        assert.equal(res.body.series[0].key, '2026-12-23')
+        assert.equal(res.body.series[0].seconds, 1800)
+        assert.equal(res.body.series.find((d: any) => d.key === '2026-12-27').seconds, 2700)
+        assert.equal(res.body.series.find((d: any) => d.key === '2026-12-28').seconds, 2700)
+        assert.equal(res.body.totals.previousSeconds, 1800)
+      }
+    }
+  }
+  const defaults = await call('GET', '/api/native/analytics/work')
+  assert.equal(defaults.status, 200)
+  assert.equal(defaults.body.range, '30d')
+
+  db.exec("INSERT INTO money_periods (id, start_date, end_date, currency, timezone, active_date, lifecycle, initialization, version, created_at, updated_at) VALUES " +
+    "('mp_oct', '2026-10-01', '2026-10-31', 'MAD', 'Africa/Casablanca', '2026-10-31', 'ended', 'initialized', 1, 0, 0), " +
+    "('mp_nov', '2026-11-01', '2026-11-30', 'MAD', 'Africa/Casablanca', '2026-11-30', 'rolled_over', 'initialized', 1, 0, 0)")
+  const current = await call('POST', '/api/native/money/periods', { startDate: '2026-12-01', endDate: '2026-12-31', openingAmountMinor: 200_000 })
+  assert.equal(current.status, 201, JSON.stringify(current.body))
+
+  const periods: [string, string][] = [['mp_oct', '2026-10-03'], ['mp_nov', '2026-11-03'], [current.body.id, '2026-12-03']]
+  for (const [i, [id, date]] of periods.entries()) {
+    for (const [suffix, amount, counts] of [['daily', 1000 * (i + 1), 1], ['fixed', 50000, 0]] as const) {
+      const key = 'ex_' + suffix + '_' + i
+      db.prepare("INSERT INTO personal_expenses (id, kind, direction, booking_date, amount_minor, period_id, counts_in_daily, category, idempotency_key, create_fingerprint, created_at, updated_at) VALUES (?, 'expense', 'out', ?, ?, ?, ?, 'other', ?, ?, 0, 0)")
+        .run(key, date, amount, id, counts, key, key)
+    }
+  }
+  for (const [i, [id, date]] of periods.entries()) {
+    const res = await call('GET', '/api/native/analytics/money?periodId=' + encodeURIComponent(id))
+    assert.equal(res.status, 200, id + ': ' + JSON.stringify(res.body))
+    assert.equal(res.body.period.id, id)
+    assert.equal(res.body.totals.spendMinor, 1000 * (i + 1) + 50000)
+    const day = res.body.daily.days.find((d: any) => d.date === date)
+    assert.equal(day.spendMinor, 1000 * (i + 1) + 50000)
+    assert.equal(day.dailySpendMinor, 1000 * (i + 1))
+  }
+  const active = await call('GET', '/api/native/analytics/money')
+  assert.equal(active.status, 200, JSON.stringify(active.body))
+  assert.equal(active.body.period.id, current.body.id)
+  assert.equal((await call('GET', '/api/native/analytics/money?periodId=missing')).status, 404)
+})
+
+test('rhythm splits short sessions near hour boundaries, long sessions and clock changes', () => {
+  const utc = (s: string) => Date.parse(s)
+  const total = (m: number[][]) => Math.round(m.flat().reduce((a, b) => a + b, 0))
+
+  const short = emptyRhythm()
+  const a = utc('2026-12-28T09:59:00Z')
+  addSessionToRhythm(short, { startedAt: a, endedAt: a + 120_000, durationSeconds: 120 }, 'UTC', 0, Infinity, a)
+  assert.equal(short[0]![9], 60)
+  assert.equal(short[0]![10], 60)
+
+  const nearMidnight = emptyRhythm()
+  const b = utc('2026-12-28T23:59:30Z')
+  addSessionToRhythm(nearMidnight, { startedAt: b, endedAt: b + 60_000, durationSeconds: 60 }, 'UTC', 0, Infinity, b)
+  assert.equal(nearMidnight[0]![23], 30)
+  assert.equal(nearMidnight[1]![0], 30)
+
+  const start = utc('2025-01-01T00:00:00Z')
+  const end = start + 450 * 86_400_000
+  const long = emptyRhythm()
+  const session = { startedAt: start, endedAt: end, durationSeconds: 450 * 86_400 }
+  const days = distributeSession(long, session, 'Europe/Paris', 0, Infinity, end, 450 * 86_400)
+  assert.equal(total(long), 450 * 86_400)
+  assert.equal([...days.values()].reduce((x, y) => x + y, 0), 450 * 86_400)
+  assert.equal(days.get('2025-03-30'), 23 * 3600)
+  assert.equal(days.get('2025-10-26'), 25 * 3600)
+  assert.ok(days.has(localDate(end - 1, 'Europe/Paris')))
+
+  // Europe/Paris spring forward and fall back, both on Sunday.
+  const spring = emptyRhythm()
+  const f = utc('2025-03-30T00:30:00Z')
+  addSessionToRhythm(spring, { startedAt: f, endedAt: f + 3_600_000, durationSeconds: 3600 }, 'Europe/Paris', 0, Infinity, f)
+  assert.equal(spring[6]![1], 1800)
+  assert.equal(spring[6]![2], 0)
+  assert.equal(spring[6]![3], 1800)
+
+  const fall = emptyRhythm()
+  const g = utc('2025-10-26T00:30:00Z')
+  addSessionToRhythm(fall, { startedAt: g, endedAt: g + 3_600_000, durationSeconds: 3600 }, 'Europe/Paris', 0, Infinity, g)
+  assert.equal(fall[6]![2], 3600)
+
+  const half = emptyRhythm()
+  const h = utc('2026-12-28T04:29:00Z') // 09:59 in India
+  addSessionToRhythm(half, { startedAt: h, endedAt: h + 120_000, durationSeconds: 120 }, 'Asia/Kolkata', 0, Infinity, h)
+  assert.equal(half[0]![9], 60)
+  assert.equal(half[0]![10], 60)
+})
+
+test('daily split keeps a stored duration that differs from elapsed time', () => {
+  const s = at('2026-12-28 23:30')
+  const days = distributeSession(emptyRhythm(), { startedAt: s, endedAt: s + 60 * 60_000, durationSeconds: 1801 }, ZONE, 0, Infinity, s, 1801)
+  assert.equal(days.size, 2)
+  assert.equal([...days.values()].reduce((x, y) => x + y, 0), 1801)
 })

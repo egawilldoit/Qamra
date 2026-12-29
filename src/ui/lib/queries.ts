@@ -478,6 +478,7 @@ export function useCreateProject() {
     mutationFn: (variables: CreateProjectVariables) =>
       api<ProjectDto>('/api/projects', { method: 'POST', body: variables }),
     onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['native', 'analytics'] })
       void client.invalidateQueries({ queryKey: ['projects'] })
       void client.invalidateQueries({ queryKey: ['project-links'] })
     },
@@ -501,6 +502,7 @@ export function useUpdateProject() {
         body,
       }),
     onSuccess: (_data, variables) => {
+      void client.invalidateQueries({ queryKey: ['native', 'analytics'] })
       void client.invalidateQueries({ queryKey: ['projects'] })
       void client.invalidateQueries({ queryKey: queryKeys.project(variables.id) })
       void client.invalidateQueries({ queryKey: ['project-links'] })
@@ -557,6 +559,7 @@ export function useAssignItemProject() {
         body: { projectId, inherit },
       }),
     onSuccess: (_data, variables) => {
+      void client.invalidateQueries({ queryKey: ['native', 'analytics'] })
       void client.invalidateQueries({ queryKey: queryKeys.item(variables.id) })
       void client.invalidateQueries({ queryKey: ['items'] })
       void client.invalidateQueries({ queryKey: ['overview'] })
@@ -783,6 +786,7 @@ export function useUpdateSettings() {
         void client.invalidateQueries({ queryKey: ['activity'] })
       }
       if (variables.ownerZone !== undefined || variables.planningZone !== undefined) {
+        void client.invalidateQueries({ queryKey: ['native', 'analytics'] })
         void client.invalidateQueries({ queryKey: ['overview'] })
         void client.invalidateQueries({ queryKey: ['today'] })
         void client.invalidateQueries({ queryKey: ['activity'] })

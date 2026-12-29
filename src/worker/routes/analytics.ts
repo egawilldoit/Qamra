@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { all, bumpRevision, readSettings } from '../../db/rows'
 import {
-  addSessionToRhythm,
+  distributeSession,
   emptyRhythm,
   mondayOf,
   percentChange,
@@ -37,7 +37,8 @@ type SessionRow = SessionSpan & {
 
 
 async function loadSessions(db: D1Database, fromMs: number | null, toMs: number): Promise<SessionRow[]> {
-  const where = fromMs === null ? 's.started_at < ?2' : 's.started_at < ?2 AND COALESCE(s.ended_at, ?3) > ?1'
+  const where = fromMs === null ? 's.started_at < ?1' : 's.started_at < ?2 AND COALESCE(s.ended_at, ?3) > ?1'
+  const bindings = fromMs === null ? [toMs] : [fromMs, toMs, Date.now()]
   return all<SessionRow>(
     db
       .prepare(
@@ -46,7 +47,7 @@ async function loadSessions(db: D1Database, fromMs: number | null, toMs: number)
           ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id JOIN projects p ON p.id = t.project_id' +
           ' WHERE ' + where,
       )
-      .bind(fromMs ?? 0, toMs, Date.now()),
+      .bind(...bindings),
   )
 }
 
@@ -86,17 +87,19 @@ analyticsRoutes.get('/native/analytics/work', async (c) => {
   const activeDays = new Set<string>()
   const rhythm = emptyRhythm()
 
-  // Day buckets follow the local day a session started on, the same rule as time_daily.
+  // Analytics splits sessions at local midnight so chart buckets add up to the clipped total.
+  // time_daily still stores each session under its starting day; Analytics does not change that history.
   for (const s of owner) {
     const cur = inWindow(s)
     const prev = inPrevious(s)
     totalSeconds += cur
     previousSeconds += prev
-    const day = localDate(s.startedAt, zone)
     if (cur > 0) {
-      byDay.set(day, (byDay.get(day) ?? 0) + cur)
-      activeDays.add(day)
-      addSessionToRhythm(rhythm, s, zone, startMs, endMs, now)
+      for (const [day, seconds] of distributeSession(rhythm, s, zone, startMs, endMs, now, cur)) {
+        if (seconds <= 0) continue
+        byDay.set(day, (byDay.get(day) ?? 0) + seconds)
+        activeDays.add(day)
+      }
     }
     const project = byProject.get(s.project_id) ?? { projectId: s.project_id, name: s.project_name, seconds: 0, previousSeconds: 0 }
     project.seconds += cur
