@@ -87,6 +87,7 @@ type MovementDto = {
   itemLabel: string | null
   note: string | null
   merchant: string | null
+  needVsWant: 'need' | 'want' | null
   purpose: MoneyPurpose | null
   countsInDaily: boolean
   version: number
@@ -256,6 +257,7 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
   const [kind, setKind] = useState<MoneyKind>('expense')
   const [amount, setAmount] = useState('')
   const [category, setCategory] = useState<string>('groceries')
+  const [needVsWant, setNeedVsWant] = useState<'' | 'need' | 'want'>('')
   const [itemLabel, setItemLabel] = useState('')
   const [note, setNote] = useState('')
   const [date, setDate] = useState(defaultDate)
@@ -263,7 +265,7 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
   const [idemKey, setIdemKey] = useState(() => 'ui:' + crypto.randomUUID())
   const announce = useAnnounce()
   const amountId = useId()
-  const ids = { category: useId(), label: useId(), date: useId(), note: useId() }
+  const ids = { category: useId(), need: useId(), label: useId(), date: useId(), note: useId() }
   // An uncertain failure (network, 5xx) keeps the same key so a retry is recognised as the same entry.
   // If the user then changes the entry, it is a new entry and gets a new key.
   const sentPayload = useRef<string | null>(null)
@@ -286,6 +288,7 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
       amountMinor: minor,
       bookingDate: date,
       category: kind === 'expense' ? category : null,
+      ...(kind === 'expense' && needVsWant ? { needVsWant } : {}),
       itemLabel: itemLabel.trim() || null,
       note: note.trim() || null,
     }
@@ -304,6 +307,7 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
           setAmount('')
           setItemLabel('')
           setNote('')
+          setNeedVsWant('')
           sentPayload.current = null
           setIdemKey('ui:' + crypto.randomUUID())
         },
@@ -351,6 +355,16 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
             </Select>
           </div>
         ) : null}
+        {kind === 'expense' ? (
+          <div>
+            <label htmlFor={ids.need} className="mb-1 block text-xs font-medium text-ink-soft">Need or want</label>
+            <Select id={ids.need} value={needVsWant} disabled={add.isPending} onChange={(e) => setNeedVsWant(e.target.value as '' | 'need' | 'want')} className="w-full">
+              <option value="">Not marked</option>
+              <option value="need">Need</option>
+              <option value="want">Want</option>
+            </Select>
+          </div>
+        ) : null}
         <div>
           <label htmlFor={ids.label} className="mb-1 block text-xs font-medium text-ink-soft">Label</label>
           <TextInput
@@ -391,11 +405,12 @@ function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDa
 function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone: () => void }) {
   const [amount, setAmount] = useState(minorToInput(movement.amountMinor))
   const [category, setCategory] = useState(movement.category ?? 'other')
+  const [needVsWant, setNeedVsWant] = useState<'' | 'need' | 'want'>(movement.needVsWant ?? '')
   const [label, setLabel] = useState(movement.itemLabel ?? '')
   const [date, setDate] = useState(movement.bookingDate)
   const [note, setNote] = useState(movement.note ?? '')
   const [err, setErr] = useState<string | null>(null)
-  const ids = { amount: useId(), category: useId(), label: useId(), date: useId(), note: useId() }
+  const ids = { amount: useId(), category: useId(), need: useId(), label: useId(), date: useId(), note: useId() }
   const announce = useAnnounce()
   const save = useMoneyMutation((body: Record<string, unknown>) =>
     api('/api/native/money/movements/' + encodeURIComponent(movement.id), { method: 'PATCH', body }),
@@ -418,7 +433,7 @@ function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone:
       {
         amountMinor: minor,
         bookingDate: date,
-        ...(isExpense ? { category: category || null } : {}),
+        ...(isExpense ? { category: category || null, needVsWant: needVsWant || null } : {}),
         itemLabel: label.trim() || null,
         note: note.trim() || null,
         version: movement.version,
@@ -445,6 +460,16 @@ function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone:
             <label htmlFor={ids.category} className="mb-1 block text-xs font-medium text-ink-soft">Category</label>
             <Select id={ids.category} value={category} disabled={save.isPending} onChange={(e) => setCategory(e.target.value)} className="w-full">
               <CategoryOptions current={movement.category} />
+            </Select>
+          </div>
+        ) : null}
+        {isExpense ? (
+          <div>
+            <label htmlFor={ids.need} className="mb-1 block text-xs font-medium text-ink-soft">Need or want</label>
+            <Select id={ids.need} value={needVsWant} disabled={save.isPending} onChange={(e) => setNeedVsWant(e.target.value as '' | 'need' | 'want')} className="w-full">
+              <option value="">Not marked</option>
+              <option value="need">Need</option>
+              <option value="want">Want</option>
             </Select>
           </div>
         ) : null}

@@ -5,6 +5,7 @@ import { completeCallback, connectError } from './connections'
 import type { Env } from './env'
 import { ApiError, notFound } from './errors'
 import { type AppEnv, readProvider } from './routes/input'
+import { analyticsRoutes } from './routes/analytics'
 import { moneyRoutes } from './routes/money'
 import { nativeRoutes } from './routes/native'
 import { timerRoutes } from './routes/timer'
@@ -101,6 +102,7 @@ app.route('/api', writeRoutes)
 app.route('/api', nativeRoutes)
 app.route('/api', timerRoutes)
 app.route('/api', moneyRoutes)
+app.route('/api', analyticsRoutes)
 app.all('/api/*', () => {
   throw notFound()
 })

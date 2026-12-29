@@ -1,5 +1,5 @@
 import { Link, useLocation } from '@tanstack/react-router'
-import { Activity, CalendarClock, ChevronRight, CircleCheck, House, Inbox, type LucideIcon, Search, Settings , Wallet } from 'lucide-react'
+import { Activity, CalendarClock, ChartColumn, ChevronRight, CircleCheck, House, Inbox, type LucideIcon, Search, Settings , Wallet } from 'lucide-react'
 import { type ReactNode, useId, useState } from 'react'
 import type { ItemDto } from '../../shared/api'
 import { storeFlag, storedFlag } from '../lib/flags'
@@ -246,6 +246,7 @@ export function Sidebar({ slim = false, needs, onSearch }: { slim?: boolean; nee
         <NavRow to="/needs-me" label="Needs me" icon={Inbox} count={needs} slim={slim} />
         <NavRow to="/today" label="Today" icon={CalendarClock} count={today?.count.value ? String(today.count.value) : null} slim={slim} />
         <NavRow to="/money" label="Money" icon={Wallet} slim={slim} />
+        <NavRow to="/analytics" label="Analytics" icon={ChartColumn} slim={slim} />
       </div>
       {bots.length === 0 ? null : slim ? (
         <ul aria-label="Bots" className="space-y-0.5">
