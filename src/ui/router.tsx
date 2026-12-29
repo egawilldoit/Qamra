@@ -13,13 +13,12 @@ import { DetailPanel } from './detail-panel'
 import { parseSearch, type Search, useAppSearch } from './lib/search'
 import { Shell } from './shell'
 import { ItemDetail } from './views/item'
-import { OverviewView } from './views/overview'
+import { TodayView } from './views/today'
 
 /** The list stays mounted under an open item, so its place is never lost. */
 function Root() {
   const { item, chat } = useAppSearch()
-  // Two chats of a bot side by side need the whole width.
-  const page = chat && !item ? 'min-w-0 flex-1' : 'mx-auto min-w-0 max-w-[760px] flex-1'
+  const page = chat && !item ? 'min-w-0 flex-1' : 'min-w-0 flex-1'
   const navigate = useNavigate()
   const close = useCallback(() => {
     void navigate({
@@ -32,7 +31,7 @@ function Root() {
   return (
     <Shell>
       <div className="flex min-w-0 gap-6">
-        <div className={item ? 'min-w-0 max-w-[760px] flex-1 max-[1099px]:hidden' : page}>
+        <div className={item ? 'min-w-0 flex-1 max-[1099px]:hidden' : page}>
           <Outlet />
         </div>
         {item ? (
@@ -51,7 +50,7 @@ function NotFound() {
       <h1 className="text-xl font-semibold">Page not found</h1>
       <p className="mt-2 text-ink-soft">This address does not match a page in Qamra.</p>
       <Link to="/" className="mt-2 inline-flex min-h-11 items-center font-medium">
-        Go to the overview
+        Go to Today
       </Link>
     </div>
   )
@@ -67,15 +66,21 @@ const page = (path: string, component: Parameters<typeof createRoute>[0]['compon
   createRoute({ getParentRoute: () => root, path, component })
 
 const routes = [
-  page('/', OverviewView),
+  page('/', TodayView),
+  page('/today', TodayView),
+  page('/inbox', lazyRouteComponent(() => import('./views/work-list'), 'InboxView')),
+  page('/upcoming', lazyRouteComponent(() => import('./views/work-list'), 'UpcomingView')),
+  page('/anytime', lazyRouteComponent(() => import('./views/work-list'), 'AnytimeView')),
+  page('/blocked', lazyRouteComponent(() => import('./views/work-list'), 'BlockedView')),
+  page('/done', lazyRouteComponent(() => import('./views/work-list'), 'DoneView')),
+  page('/projects', lazyRouteComponent(() => import('./views/projects'), 'ProjectsView')),
+  page('/projects/$id', lazyRouteComponent(() => import('./views/projects'), 'ProjectView')),
+  page('/money', lazyRouteComponent(() => import('./views/money'), 'MoneyView')),
+  page('/analytics', lazyRouteComponent(() => import('./views/analytics'), 'AnalyticsView')),
+  page('/agents', lazyRouteComponent(() => import('./views/agents'), 'AgentsView')),
   page('/needs-me', lazyRouteComponent(() => import('./views/items'), 'NeedsMeView')),
   page('/running', lazyRouteComponent(() => import('./views/items'), 'RunningView')),
   page('/pinned', lazyRouteComponent(() => import('./views/items'), 'PinnedView')),
-  page('/today', lazyRouteComponent(() => import('./views/today'), 'TodayView')),
-  page('/money', lazyRouteComponent(() => import('./views/money'), 'MoneyView')),
-  page('/analytics', lazyRouteComponent(() => import('./views/analytics'), 'AnalyticsView')),
-  page('/projects', lazyRouteComponent(() => import('./views/projects'), 'ProjectsView')),
-  page('/projects/$id', lazyRouteComponent(() => import('./views/projects'), 'ProjectView')),
   page('/bots', lazyRouteComponent(() => import('./views/bots'), 'BotsView')),
   page('/completed', lazyRouteComponent(() => import('./views/completed'), 'CompletedView')),
   page('/activity', lazyRouteComponent(() => import('./views/activity'), 'ActivityView')),

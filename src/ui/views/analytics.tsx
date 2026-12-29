@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft } from 'lucide-react'
 import { formatMadMinor } from '../../domain/money'
 import { api } from '../lib/api'
+import { formatDateRange, formatPlanDate } from '../lib/format'
+import { useAppSearch, useSetSearch } from '../lib/search'
 import { Button, Select, TextInput } from '../components/button'
 import { PageHeader, Section } from '../components/section'
 
@@ -368,7 +370,7 @@ function WorkTab() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {controls}
-        <p className="text-xs text-ink-soft tabular-nums">{d.window.startDate} – {d.window.endDate} · {d.zone}</p>
+        <p className="text-xs text-ink-soft tabular-nums">{formatDateRange(d.window.startDate, d.window.endDate)} · {d.zone}</p>
       </div>
       {query.isError ? (
         <StateNote alert>
@@ -408,7 +410,7 @@ function WorkTab() {
       <Panel title={d.bucket === 'week' ? 'Hours per week' : 'Hours per day'}>
         <TargetForm key={d.dailyTargetMinutes ?? 'none'} current={d.dailyTargetMinutes} />
         <BarChart
-          label={(d.bucket === 'week' ? 'Tracked hours per week' : 'Tracked hours per day') + ', ' + d.window.startDate + ' to ' + d.window.endDate}
+          label={(d.bucket === 'week' ? 'Tracked hours per week' : 'Tracked hours per day') + ', ' + formatDateRange(d.window.startDate, d.window.endDate)}
           data={d.series.map((s) => ({ key: s.key, label: shortDate(s.key), value: s.seconds }))}
           format={hours}
           reference={d.bucket === 'day' && d.dailyTargetMinutes !== null ? d.dailyTargetMinutes * 60 : null}
@@ -546,7 +548,7 @@ function MoneyTab() {
         <label htmlFor={periodSelectId} className="text-sm font-medium">Period</label>
         <Select id={periodSelectId} value={d.period.id} onChange={(e) => setPeriodId(e.target.value)}>
           {d.periods.map((p) => (
-            <option key={p.id} value={p.id}>{p.startDate} – {p.endDate}</option>
+            <option key={p.id} value={p.id}>{formatDateRange(p.startDate, p.endDate)}</option>
           ))}
         </Select>
       </div>
@@ -569,11 +571,11 @@ function MoneyTab() {
           <p className="text-sm text-ink-soft">No spending that counts against the daily allowance recorded in this period yet.</p>
         ) : (
           <BarChart
-            label={'Spending against the daily allowance per day, ' + d.period.startDate + ' to ' + d.period.endDate}
+            label={'Spending against the daily allowance per day, ' + formatDateRange(d.period.startDate, d.period.endDate)}
             data={d.daily.days.map((x) => ({ key: x.date, label: shortDate(x.date), value: x.dailySpendMinor }))}
             format={mad}
             reference={d.daily.allowanceMinor}
-            referenceLabel={'Daily allowance on ' + d.daily.allowanceDate}
+            referenceLabel={'Daily allowance on ' + formatPlanDate(d.daily.allowanceDate)}
           />
         )}
         {!d.daily.allowanceAvailable ? (
@@ -646,7 +648,7 @@ function MoneyTab() {
           <p className="text-sm text-ink-soft">No earlier Money period is available for comparison.</p>
         ) : (
           <dl className="divide-y divide-line text-sm">
-            <div className="flex justify-between py-1.5"><dt>Previous period</dt><dd className="tabular-nums">{d.comparison.startDate} – {d.comparison.endDate}</dd></div>
+            <div className="flex justify-between py-1.5"><dt>Previous period</dt><dd className="tabular-nums">{formatDateRange(d.comparison.startDate, d.comparison.endDate)}</dd></div>
             <div className="flex justify-between py-1.5"><dt>Spend</dt><dd className="tabular-nums">{mad(t.spendMinor)} vs {mad(d.comparison.spendMinor)}</dd></div>
             <div className="flex justify-between py-1.5"><dt>Income</dt><dd className="tabular-nums">{mad(t.incomeMinor)} vs {mad(d.comparison.incomeMinor)}</dd></div>
             <div className="flex justify-between py-1.5"><dt>Savings</dt><dd className="tabular-nums">{mad(t.savingsMinor)} vs {mad(d.comparison.savingsMinor)}</dd></div>
@@ -659,7 +661,10 @@ function MoneyTab() {
 }
 
 export function AnalyticsView() {
-  const [tab, setTab] = useState<'work' | 'money'>('work')
+  const search = useAppSearch()
+  const setSearch = useSetSearch()
+  const tab: 'work' | 'money' = search.tab === 'money' ? 'money' : 'work'
+  const setTab = (next: 'work' | 'money') => setSearch({ tab: next })
   return (
     <>
       <PageHeader title="Analytics" />

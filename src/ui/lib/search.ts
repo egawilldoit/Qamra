@@ -12,9 +12,17 @@ import {
 } from '../../domain/types'
 import { isPlanDate } from '../../domain/time'
 
+const TABS = ['work', 'money', 'tasks', 'agents', 'time'] as const
+const MONEY_SECTIONS = ['overview', 'movements', 'obligations', 'budget', 'close'] as const
+
+export type SearchTab = (typeof TABS)[number]
+export type SearchMoneySection = (typeof MONEY_SECTIONS)[number]
+
 /** Everything the URL may hold: identifiers and fixed words, never titles. */
 export type Search = {
   item?: string
+  /** Open native task in the task detail panel. */
+  task?: string
   /** The chat key of a bot's chat that is open next to its main one. */
   chat?: string
   project?: string
@@ -23,6 +31,8 @@ export type Search = {
   state?: ItemState
   delivery?: DeliveryState
   date?: string
+  tab?: SearchTab
+  section?: SearchMoneySection
   connected?: Provider
   failed?: Provider
   reason?: string
@@ -38,6 +48,7 @@ const matching = (pattern: RegExp, value: unknown): string | undefined =>
 export function parseSearch(raw: Record<string, unknown>): Search {
   const parsed = {
     item: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.item),
+    task: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.task),
     chat: matching(/^[A-Za-z0-9_.-]{1,80}~[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, raw.chat),
     project: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.project),
     source: oneOf(PROVIDERS, raw.source),
@@ -45,6 +56,8 @@ export function parseSearch(raw: Record<string, unknown>): Search {
     state: oneOf(ITEM_STATES, raw.state),
     delivery: oneOf(DELIVERY_STATES, raw.delivery),
     date: typeof raw.date === 'string' && isPlanDate(raw.date) ? raw.date : undefined,
+    tab: oneOf(TABS, raw.tab),
+    section: oneOf(MONEY_SECTIONS, raw.section),
     connected: oneOf(PROVIDERS, raw.connected),
     failed: oneOf(PROVIDERS, raw.failed),
     reason: matching(/^[a-z_]{1,40}$/, raw.reason),

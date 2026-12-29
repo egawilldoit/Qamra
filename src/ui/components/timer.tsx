@@ -229,7 +229,7 @@ export function NativeTimerMark({ session }: { session: TimerSessionDto }) {
         aria-label={'Stop timer for ' + session.taskTitle}
       >
         <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={2} />
-        <span className="max-w-[9rem] truncate text-ink-soft min-[760px]:max-w-[14rem]">
+        <span className="hidden max-w-[9rem] truncate text-ink-soft min-[640px]:inline min-[960px]:max-w-[14rem]">
           {session.taskTitle}
         </span>
         <span className="tabular-nums whitespace-nowrap font-medium text-ink">
@@ -285,9 +285,10 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
           size="sm"
           onClick={() => setStopOpen(true)}
           aria-label={'Stop timer for ' + taskTitle}
+          className="max-[759px]:size-8 max-[759px]:min-h-8 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:bg-bubble/70 max-[759px]:px-0"
         >
           <Square aria-hidden="true" className="size-3.5 fill-current" />
-          Stop
+          <span className="hidden min-[760px]:inline">Stop</span>
         </Button>
         <StopTimerDialog session={running} open={stopOpen} onOpenChange={setStopOpen} />
       </>
@@ -317,9 +318,10 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
         pending={start.isPending}
         onClick={handleStart}
         aria-label={(running ? 'Switch timer to ' : 'Start timer for ') + taskTitle}
+        className="max-[759px]:size-8 max-[759px]:min-h-8 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:px-0 max-[759px]:text-ink-soft"
       >
         <Play aria-hidden="true" className="size-3.5" />
-        {running ? 'Switch' : 'Start'}
+        <span className="hidden min-[760px]:inline">{running ? 'Switch' : 'Start'}</span>
       </Button>
       {start.isError ? (
         <span role="alert" className="max-w-48 text-xs text-warn">

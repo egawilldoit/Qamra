@@ -2,9 +2,27 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
-import { Bot, CalendarClock, House, Inbox, Menu, PanelLeftClose, PanelLeftOpen, Timer, Wallet, X } from 'lucide-react'
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  ChartColumn,
+  CheckSquare,
+  ChevronDown,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  Timer,
+  Wallet,
+  Wifi,
+  X,
+} from 'lucide-react'
 import type { ConnectionDto, TimerDto } from '../shared/api'
-import { localDate } from '../domain/time'
 import {
   useConnections,
   useOverview,
@@ -14,343 +32,513 @@ import {
   useUpdateSettings,
   applyThemePreference,
 } from './lib/queries'
-import type { Search } from './lib/search'
-import {
-  formatCount,
-  formatDuration,
-  formatPlanDate,
-  useNow,
-} from './lib/format'
-import { Age } from './components/moon-phase'
-import { SourceMark } from './components/state-mark'
-import { Button } from './components/button'
-import { Palette } from './components/palette'
-import { Sidebar } from './components/sidebar'
+import { useAppSearch, type Search as AppSearch } from './lib/search'
+import { formatDuration, useNow } from './lib/format'
 import { storeFlag, storedFlag } from './lib/flags'
-import { useWideLayout } from './detail-panel'
-import { CreateButton } from './components/create'
-import { useEgaSync } from './components/native'
-import { NativeTimerMark, useNativeTimer } from './components/timer'
-import { Announcer, useAnnounce } from './components/live-region'
+import { SPACE_CREATE_LABEL, SPACE_HOME, SPACE_LABEL, routeTitle, spaceForRoute, type Space } from './lib/spaces'
 import { syncAppBadge } from './lib/pwa'
+import { Button } from './components/button'
+import { Announcer, useAnnounce } from './components/live-region'
+import { useEgaSync } from './components/native'
+import { Palette } from './components/palette'
+import { QuickCreateDialog } from './components/quick-create'
+import { SpaceRail, SpaceSidebar } from './components/sidebar'
+import { NativeTimerMark, useNativeTimer } from './components/timer'
 
 function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
 }
 
-const TABS = [
-  { to: '/', label: 'Overview', icon: House },
-  { to: '/today', label: 'Today', icon: CalendarClock },
-  { to: '/money', label: 'Money', icon: Wallet },
-  { to: '/needs-me', label: 'Needs me', icon: Inbox },
-  { to: '/bots', label: 'Bots', icon: Bot },
-] as const
-const TAB = 'flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-xs no-underline'
-
 function TimerMark({ timer }: { timer: NonNullable<TimerDto> }) {
   const now = useNow(1000)
-  // Stop the clock when the page itself has not been updated for a while.
   const fresh = timer.freshness === 'fresh' && now - timer.observedAt < 300_000
-  // The running total at the source is not refreshed every minute. Derive the
-  // clock from its start, and stop at the last observation once it is stale.
   const elapsed =
     timer.startedAt === null
       ? null
       : Math.max(0, Math.floor(((fresh ? now : timer.observedAt) - timer.startedAt) / 1000))
-
   const durationText = elapsed !== null ? formatDuration(elapsed) : null
   const stateText = fresh
     ? durationText ?? 'Running'
     : durationText
-      ? `Last seen ${durationText}`
+      ? 'Last seen ' + durationText
       : 'Last seen'
   const itemId = timer.itemId
   const content = (
-    <>
-      <Timer
-        aria-hidden="true"
-        className="size-3.5 shrink-0"
-        strokeWidth={1.75}
-      />
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs">
+      <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={1.9} />
       {timer.title ? (
-        <span className="max-w-[9rem] truncate text-ink-soft min-[760px]:max-w-[14rem]">
+        <span className="hidden max-w-[8rem] truncate text-ink-soft min-[960px]:inline">
           {timer.title}
         </span>
       ) : null}
-      <span
-        className={cx(
-          'tabular-nums whitespace-nowrap',
-          fresh ? 'text-ink' : 'text-warn',
-        )}
-      >
+      <span className={cx('tabular-nums whitespace-nowrap font-medium', fresh ? 'text-ink' : 'text-warn')}>
         {stateText}
       </span>
-    </>
+    </span>
   )
 
   if (itemId) {
     return (
       <Link
         to="."
-        search={(previous: Search) => ({ ...previous, item: itemId })}
+        search={(previous: AppSearch) => ({ ...previous, item: itemId })}
         resetScroll={false}
-        className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-xs no-underline"
+        className="inline-flex min-h-9 items-center no-underline"
       >
         {content}
       </Link>
     )
   }
-
-  return (
-    <span className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-xs">
-      {content}
-    </span>
-  )
+  return <span className="inline-flex min-h-9 items-center">{content}</span>
 }
 
-function SourceFreshness({ connection }: { connection: ConnectionDto }) {
-  const connected = connection.state === 'connected'
+/** Quiet single indicator when healthy; highlights in amber/red only on problems. */
+function ConnectionHealth({ connections }: { connections: ConnectionDto[] }) {
+  const connected = connections.filter((c) => c.state === 'connected')
+  const broken = connections.filter((c) => c.state === 'expired' || c.state === 'revoked')
+  const stale = connected.filter((c) => c.freshness === 'stale')
+  const problems = broken.length + stale.length
+
+  if (problems > 0) {
+    const severe = broken.length > 0
+    const label = severe
+      ? broken.length + ' reconnect needed'
+      : stale.length + ' stale'
+    return (
+      <Link
+        to="/settings/connections"
+        aria-label={'Connections: ' + label}
+        className={cx(
+          'inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium no-underline transition-colors',
+          severe
+            ? 'border-danger/40 bg-danger-soft text-danger'
+            : 'border-warn/40 bg-warn-soft text-warn',
+        )}
+      >
+        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="hidden min-[900px]:inline">{label}</span>
+      </Link>
+    )
+  }
+
   return (
     <Link
       to="/settings/connections"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-ink-soft no-underline hover:text-ink"
+      aria-label={connected.length > 0 ? connected.length + ' connections healthy' : 'Connections'}
+      title={connected.length > 0 ? connected.length + ' connections healthy' : 'Connections'}
+      className="inline-flex size-8 items-center justify-center rounded-control text-ink-soft no-underline transition-colors hover:bg-bubble/70 hover:text-ink"
     >
-      <SourceMark source={connection.id} compact="narrow" />
-      {connected ? (
-        <Age at={connection.lastSuccessAt} freshness={connection.freshness} />
-      ) : (
-        <span className="text-xs text-ink-soft">Not connected</span>
-      )}
+      <Wifi aria-hidden="true" className="size-3.5" strokeWidth={1.8} />
     </Link>
   )
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = useLocation().pathname
+  const search = useAppSearch()
   const expired = useSessionExpired()
   const reachable = useRevisionSync()
   const overview = useOverview()
   const connectionsQuery = useConnections()
   const nativeTimer = useNativeTimer().data?.running ?? null
   const egaSyncEnabled = useEgaSync().data?.egaSyncEnabled ?? true
-  const settings = useSettings()
-  const now = useNow()
+  const settings = useSettings().data
+  const updateSettings = useUpdateSettings()
   const announce = useAnnounce()
-  const wide = useWideLayout()
-  // Null until the owner chooses. Then the choice wins over the window width.
-  const [rail, setRailState] = useState<boolean | null>(() => storedFlag('qamra-rail'))
-  const setRail = (open: boolean) => {
-    setRailState(open)
-    storeFlag('qamra-rail', open)
-  }
-  const slim = !(rail ?? wide)
-  const [searching, setSearching] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
-  useEffect(() => setMenuOpen(false), [pathname])
 
-  const connections =
-    connectionsQuery.data?.data ?? overview.data?.connections ?? []
-  const ownerZone = overview.data?.ownerZone ?? settings.data?.ownerZone ?? null
-  const dateValue =
-    overview.data?.date ?? (ownerZone ? localDate(now, ownerZone) : null)
-  const dateText = dateValue ? formatPlanDate(dateValue) : null
-  const timer = overview.data?.timer ?? null
-  // Without a connected source there is nothing to count, not even a lower bound.
-  const countText = overview.data?.connections.some((row) => row.state === 'connected')
-    ? formatCount(overview.data.attention.count)
-    : null
-
-  // The stored preference follows the owner to a new browser.
-  const theme = settings.data?.theme
+  const derivedSpace = spaceForRoute(pathname, search.tab)
+  const [rememberedSpace, setRememberedSpace] = useState<Space>(derivedSpace ?? 'work')
   useEffect(() => {
-    if (theme) applyThemePreference(theme)
-  }, [theme])
+    if (derivedSpace) setRememberedSpace(derivedSpace)
+  }, [derivedSpace])
+  const space: Space = derivedSpace ?? rememberedSpace
+
+  const [sidebarOpen, setSidebarOpen] = useState(() => storedFlag('qamra-sidebar-open') ?? true)
+  const [phoneSpaceDrawer, setPhoneSpaceDrawer] = useState(false)
+  const [phoneMoreOpen, setPhoneMoreOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+
+  // The theme actually on screen. It leads the saved setting while a save is in
+  // flight, and goes back to the saved setting if the save fails.
+  const [shownTheme, setShownTheme] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
+  )
+  const theme = shownTheme
+
+  const toggleTheme = () => {
+    const previous = theme
+    const next = theme === 'dark' ? 'light' : 'dark'
+    applyThemePreference(next)
+    setShownTheme(next)
+    if (settings) {
+      updateSettings.mutate(
+        { theme: next, revision: settings.revision },
+        {
+          onError: () => {
+            applyThemePreference(previous)
+            setShownTheme(previous)
+            announce('The theme was not saved.')
+          },
+        },
+      )
+    }
+    announce(next === 'dark' ? 'Dark theme' : 'Light theme')
+  }
 
   // A new deployment starts in UTC, which shifts "today" and "overdue". The browser
   // knows better, once. After that the choice in Settings stands.
-  const updateSettings = useUpdateSettings()
   const { mutate: saveSettings } = updateSettings
-  const stored = settings.data
   useEffect(() => {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    if (!stored || stored.ownerZone !== 'UTC' || stored.planningZone !== 'UTC' || !zone || zone === 'UTC') return
+    if (!settings || settings.ownerZone !== 'UTC' || settings.planningZone !== 'UTC' || !zone || zone === 'UTC') return
     try {
       if (window.localStorage.getItem('qamra-zone')) return
       window.localStorage.setItem('qamra-zone', zone)
     } catch {
       return
     }
-    saveSettings({ ownerZone: zone, planningZone: zone, revision: stored.revision })
-  }, [stored, saveSettings])
+    saveSettings({ ownerZone: zone, planningZone: zone, revision: settings.revision })
+  }, [settings, saveSettings])
 
-  const attentionValue = overview.data?.connections.some((row) => row.state === 'connected')
-    ? (overview.data.attention.count.value ?? 0)
-    : null
-  useEffect(() => {
-    syncAppBadge(expired ? 0 : attentionValue)
-  }, [attentionValue, expired])
-
-  const previousCountRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (countText === null) return
-    if (previousCountRef.current !== null && previousCountRef.current !== countText) {
-      announce(`Needs me: ${countText}`)
-    }
-    previousCountRef.current = countText
-  }, [countText, announce])
-
-  if (expired) {
-    return (
-      <>
-        <Announcer />
-        <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-ground px-6 pt-safe pb-safe text-center text-ink">
-          <div className="max-w-sm space-y-2">
-            <p className="text-lg font-semibold text-ink">Session expired.</p>
-            <p className="text-base text-ink-soft">Sign in again to continue.</p>
-          </div>
-          <Button onClick={() => window.location.reload()}>Sign in again</Button>
-        </div>
-      </>
-    )
+  const toggleSidebar = () => {
+    const next = !sidebarOpen
+    setSidebarOpen(next)
+    storeFlag('qamra-sidebar-open', next)
   }
 
+  useEffect(() => {
+    if (!settings) return
+    applyThemePreference(settings.theme)
+    const applied = document.documentElement.getAttribute('data-theme')
+    if (applied === 'light' || applied === 'dark') setShownTheme(applied)
+  }, [settings?.theme])
+
+  const needsMe = overview.data?.attention.count.value ?? 0
+
+  // Announce changes to the Needs me count, as the previous shell did.
+  const previousCountRef = useRef<number | null>(null)
+  const attentionValue = overview.data ? needsMe : null
+  useEffect(() => {
+    if (attentionValue === null) return
+    if (previousCountRef.current !== null && previousCountRef.current !== attentionValue) {
+      announce('Needs me: ' + attentionValue)
+    }
+    previousCountRef.current = attentionValue
+  }, [attentionValue, announce])
+
+  useEffect(() => {
+    syncAppBadge(expired ? 0 : needsMe)
+  }, [needsMe, expired])
+
+  // Close mobile drawers on navigation
+  useEffect(() => {
+    setPhoneSpaceDrawer(false)
+    setPhoneMoreOpen(false)
+  }, [pathname, search.section, search.tab])
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K for palette, N for space-aware quick create
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+        return
+      }
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'n' &&
+        !isTypingTarget(event.target) &&
+        !paletteOpen &&
+        !createOpen &&
+        !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]'))
+      ) {
+        event.preventDefault()
+        setCreateOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [paletteOpen, createOpen])
+
+  const mainRef = useRef<HTMLElement>(null)
+  const connections = (connectionsQuery.data?.data ?? []).filter(
+    (c) => egaSyncEnabled || c.id !== 'ega',
+  )
+  const egaTimer = egaSyncEnabled ? (overview.data?.timer ?? null) : null
+  const pageTitle = routeTitle(pathname, search)
+  const currentProjectId = pathname.startsWith('/projects/') ? pathname.slice('/projects/'.length).split('/')[0] : undefined
+  const onToday = pathname === '/' || pathname === '/today'
+
+  const phoneTabs: { id: Space | 'more'; label: string; to?: string; icon: typeof CheckSquare; badge?: number }[] = [
+    { id: 'work', label: 'Work', to: SPACE_HOME.work, icon: CheckSquare },
+    { id: 'money', label: 'Money', to: SPACE_HOME.money, icon: Wallet },
+    { id: 'agents', label: 'Agents', to: SPACE_HOME.agents, icon: Bot, badge: needsMe },
+    { id: 'more', label: 'More', icon: Menu },
+  ]
+
   return (
-    <div className="flex min-h-dvh bg-ground text-ink">
+    <div className="flex min-h-[100dvh] w-full bg-ground text-ink">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-surface focus:px-3 focus:py-2 focus:text-base focus:font-medium focus:text-ink focus:no-underline focus:shadow-overlay"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-accent focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-ink"
       >
         Skip to content
       </a>
 
-      <aside
-        data-rail
-        className={cx(
-          'hidden h-dvh shrink-0 flex-col bg-rail pt-safe pb-safe text-rail-ink min-[760px]:sticky min-[760px]:top-0 min-[760px]:flex',
-          slim ? 'w-16' : 'w-[264px]',
-        )}
-      >
-        <div className={cx('flex min-h-14 shrink-0 items-center px-2', slim ? 'justify-center' : 'justify-between pl-4.5')}>
-          {slim ? null : <span className="text-lg font-semibold">Qamra</span>}
-          <button
-            type="button"
-            onClick={() => setRail(slim)}
-            aria-expanded={!slim}
-            aria-label={slim ? 'Open the sidebar' : 'Close the sidebar'}
-            title={slim ? 'Open the sidebar' : 'Close the sidebar'}
-            className="inline-flex size-11 items-center justify-center rounded-control text-rail-ink/80 transition-colors duration-[160ms] ease-out hover:bg-rail-ink/8 hover:text-rail-ink"
-          >
-            {slim ? (
-              <PanelLeftOpen aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
-            ) : (
-              <PanelLeftClose aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
-            )}
-          </button>
-        </div>
-        <Sidebar slim={slim} needs={countText} onSearch={() => setSearching(true)} />
-      </aside>
+      {/* Desktop Far-left Icon Rail + Space Sidebar */}
+      <div className="hidden min-[760px]:sticky min-[760px]:top-0 min-[760px]:flex min-[760px]:h-[100dvh] min-[760px]:shrink-0">
+        <SpaceRail space={space} needsMe={needsMe} theme={theme} onToggleTheme={toggleTheme} />
+        {sidebarOpen ? (
+          <aside aria-label={SPACE_LABEL[space] + ' navigation'} className="h-full w-[248px] shrink-0 border-r border-line">
+            <SpaceSidebar space={space} />
+          </aside>
+        ) : null}
+      </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 border-b border-line bg-ground pt-safe">
-          <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-0 px-3 min-[760px]:px-4">
-            <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-0">
-              {dateText ? (
-                <span className="tabular-nums whitespace-nowrap text-xs font-medium text-ink-soft">
-                  {dateText}
-                </span>
-              ) : null}
-              {nativeTimer ? (
-                <NativeTimerMark session={nativeTimer} />
-              ) : egaSyncEnabled && timer ? (
-                <TimerMark timer={timer} />
-              ) : null}
+      {/* Right Main Column */}
+      <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col">
+        {/* Slim Top Bar */}
+        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-ground/90 px-3 pt-safe backdrop-blur-md min-[760px]:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            {/* Desktop sidebar collapse toggle */}
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              className="hidden size-8 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-bubble/70 hover:text-ink min-[760px]:inline-flex"
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose aria-hidden="true" className="size-4" strokeWidth={1.8} />
+              ) : (
+                <PanelLeftOpen aria-hidden="true" className="size-4" strokeWidth={1.8} />
+              )}
+            </button>
+
+            {/* Phone space-navigation switcher */}
+            <button
+              type="button"
+              onClick={() => setPhoneSpaceDrawer(true)}
+              aria-label={'Open ' + SPACE_LABEL[space] + ' navigation'}
+              className="inline-flex min-h-9 min-w-0 items-center gap-1.5 rounded-control px-2 text-sm font-semibold text-ink hover:bg-bubble/70 min-[760px]:hidden"
+            >
+              <span className="truncate">{pageTitle}</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
+            </button>
+
+            {/* Desktop breadcrumb */}
+            <div className="hidden min-w-0 items-center gap-1.5 text-sm min-[760px]:flex">
+              <span className="text-ink-soft">{SPACE_LABEL[space]}</span>
+              <span aria-hidden="true" className="text-line-strong">/</span>
+              <span className="truncate font-semibold text-ink">{pageTitle}</span>
             </div>
-            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-0">
-              {connections
-                .filter((connection) => connection.id !== 'ega' || egaSyncEnabled)
-                .map((connection) => (
-                <SourceFreshness key={connection.id} connection={connection} />
-              ))}
-              <CreateButton />
-            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 min-[760px]:gap-2">
+            {nativeTimer ? <NativeTimerMark session={nativeTimer} /> : egaTimer ? <TimerMark timer={egaTimer} /> : null}
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Search (Command K)"
+              className="inline-flex h-8 items-center gap-2 rounded-control border border-line bg-surface/80 px-2.5 text-xs text-ink-soft transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <Search aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="hidden min-[900px]:inline">Search…</span>
+              <kbd className="hidden rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft min-[900px]:inline">
+                ⌘K
+              </kbd>
+            </button>
+
+            <ConnectionHealth connections={connections} />
+
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              aria-label={SPACE_CREATE_LABEL[space]}
+              title={SPACE_CREATE_LABEL[space] + ' (N)'}
+              className="hidden h-8 items-center gap-1 rounded-control bg-accent px-2.5 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 min-[760px]:inline-flex"
+            >
+              <Plus aria-hidden="true" className="size-3.5" strokeWidth={2.2} />
+              <span className="hidden min-[1020px]:inline">{SPACE_CREATE_LABEL[space]}</span>
+            </button>
           </div>
         </header>
 
+        {/* System notices */}
+        {expired ? (
+          <div role="alert" className="border-b border-danger/30 bg-danger-soft px-4 py-2 text-xs text-danger">
+            Your session ended.{' '}
+            <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">
+              Sign in again
+            </button>
+          </div>
+        ) : !reachable ? (
+          <div role="status" className="border-b border-warn/30 bg-warn-soft px-4 py-2 text-xs text-warn">
+            Reconnecting to Qamra…
+          </div>
+        ) : null}
+
+        {/* Page Content */}
         <main
           id="main"
+          ref={mainRef}
           tabIndex={-1}
-          className="min-w-0 flex-1 px-3 py-4 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] min-[760px]:px-6 min-[760px]:py-5 min-[760px]:pb-8"
+          className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 pb-nav min-[760px]:px-7 min-[760px]:py-6"
         >
-          {reachable ? null : (
-            <p role="alert" className="mb-4 rounded-panel bg-warn-soft px-3 py-2 text-sm">
-              Qamra cannot be reached. This is the last data loaded and may be out of date.
-            </p>
-          )}
           {children}
         </main>
       </div>
 
-      <nav
-        data-rail
-        aria-label="Quick"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-rail-ink/15 bg-rail pb-safe text-rail-ink min-[760px]:hidden"
+      {/* Phone Floating Action Button (+ for current space) */}
+      <button
+        type="button"
+        onClick={() => setCreateOpen(true)}
+        aria-label={SPACE_CREATE_LABEL[space]}
+        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 flex size-13 items-center justify-center rounded-full bg-accent text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden"
       >
-        <ul className="grid grid-cols-6">
-          {TABS.map(({ to, label, icon: Icon }) => {
-            const active = to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)
-            const count = to === '/needs-me' ? countText : null
+        <Plus aria-hidden="true" className="size-6" strokeWidth={2.3} />
+      </button>
+
+      {/* Phone Bottom 4-Tab Bar */}
+      <nav
+        aria-label="Primary"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-surface/95 pb-safe backdrop-blur-md min-[760px]:hidden"
+      >
+        {phoneTabs.map(({ id, label, to, icon: Icon, badge }) => {
+          if (id === 'more') {
+            const active = pathname === '/activity' || pathname.startsWith('/settings')
             return (
-              <li key={to}>
-                <Link
-                  to={to}
-                  aria-current={active ? 'page' : undefined}
-                  className={cx(TAB, active ? 'font-semibold text-rail-ink' : 'text-rail-ink/75')}
-                >
-                  <Icon aria-hidden="true" className="size-5" strokeWidth={active ? 2.2 : 1.75} />
-                  <span className="max-w-full truncate">{count && overview.data?.attention.count.value ? `${label} ${overview.data.attention.count.value}` : label}</span>
-                </Link>
-              </li>
+              <button
+                key={id}
+                type="button"
+                onClick={() => setPhoneMoreOpen(true)}
+                className={cx(
+                  'flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium',
+                  active ? 'text-accent' : 'text-ink-soft',
+                )}
+              >
+                <Icon aria-hidden="true" className="size-5" strokeWidth={active ? 2.1 : 1.75} />
+                <span>{label}</span>
+              </button>
             )
-          })}
-          <li>
-            <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
-              <Dialog.Trigger asChild>
-                <button type="button" className={cx(TAB, 'w-full text-rail-ink/75')}>
-                  <Menu aria-hidden="true" className="size-5" strokeWidth={1.75} />
-                  <span>Menu</span>
-                </button>
-              </Dialog.Trigger>
-              <Dialog.Portal>
-                <Dialog.Overlay className="fixed inset-0 z-40 bg-rail/60 min-[760px]:hidden" />
-                <Dialog.Content
-                  data-rail
-                  aria-describedby={undefined}
-                  className="fixed inset-0 z-50 flex flex-col bg-rail pt-safe pb-safe text-rail-ink outline-none min-[760px]:hidden"
-                >
-                  <div className="flex min-h-14 shrink-0 items-center justify-between pl-4.5 pr-2">
-                    <Dialog.Title className="text-lg font-semibold">Qamra</Dialog.Title>
-                    <Dialog.Close
-                      aria-label="Close"
-                      className="inline-flex size-11 items-center justify-center rounded-control text-rail-ink/80 hover:bg-rail-ink/8"
-                    >
-                      <X aria-hidden="true" className="size-5" strokeWidth={1.8} />
-                    </Dialog.Close>
-                  </div>
-                  <Sidebar
-                    needs={countText}
-                    onSearch={() => {
-                      setMenuOpen(false)
-                      setSearching(true)
-                    }}
-                  />
-                </Dialog.Content>
-              </Dialog.Portal>
-            </Dialog.Root>
-          </li>
-        </ul>
+          }
+          const active = space === id && pathname !== '/activity' && !pathname.startsWith('/settings')
+          return (
+            <Link
+              key={id}
+              to={to!}
+              aria-current={active ? 'page' : undefined}
+              className={cx(
+                'relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium no-underline',
+                active ? 'text-accent' : 'text-ink-soft',
+              )}
+            >
+              <span className="relative">
+                <Icon aria-hidden="true" className="size-5" strokeWidth={active ? 2.1 : 1.75} />
+                {badge && badge > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-2 flex min-w-[16px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-4 tabular-nums text-ground dark:text-rail"
+                  >
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                ) : null}
+              </span>
+              <span>{label}</span>
+            </Link>
+          )
+        })}
       </nav>
 
-      <Palette open={searching} onOpenChange={setSearching} />
+      {/* Phone Space Sidebar Drawer */}
+      <Dialog.Root open={phoneSpaceDrawer} onOpenChange={setPhoneSpaceDrawer}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] min-[760px]:hidden" />
+          <Dialog.Content className="dialog-in fixed inset-y-0 left-0 z-50 flex w-[280px] max-w-[85vw] flex-col border-r border-line bg-sidebar shadow-overlay focus:outline-none min-[760px]:hidden">
+            <div className="flex items-center justify-between border-b border-line px-3 py-2.5">
+              <Dialog.Title className="text-sm font-semibold text-ink">{SPACE_LABEL[space]}</Dialog.Title>
+              <Dialog.Close asChild>
+                <button type="button" aria-label="Close navigation" className="flex size-9 items-center justify-center rounded-control text-ink-soft hover:bg-bubble">
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <SpaceSidebar
+                space={space}
+                onNavigate={() => setPhoneSpaceDrawer(false)}
+              />
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Phone More Drawer */}
+      <Dialog.Root open={phoneMoreOpen} onOpenChange={setPhoneMoreOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] min-[760px]:hidden" />
+          <Dialog.Content className="dialog-in fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-line bg-surface p-4 pb-safe text-ink shadow-overlay focus:outline-none min-[760px]:hidden">
+            <div className="mb-3 flex items-center justify-between">
+              <Dialog.Title className="text-sm font-semibold text-ink">More</Dialog.Title>
+              <Dialog.Close asChild>
+                <button type="button" aria-label="Close menu" className="flex size-9 items-center justify-center rounded-control text-ink-soft hover:bg-bubble">
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="space-y-1">
+              <Link to="/analytics" onClick={() => setPhoneMoreOpen(false)} className="flex min-h-11 items-center gap-3 rounded-control px-3 text-sm font-medium text-ink no-underline hover:bg-bubble/70">
+                <ChartColumn aria-hidden="true" className="size-4 text-ink-soft" />
+                Analytics
+              </Link>
+              <Link to="/activity" onClick={() => setPhoneMoreOpen(false)} className="flex min-h-11 items-center gap-3 rounded-control px-3 text-sm font-medium text-ink no-underline hover:bg-bubble/70">
+                <Activity aria-hidden="true" className="size-4 text-ink-soft" />
+                Activity
+              </Link>
+              <Link to="/settings" onClick={() => setPhoneMoreOpen(false)} className="flex min-h-11 items-center gap-3 rounded-control px-3 text-sm font-medium text-ink no-underline hover:bg-bubble/70">
+                <Settings aria-hidden="true" className="size-4 text-ink-soft" />
+                Settings
+              </Link>
+              <Link to="/settings/connections" onClick={() => setPhoneMoreOpen(false)} className="flex min-h-11 items-center gap-3 rounded-control px-3 text-sm font-medium text-ink no-underline hover:bg-bubble/70">
+                <Wifi aria-hidden="true" className="size-4 text-ink-soft" />
+                Connections
+              </Link>
+              <div className="border-t border-line pt-2">
+                <Button variant="quiet" className="w-full justify-start" onClick={toggleTheme}>
+                  {theme === 'dark' ? <Sun aria-hidden="true" className="size-4" /> : <Moon aria-hidden="true" className="size-4" />}
+                  {theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                </Button>
+              </div>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Command Palette */}
+      <Palette open={paletteOpen} onOpenChange={setPaletteOpen} onQuickCreate={() => setCreateOpen(true)} />
+
+      {/* Space-aware Quick Create */}
+      <QuickCreateDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        space={space}
+        defaultProjectId={currentProjectId}
+        defaultPlannedForToday={onToday}
+      />
+
       <Announcer />
     </div>
   )

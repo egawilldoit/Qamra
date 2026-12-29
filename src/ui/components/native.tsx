@@ -8,6 +8,7 @@ import { localDate } from '../../domain/time'
 import { useSettings } from '../lib/queries'
 import { Section } from './section'
 import { api } from '../lib/api'
+import { formatShortDate } from '../lib/format'
 
 export type NativeTaskStatus = 'todo' | 'in_progress' | 'review' | 'done' | 'blocked' | 'canceled'
 export type NativeProjectStatus = 'planned' | 'active' | 'done' | 'paused' | 'archived'
@@ -19,6 +20,7 @@ export type NativeTask = {
   projectName: string | null
   title: string
   description: string | null
+  blockedReason?: string | null
   status: NativeTaskStatus
   priority: 'low' | 'medium' | 'high' | 'urgent'
   estimateMinutes: number | null
@@ -286,8 +288,8 @@ export function NativeTaskRow({ task, today, showProject = false, planningToday 
             {showProject && task.projectName ? (
               <Link to="/projects/$id" params={{ id: task.projectId }} className="inline-flex min-h-6 items-center">{task.projectName}</Link>
             ) : null}
-            {task.plannedForDate ? <span className="tabular-nums">Planned {task.plannedForDate}</span> : null}
-            {task.dueDate ? <span className="tabular-nums">Due {task.dueDate}</span> : null}
+            {task.plannedForDate ? <span className="tabular-nums">Planned {formatShortDate(task.plannedForDate)}</span> : null}
+            {task.dueDate ? <span className="tabular-nums">Due {formatShortDate(task.dueDate)}</span> : null}
             {task.priority !== 'medium' ? <span>{task.priority[0]!.toUpperCase() + task.priority.slice(1)} priority</span> : null}
             {total > 0 ? <span className="tabular-nums">Subtasks {done}/{total}</span> : null}
           </p>

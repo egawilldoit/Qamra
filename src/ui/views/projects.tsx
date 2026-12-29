@@ -1,29 +1,34 @@
-import { useId, useState, type FormEvent } from 'react'
-import { Link, useParams } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import {
-  NativeProjectPanel,
-  PROJECT_STATUS_LABEL,
-  formatTracked,
-  useNativeProjects,
-  type NativeProject,
-} from '../components/native'
+import { Link, useParams } from '@tanstack/react-router'
+import { FolderKanban, Plus, Search } from 'lucide-react'
+import { type FormEvent, useId, useMemo, useState } from 'react'
 import { localDate } from '../../domain/time'
 import type { ProjectDto } from '../../shared/api'
-import { api } from '../lib/api'
-import { Button, TextInput } from '../components/button'
-import { ItemList } from '../components/item-row'
+import { Button, Chip, TextInput } from '../components/button'
 import { OutcomeRow } from '../components/history'
+import { ItemList } from '../components/item-row'
 import { Loaded } from '../components/loader'
+import {
+  PROJECT_STATUS_LABEL,
+  formatTracked,
+  useNativeProject,
+  useNativeProjects,
+  type NativeProject,
+  type NativeProjectStatus,
+  type NativeTask,
+} from '../components/native'
 import { PageHeader, Section } from '../components/section'
 import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
-import { formatUnits, plural } from '../lib/format'
+import { NativeTimerPanel } from '../components/timer'
+import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow } from '../components/work-tasks'
+import { api } from '../lib/api'
+import { formatUnits } from '../lib/format'
 import { useConnections, useProject, useProjects, useSettings } from '../lib/queries'
+import { useAppSearch, useSetSearch } from '../lib/search'
 import { ALL_KINDS, ALL_STATES, ItemsList } from './items'
 
 const settingsLink = (
-  <Link to="/settings/projects" className="inline-flex min-h-11 items-center text-sm font-medium">
+  <Link to="/settings/projects" className="inline-flex min-h-10 items-center text-sm font-medium no-underline hover:underline">
     Manage projects
   </Link>
 )
@@ -35,6 +40,9 @@ type UnifiedProject = {
   cached: ProjectDto | null
 }
 
+type StatusFilter = 'active' | 'planned' | 'paused' | 'done' | 'all'
+const PAGE_SIZE = 30
+
 function UnifiedProjectRow({ item, exact }: { item: UnifiedProject; exact: boolean }) {
   const { id, name, native, cached } = item
   const work = cached ? formatUnits(cached.units) : ''
@@ -45,36 +53,50 @@ function UnifiedProjectRow({ item, exact }: { item: UnifiedProject; exact: boole
       <Link
         to="/projects/$id"
         params={{ id }}
-        className="flex min-h-14 min-w-0 flex-col justify-center gap-1 px-3 py-2.5 text-ink no-underline transition-colors duration-[160ms] ease-out hover:bg-surface min-[760px]:px-4"
+        className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-control px-3 py-2.5 text-ink no-underline transition-colors duration-150 hover:bg-surface/90"
       >
-        <div className="flex flex-wrap items-center gap-x-2">
-          <span className="break-words font-medium">{name}</span>
-          {native && native.status !== 'active' ? (
-            <span className="text-xs text-ink-soft">{PROJECT_STATUS_LABEL[native.status]}</span>
-          ) : null}
-          {native?.area ? <span className="text-xs text-ink-soft">· {native.area.name}</span> : null}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <FolderKanban aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.8} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2">
+              <span className="truncate font-medium text-ink">{name}</span>
+              {native && native.status !== 'active' ? (
+                <span className="rounded-chip bg-bubble px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
+                  {PROJECT_STATUS_LABEL[native.status]}
+                </span>
+              ) : null}
+              {native?.area ? <span className="text-xs text-ink-soft">· {native.area.name}</span> : null}
+            </div>
+            <div className="flex flex-wrap gap-x-3 text-xs text-ink-soft tabular-nums">
+              {native && (native.tasks.open > 0 || native.tasks.done > 0) ? (
+                <span>
+                  {native.tasks.open} open{native.tasks.done > 0 ? ', ' + native.tasks.done + ' done' : ''}
+                </span>
+              ) : null}
+              {native && native.trackedSeconds > 0 ? <span>{formatTracked(native.trackedSeconds)}</span> : null}
+              {attention > 0 ? <span className="font-medium text-warn">{attention} need you</span> : null}
+              {running > 0 ? <span className="text-accent">{running} running</span> : null}
+              {work ? <span>{exact ? work : 'At least ' + work}</span> : null}
+            </div>
+          </div>
         </div>
-        <span className="flex flex-wrap gap-x-3 text-sm text-ink-soft tabular-nums">
-          {native && (native.tasks.open > 0 || native.tasks.done > 0) ? (
-            <span>
-              {native.tasks.open} open{native.tasks.done > 0 ? ', ' + native.tasks.done + ' done' : ''}
-            </span>
-          ) : null}
-          {native && native.trackedSeconds > 0 ? <span>{formatTracked(native.trackedSeconds)}</span> : null}
-          {attention > 0 ? <span className="font-medium text-ink">{attention} need you</span> : null}
-          {running > 0 ? <span>{running} running</span> : null}
-          {work ? <span>{exact ? work : 'At least ' + work}</span> : null}
-          {native && native.links.length > 0 && !work ? <span>{native.links.length} linked</span> : null}
-        </span>
       </Link>
     </li>
   )
 }
 
-function NewProjectForm({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState('')
-  const inputId = useId()
+export function ProjectsView() {
+  const query = useProjects()
+  const nativeQuery = useNativeProjects()
   const client = useQueryClient()
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [searchText, setSearchText] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active')
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const inputId = useId()
+
   const create = useMutation({
     mutationFn: (value: string) => api('/api/native/projects', { method: 'POST', body: { name: value } }),
     onSettled: () => {
@@ -84,185 +106,197 @@ function NewProjectForm({ onClose }: { onClose: () => void }) {
       void client.invalidateQueries({ queryKey: ['settings'] })
     },
   })
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    const trimmed = name.trim()
-    if (!trimmed) return
-    create.mutate(trimmed, {
+    if (!name.trim()) return
+    setErr(null)
+    create.mutate(name.trim(), {
       onSuccess: () => {
         setName('')
-        onClose()
+        setAdding(false)
       },
+      onError: (e) => setErr(e instanceof Error ? e.message : 'Could not create project.'),
     })
   }
-  return (
-    <form onSubmit={submit} className="mb-4 flex flex-wrap items-end gap-2 rounded-panel border border-line bg-surface p-3">
-      <div className="min-w-0 flex-1 basis-48">
-        <label htmlFor={inputId} className="mb-1 block text-sm font-medium">New project name</label>
-        <TextInput
-          id={inputId}
-          value={name}
-          maxLength={80}
-          disabled={create.isPending}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-          autoFocus
-        />
-      </div>
-      <Button type="submit" pending={create.isPending} disabled={!name.trim()}>Create</Button>
-      <Button type="button" variant="quiet" onClick={onClose}>Cancel</Button>
-      {create.isError ? (
-        <p role="alert" className="w-full text-sm text-warn">The project was not added. Try again.</p>
-      ) : null}
-    </form>
+
+  const nativeProjects = nativeQuery.data?.data ?? []
+
+  const unifiedAll = useMemo(() => {
+    const cachedList = query.data?.data ?? []
+    const nativeMap = new Map(nativeProjects.map((p) => [p.id, p]))
+    const cachedMap = new Map(cachedList.map((p) => [p.id, p]))
+    const allIds = [...new Set([...nativeMap.keys(), ...cachedMap.keys()])]
+    return allIds.map((id): UnifiedProject => {
+      const native = nativeMap.get(id) ?? null
+      const cached = cachedMap.get(id) ?? null
+      return { id, name: native?.name ?? cached?.name ?? id, native, cached }
+    })
+  }, [nativeProjects, query.data?.data])
+
+  const filtered = useMemo(() => {
+    const q = searchText.trim().toLowerCase()
+    const matchesStatus = (u: UnifiedProject) => {
+      if (u.native?.isInbox) return false
+      const st: NativeProjectStatus | 'archived' = u.native?.status ?? (u.cached?.archived ? 'archived' : 'active')
+      if (statusFilter === 'all') return st !== 'archived'
+      return st === statusFilter
+    }
+    const list = unifiedAll.filter(
+      (u) => matchesStatus(u) && (!q || u.name.toLowerCase().includes(q) || (u.native?.area?.name ?? '').toLowerCase().includes(q)),
+    )
+    return list.sort((a, b) => {
+      const aOpen = a.native?.tasks.open ?? 0
+      const bOpen = b.native?.tasks.open ?? 0
+      if (aOpen !== bOpen) return bOpen - aOpen
+      const aTracked = a.native?.trackedSeconds ?? 0
+      const bTracked = b.native?.trackedSeconds ?? 0
+      if (aTracked !== bTracked) return bTracked - aTracked
+      return a.name.localeCompare(b.name)
+    })
+  }, [unifiedAll, searchText, statusFilter])
+
+  const unmapped = query.data?.unmapped
+  const hasUnmapped = Boolean(
+    unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
   )
-}
-
-export function ProjectsView() {
-  const [adding, setAdding] = useState(false)
-  const query = useProjects()
-  const nativeQuery = useNativeProjects()
-  // Native projects must render even while the cached-project request is pending or failed.
-  const projectsForRender =
-    query.data === undefined && nativeQuery.data !== undefined
-      ? {
-          ...query,
-          data: {
-            revision: 0,
-            data: [],
-            exact: false,
-            unmapped: { units: {}, attention: 0, running: 0 },
-            coverage: [],
-          },
-          isError: false,
-          isPending: false,
-          status: 'success',
-        } as unknown as typeof query
-      : query
+  const shown = filtered.slice(0, visibleCount)
+  const hasMore = filtered.length > visibleCount
 
   return (
-    <>
+    <div className="mx-auto max-w-[820px] space-y-5">
       <PageHeader title="Projects">
         <div className="flex items-center gap-2">
-          <Button variant="quiet" size="sm" onClick={() => setAdding((v) => !v)}>
+          <Button size="sm" onClick={() => setAdding((v) => !v)}>
             <Plus aria-hidden="true" className="size-4" />
             New project
           </Button>
           {settingsLink}
         </div>
       </PageHeader>
-      {adding ? <NewProjectForm onClose={() => setAdding(false)} /> : null}
+
+      {adding ? (
+        <form onSubmit={submit} className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-3">
+          <label htmlFor={inputId} className="sr-only">Project name</label>
+          <TextInput
+            id={inputId}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Project name…"
+            disabled={create.isPending}
+            autoFocus
+            className="min-w-[12rem] flex-1"
+          />
+          <Button type="submit" size="sm" disabled={create.isPending || !name.trim()}>
+            {create.isPending ? 'Creating…' : 'Create'}
+          </Button>
+          <Button type="button" size="sm" variant="quiet" onClick={() => setAdding(false)}>Cancel</Button>
+          {err ? <p role="alert" className="w-full text-xs text-danger">{err}</p> : null}
+        </form>
+      ) : null}
+
+      {/* Search & Status Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-[200px] flex-1">
+          <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-soft" />
+          <input
+            type="search"
+            value={searchText}
+            onChange={(e) => {
+              setSearchText(e.target.value)
+              setVisibleCount(PAGE_SIZE)
+            }}
+            placeholder="Search projects…"
+            aria-label="Search projects"
+            className="h-9 w-full rounded-control border border-line bg-surface/80 pr-3 pl-8 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:bg-surface focus:outline-none"
+          />
+        </div>
+        <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['active', 'Active'],
+              ['planned', 'Planned'],
+              ['paused', 'Paused'],
+              ['done', 'Done'],
+              ['all', 'All'],
+            ] as const
+          ).map(([key, label]) => (
+            <Chip
+              key={key}
+              pressed={statusFilter === key}
+              onClick={() => {
+                setStatusFilter(key)
+                setVisibleCount(PAGE_SIZE)
+              }}
+            >
+              {label}
+            </Chip>
+          ))}
+        </div>
+      </div>
+
       {nativeQuery.isError ? (
-        <p role="alert" className="mb-3 text-sm text-warn">
-          Native project counts could not be loaded.{' '}
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+          <span>Could not load projects.</span>
           <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
-        </p>
+        </div>
       ) : null}
-      {query.isError && query.data === undefined && nativeQuery.data !== undefined ? (
-        <p role="alert" className="mb-3 text-sm text-warn">
-          Cached project activity could not be loaded; showing Qamra projects only.{' '}
-          <Button variant="quiet" size="sm" onClick={() => void query.refetch()}>Try again</Button>
-        </p>
+      {nativeQuery.isError && filtered.length === 0 ? null : nativeQuery.isLoading && query.isLoading ? (
+        <div className="space-y-2 py-2">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-14 animate-pulse rounded-control bg-surface/70" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center">
+          <p className="text-sm font-medium text-ink">
+            {searchText.trim() ? 'No projects match “' + searchText.trim() + '”.' : 'No projects in this filter.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {query.data?.coverage ? <CoverageNote coverage={query.data.coverage} /> : null}
+          <ul className="divide-y divide-line/60">
+            {shown.map((item) => (
+              <UnifiedProjectRow key={item.id} item={item} exact={query.data?.exact ?? true} />
+            ))}
+          </ul>
+          {hasMore ? (
+            <div className="flex justify-center pt-2">
+              <Button variant="quiet" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
+                Show more ({filtered.length - visibleCount} remaining)
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {hasUnmapped && !searchText.trim() && !(nativeQuery.isError && filtered.length === 0) ? (
+        <ul className="divide-y divide-line/60">
+          <UnmappedRow unmapped={unmapped!} />
+        </ul>
       ) : null}
-      <Loaded query={projectsForRender}>
-        {({ data, unmapped, coverage, exact }) => {
-          const nativeMap = new Map((nativeQuery.data?.data ?? []).map((p) => [p.id, p]))
-          const cachedMap = new Map(data.map((p) => [p.id, p]))
-          const allIds = [...new Set([...nativeMap.keys(), ...cachedMap.keys()])]
-          const unified: UnifiedProject[] = allIds.map((id) => {
-            const native = nativeMap.get(id) ?? null
-            const cached = cachedMap.get(id) ?? null
-            return { id, name: native?.name ?? cached?.name ?? id, native, cached }
-          })
+    </div>
+  )
+}
 
-          const isInactiveStatus = (u: UnifiedProject) =>
-            u.cached?.archived === true ||
-            u.native?.status === 'archived' ||
-            u.native?.status === 'done' ||
-            u.native?.status === 'paused'
-
-          const hasActivity = (u: UnifiedProject) => {
-            if (u.native?.isInbox) return true
-            if (u.native && (u.native.tasks.open > 0 || u.native.trackedSeconds > 0)) return true
-            if (u.cached && (u.cached.attention > 0 || u.cached.running > 0 || Object.keys(u.cached.units).length > 0)) return true
-            return false
-          }
-
-          const score = (u: UnifiedProject) => [
-            u.native?.isInbox ? 1 : 0,
-            u.cached?.attention ?? 0,
-            u.cached?.running ?? 0,
-            u.native?.tasks.open ?? 0,
-            u.native?.trackedSeconds ?? 0,
-            u.cached ? Object.values(u.cached.units).reduce((a, b) => a + b, 0) : 0,
-          ]
-
-          const activeAll = unified.filter((u) => !isInactiveStatus(u))
-          const inactive = unified.filter(isInactiveStatus)
-          const busy = activeAll.filter(hasActivity).sort((a, b) => {
-            const sa = score(a)
-            const sb = score(b)
-            for (let i = 0; i < sa.length; i++) {
-              if (sa[i] !== sb[i]) return (sb[i] ?? 0) - (sa[i] ?? 0)
-            }
-            return a.name.localeCompare(b.name)
-          })
-          const idle = activeAll.filter((u) => !hasActivity(u)).sort((a, b) => a.name.localeCompare(b.name))
-          const hasUnmapped = Object.keys(unmapped.units).length > 0
-
-          return (
-            <>
-              <CoverageNote coverage={coverage} />
-              {unified.length === 0 ? (
-                <p className="max-w-[65ch] py-4 text-ink-soft">
-                  No projects yet. Create one with New project or connect a source.
-                </p>
-              ) : null}
-              <ul className="divide-y divide-line">
-                {busy.map((item) => (
-                  <UnifiedProjectRow key={item.id} item={item} exact={exact} />
-                ))}
-                {hasUnmapped ? (
-                  <UnifiedProjectRow
-                    item={{
-                      id: 'unmapped',
-                      name: 'Unmapped',
-                      native: null,
-                      cached: { id: 'unmapped', name: 'Unmapped', archived: false, sortOrder: 0, revision: 1, ...unmapped },
-                    }}
-                    exact={exact}
-                  />
-                ) : null}
-              </ul>
-              {idle.length > 0 ? (
-                <details className="mt-4">
-                  <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-ink-soft">
-                    {plural(idle.length, 'idle project', 'idle projects')} (no open tasks or active work)
-                  </summary>
-                  <ul className="divide-y divide-line">
-                    {idle.map((item) => (
-                      <UnifiedProjectRow key={item.id} item={item} exact={exact} />
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-              {inactive.length > 0 ? (
-                <details className="mt-2">
-                  <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-ink-soft">
-                    {plural(inactive.length, 'done, paused or archived project', 'done, paused or archived projects')}
-                  </summary>
-                  <ul className="divide-y divide-line">
-                    {inactive.map((item) => (
-                      <UnifiedProjectRow key={item.id} item={item} exact={exact} />
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-            </>
-          )
-        }}
-      </Loaded>
-    </>
+function UnmappedRow({ unmapped }: { unmapped: { units: Partial<Record<string, number>>; attention: number; running: number } }) {
+  const work = formatUnits(unmapped.units as Parameters<typeof formatUnits>[0])
+  return (
+    <li>
+      <Link
+        to="/projects/$id"
+        params={{ id: 'unmapped' }}
+        className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-control px-3 py-2.5 text-ink no-underline transition-colors duration-150 hover:bg-surface/90"
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <FolderKanban aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.8} />
+          <span className="min-w-0">
+            <span className="block truncate font-medium text-ink">Unmapped</span>
+            <span className="block text-xs text-ink-soft">Activity that is not linked to a project{work ? ' · ' + work : ''}</span>
+          </span>
+        </span>
+      </Link>
+    </li>
   )
 }
 
@@ -274,56 +308,193 @@ const allWork = (project: string) => (
     keys={['source', 'kind', 'state']}
     kinds={ALL_KINDS}
     states={ALL_STATES}
-    clearTitle="No work observed."
+    clearTitle="No agent work observed for this project."
   />
 )
 
+type ProjectTab = 'tasks' | 'agents' | 'time'
+
 function MappedProject({ id }: { id: string }) {
-  const query = useProject(id)
+  const search = useAppSearch()
+  const setSearch = useSetSearch()
+  const tab: ProjectTab =
+    search.tab === 'agents' || search.tab === 'time' ? search.tab : 'tasks'
+  const nativeQuery = useNativeProject(id)
+  const cachedQuery = useProject(id)
   const connections = useConnections().data?.data
   const settings = useSettings().data
   const zone = settings?.ownerZone ?? 'UTC'
-  const planningZone = settings?.planningZone ?? 'UTC'
+  const planningZone = settings?.planningZone ?? 'Africa/Casablanca'
+  const today = localDate(Date.now(), planningZone)
+  const [selectedTask, setSelectedTask] = useState<NativeTask | null>(null)
+  const [showDone, setShowDone] = useState(false)
+
+  const projectName = nativeQuery.data?.project.name ?? cachedQuery.data?.project.name ?? 'Project'
+  const nativeProject = nativeQuery.data?.project ?? null
+  const tasks = nativeQuery.data?.tasks ?? []
+  const openTasks = tasks.filter((t) => t.status !== 'done' && t.status !== 'canceled')
+  const doneTasks = tasks.filter((t) => t.status === 'done')
+
   return (
-    <Loaded query={query}>
-      {({ project, exact, attention, running, today, outcomes, coverage }) => (
-        <>
-          <PageHeader title={project.name}>{settingsLink}</PageHeader>
-          <div className="mb-8">
-            <NativeProjectPanel id={id} today={localDate(Date.now(), planningZone)} />
+    <div className="mx-auto max-w-[840px] space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Link to="/projects" className="text-xs font-medium text-ink-soft no-underline hover:text-ink">
+            ← Projects
+          </Link>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-ink">{projectName}</h1>
+            {nativeProject && nativeProject.status !== 'active' ? (
+              <span className="rounded-chip bg-bubble px-2 py-0.5 text-xs font-medium text-ink-soft">
+                {PROJECT_STATUS_LABEL[nativeProject.status]}
+              </span>
+            ) : null}
           </div>
-          <div className="space-y-8">
-            <CoverageNote coverage={coverage} />
-            {coverage.length === 0 ? <EmptyState kind={resolveEmpty(coverage, connections)} /> : null}
-            {attention.length > 0 ? (
-              <Section title="Needs me" count={{ value: project.attention, exact, units: {} }}>
-                <ItemList items={attention} label="Needs me" showProject={false} flat />
-              </Section>
-            ) : null}
-            {running.length > 0 ? (
-              <Section title="Running">
-                <ItemList items={running} label="Running" showProject={false} />
-              </Section>
-            ) : null}
-            {today.length > 0 ? (
-              <Section title="Today" count={today.length}>
-                <ItemList items={today.map((row) => row.item)} label="Today" showProject={false} flat />
-              </Section>
-            ) : null}
-            {outcomes.length > 0 ? (
-              <Section title="Completed lately">
-                <ul className="divide-y divide-line">
-                  {outcomes.map((outcome) => (
-                    <OutcomeRow key={outcome.id} outcome={{ ...outcome, projectName: null }} zone={zone} />
+          {nativeProject ? (
+            <p className="mt-0.5 text-xs text-ink-soft tabular-nums">
+              {nativeProject.tasks.open} open · {nativeProject.tasks.done} done
+              {nativeProject.trackedSeconds > 0 ? ' · ' + formatTracked(nativeProject.trackedSeconds) + ' tracked' : ''}
+            </p>
+          ) : null}
+        </div>
+        {settingsLink}
+      </div>
+
+      {/* Project Tabs: Tasks, Agents, Time */}
+      <div role="tablist" aria-label="Project sections" className="flex gap-1 border-b border-line">
+        {(
+          [
+            ['tasks', 'Tasks (' + openTasks.length + ')'],
+            ['agents', 'Agents'],
+            ['time', 'Time'],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            id={'project-tab-' + k}
+            aria-selected={tab === k}
+            onClick={() => setSearch({ tab: k === 'tasks' ? undefined : k })}
+            className={
+              'min-h-10 border-b-2 px-3 text-sm font-medium transition-colors ' +
+              (tab === k ? 'border-accent text-ink' : 'border-transparent text-ink-soft hover:text-ink')
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'tasks' ? (
+        <div className="space-y-4">
+          <InlineQuickAdd placeholder={'Add a task to ' + projectName + '…'} projectId={id} />
+          {nativeQuery.isError ? (
+            <div role="alert" className="flex items-center justify-between rounded-panel border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              <span>Could not load tasks for this project.</span>
+              <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
+            </div>
+          ) : nativeQuery.isLoading ? (
+            <div className="space-y-2">
+              {[0, 1, 2].map((i) => <div key={i} className="h-11 animate-pulse rounded-control bg-surface/70" />)}
+            </div>
+          ) : openTasks.length === 0 && doneTasks.length === 0 ? (
+            <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center text-sm text-ink-soft">
+              No tasks in this project yet. Add one above or press N.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {openTasks.length > 0 ? (
+                <ul aria-label="Open project tasks" className="divide-y divide-line/60">
+                  {openTasks.map((task) => (
+                    <WorkTaskRow key={task.id} task={task} today={today} showProject={false} onSelect={setSelectedTask} />
                   ))}
                 </ul>
-              </Section>
-            ) : null}
-            <Section title="All work">{allWork(id)}</Section>
+              ) : (
+                <p className="text-sm text-ink-soft">All tasks in this project are complete.</p>
+              )}
+              {doneTasks.length > 0 ? (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowDone((v) => !v)}
+                    className="text-xs font-medium text-ink-soft hover:text-ink"
+                  >
+                    {showDone ? 'Hide' : 'Show'} completed ({doneTasks.length})
+                  </button>
+                  {showDone ? (
+                    <ul className="mt-2 divide-y divide-line/50 opacity-80">
+                      {doneTasks.map((task) => (
+                        <WorkTaskRow key={task.id} task={task} today={today} showProject={false} onSelect={setSelectedTask} />
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {tab === 'agents' ? (
+        <Loaded query={cachedQuery}>
+          {({ project, exact, attention, running, today: todayItems, outcomes, coverage }) => (
+            <div className="space-y-6">
+              <CoverageNote coverage={coverage} />
+              {coverage.length === 0 ? <EmptyState kind={resolveEmpty(coverage, connections)} /> : null}
+              {attention.length > 0 ? (
+                <Section title="Needs me" count={{ value: project.attention, exact, units: {} }}>
+                  <ItemList items={attention} label="Needs me" showProject={false} flat />
+                </Section>
+              ) : null}
+              {running.length > 0 ? (
+                <Section title="Running">
+                  <ItemList items={running} label="Running" showProject={false} />
+                </Section>
+              ) : null}
+              {todayItems.length > 0 ? (
+                <Section title="Today" count={todayItems.length}>
+                  <ItemList items={todayItems.map((row) => row.item)} label="Today" showProject={false} flat />
+                </Section>
+              ) : null}
+              {outcomes.length > 0 ? (
+                <Section title="Completed lately">
+                  <ul className="divide-y divide-line">
+                    {outcomes.map((outcome) => (
+                      <OutcomeRow key={outcome.id} outcome={{ ...outcome, projectName: null }} zone={zone} />
+                    ))}
+                  </ul>
+                </Section>
+              ) : null}
+              <Section title="All agent work">{allWork(id)}</Section>
+            </div>
+          )}
+        </Loaded>
+      ) : null}
+
+      {tab === 'time' ? (
+        <div className="space-y-4">
+          <NativeTimerPanel availableTasks={openTasks.map((t) => ({ id: t.id, title: t.title, projectName }))} />
+          <div className="flex justify-end">
+            <Link
+              to="/analytics"
+              search={{ tab: 'work' }}
+              className="text-xs font-medium text-accent no-underline hover:underline"
+            >
+              Open full Work analytics →
+            </Link>
           </div>
-        </>
-      )}
-    </Loaded>
+        </div>
+      ) : null}
+
+      <TaskDetailDialog
+        task={selectedTask}
+        open={selectedTask !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedTask(null)
+        }}
+      />
+    </div>
   )
 }
 
@@ -331,12 +502,12 @@ export function ProjectView() {
   const { id = '' } = useParams({ strict: false }) as { id?: string }
   if (id !== 'unmapped') return <MappedProject key={id} id={id} />
   return (
-    <>
+    <div className="mx-auto max-w-[840px] space-y-4">
       <PageHeader title="Unmapped">{settingsLink}</PageHeader>
-      <p className="max-w-[65ch] pb-3 text-sm text-ink-soft">
+      <p className="max-w-[65ch] text-sm text-ink-soft">
         Work whose source project or bot has no Qamra project yet.
       </p>
       {allWork('unmapped')}
-    </>
+    </div>
   )
 }

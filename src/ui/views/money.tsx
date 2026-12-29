@@ -1,81 +1,17 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Trash2, Undo2, Wallet, X } from 'lucide-react'
 import { MONEY_CATEGORIES, formatMadMinor, moneyCategoryLabel, parseMadToMinor, type MoneyKind, type MoneyPurpose } from '../../domain/money'
 import { api } from '../lib/api'
+import { useMoneySummary, type MoneySummaryDto } from '../lib/money-summary'
+import { formatDateRange, formatPlanDate, formatShortDate } from '../lib/format'
+import { useIdempotencyKey } from '../lib/idempotency'
+export { useMoneySummary }
+import { useAppSearch, useSetSearch } from '../lib/search'
 import { Button, IconButton, Select, TextInput } from '../components/button'
 import { useAnnounce } from '../components/live-region'
 import { PageHeader, Section } from '../components/section'
-
-type PeriodDto = {
-  id: string
-  startDate: string
-  endDate: string
-  activeDate: string
-  lifecycle: string
-  version: number
-}
-
-type MoneySummaryDto =
-  | { hasPeriod: false; today: string; periods: []; caps: { category: string; capMinor: number; spentMinor: number }[] }
-  | {
-      hasPeriod: true
-      today: string
-      selectedDate: string
-      period: PeriodDto
-      periods: PeriodDto[]
-      cash: {
-        openingMinor: number | null
-        inflowsMinor: number
-        outflowsMinor: number
-        expensesTotalMinor: number
-        recordedCashMinor: number | null
-      }
-      reserves: {
-        recordedCashMinor: number
-        unpaidCommitmentsMinor: number
-        savingsTargetMinor: number
-        fundedSavingsMinor: number
-        unfundedSavingsMinor: number
-        emergencyTargetMinor: number
-        emergencyUsedMinor: number
-        remainingEmergencyMinor: number
-        safeFlexibleMinor: number
-      } | null
-      dailyAllowance:
-        | { available: false; reason: string; basis: string | null }
-        | {
-            available: true
-            basis: string
-            daysRemaining: number
-            allowanceAvailable: boolean
-            safePoolMinor: number
-            referenceMinor: number
-            dailyIncludedExpenseMinor: number
-            dailyRemainingMinor: number
-          }
-      pendingObligations: { count: number; totalMinor: number }
-      budgetPlan: {
-        id: string | null
-        allocations: Record<string, number>
-        savingsTargetMinor: number
-        emergencyTargetMinor: number
-        version: number
-      }
-      caps: { category: string; capMinor: number; spentMinor: number }[]
-      spendByCategory: Record<string, number>
-      dayCloses: {
-        id: string
-        closeDate: string
-        note: string | null
-        activeDateAfter: string
-        lifecycleAfter: string
-        isFinalDay: boolean
-        snapshot: Record<string, unknown>
-      }[]
-      rolloverSuggestion: { startDate: string; endDate: string }
-    }
 
 type MovementDto = {
   id: string
@@ -139,16 +75,6 @@ function CategoryOptions({ current }: { current?: string | null }) {
     </>
   )
 }
-
-export const useMoneySummary = (periodId?: string) =>
-  useQuery({
-    queryKey: ['native', 'money', 'summary', periodId ?? 'active'] as const,
-    queryFn: ({ signal }) =>
-      api<MoneySummaryDto>(
-        '/api/native/money/summary' + (periodId ? '?periodId=' + encodeURIComponent(periodId) : ''),
-        { signal },
-      ),
-  })
 
 function useMoneyMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
   const client = useQueryClient()
@@ -254,155 +180,6 @@ function InitPeriodForm({ today }: { today: string }) {
   )
 }
 
-function QuickEntryForm({ periodId, defaultDate }: { periodId: string; defaultDate: string }) {
-  const [kind, setKind] = useState<MoneyKind>('expense')
-  const [amount, setAmount] = useState('')
-  const [category, setCategory] = useState<string>('groceries')
-  const [needVsWant, setNeedVsWant] = useState<'' | 'need' | 'want'>('')
-  const [itemLabel, setItemLabel] = useState('')
-  const [note, setNote] = useState('')
-  const [date, setDate] = useState(defaultDate)
-  const [err, setErr] = useState<string | null>(null)
-  const [idemKey, setIdemKey] = useState(() => 'ui:' + crypto.randomUUID())
-  const announce = useAnnounce()
-  const amountId = useId()
-  const ids = { category: useId(), need: useId(), label: useId(), date: useId(), note: useId() }
-  // An uncertain failure (network, 5xx) keeps the same key so a retry is recognised as the same entry.
-  // If the user then changes the entry, it is a new entry and gets a new key.
-  const sentPayload = useRef<string | null>(null)
-
-  const add = useMoneyMutation((body: Record<string, unknown>) =>
-    api('/api/native/money/movements', { method: 'POST', body }),
-  )
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    setErr(null)
-    const minor = parseMadToMinor(amount)
-    if (minor === null || minor < 1) {
-      setErr('Enter a positive MAD amount (e.g. 45.50).')
-      return
-    }
-    const payload = {
-      periodId,
-      kind,
-      amountMinor: minor,
-      bookingDate: date,
-      category: kind === 'expense' ? category : null,
-      ...(kind === 'expense' && needVsWant ? { needVsWant } : {}),
-      itemLabel: itemLabel.trim() || null,
-      note: note.trim() || null,
-    }
-    const fingerprint = JSON.stringify(payload)
-    let key = idemKey
-    if (sentPayload.current !== null && sentPayload.current !== fingerprint) {
-      key = 'ui:' + crypto.randomUUID()
-      setIdemKey(key)
-    }
-    sentPayload.current = fingerprint
-    add.mutate(
-      { ...payload, idempotencyKey: key },
-      {
-        onSuccess: () => {
-          announce('Entry saved')
-          setAmount('')
-          setItemLabel('')
-          setNote('')
-          setNeedVsWant('')
-          sentPayload.current = null
-          setIdemKey('ui:' + crypto.randomUUID())
-        },
-        onError: (error) => setErr(error instanceof Error ? error.message : 'Could not save entry.'),
-      },
-    )
-  }
-
-  return (
-    <form onSubmit={submit} className="space-y-3 rounded-panel border border-line bg-surface p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold">Quick entry</span>
-        <div className="ml-auto flex gap-1">
-          {(['expense', 'income', 'savings_transfer'] as const).map((k) => (
-            <Button
-              key={k}
-              type="button"
-              size="sm"
-              variant={kind === k ? 'primary' : 'quiet'}
-              onClick={() => setKind(k)}
-            >
-              {k === 'expense' ? 'Expense' : k === 'income' ? 'Income' : 'Savings'}
-            </Button>
-          ))}
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-2 min-[540px]:grid-cols-4">
-        <div>
-          <label htmlFor={amountId} className="mb-1 block text-xs font-medium text-ink-soft">Amount (MAD)</label>
-          <TextInput
-            id={amountId}
-            inputMode="decimal"
-            placeholder="0.00"
-            value={amount}
-            disabled={add.isPending}
-            onChange={(e) => setAmount(e.target.value)}
-            required
-          />
-        </div>
-        {kind === 'expense' ? (
-          <div>
-            <label htmlFor={ids.category} className="mb-1 block text-xs font-medium text-ink-soft">Category</label>
-            <Select id={ids.category} value={category} disabled={add.isPending} onChange={(e) => setCategory(e.target.value)} className="w-full">
-              <CategoryOptions />
-            </Select>
-          </div>
-        ) : null}
-        {kind === 'expense' ? (
-          <div>
-            <label htmlFor={ids.need} className="mb-1 block text-xs font-medium text-ink-soft">Need or want</label>
-            <Select id={ids.need} value={needVsWant} disabled={add.isPending} onChange={(e) => setNeedVsWant(e.target.value as '' | 'need' | 'want')} className="w-full">
-              <option value="">Not marked</option>
-              <option value="need">Need</option>
-              <option value="want">Want</option>
-            </Select>
-          </div>
-        ) : null}
-        <div>
-          <label htmlFor={ids.label} className="mb-1 block text-xs font-medium text-ink-soft">Label</label>
-          <TextInput
-            id={ids.label}
-            value={itemLabel}
-            maxLength={120}
-            placeholder="What was it?"
-            disabled={add.isPending}
-            onChange={(e) => setItemLabel(e.target.value)}
-          />
-        </div>
-        <div>
-          <label htmlFor={ids.date} className="mb-1 block text-xs font-medium text-ink-soft">Date</label>
-          <TextInput id={ids.date} type="date" value={date} disabled={add.isPending} onChange={(e) => setDate(e.target.value)} required />
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <TextInput
-          id={ids.note}
-          aria-label="Note"
-          value={note}
-          maxLength={500}
-          placeholder="Optional note"
-          disabled={add.isPending}
-          onChange={(e) => setNote(e.target.value)}
-          className="min-w-0 flex-1"
-        />
-        <Button type="submit" pending={add.isPending}>
-          <Plus aria-hidden="true" className="size-4" />
-          Add
-        </Button>
-      </div>
-      {err ? <p role="alert" className="text-sm text-warn">{err}</p> : null}
-    </form>
-  )
-}
-
 function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone: () => void }) {
   const [amount, setAmount] = useState(minorToInput(movement.amountMinor))
   const [category, setCategory] = useState(movement.category ?? 'other')
@@ -498,7 +275,7 @@ function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone:
 
 const MOVEMENTS_PAGE = 100
 
-function MovementsTab({ periodId }: { periodId: string }) {
+function MovementsTab({ periodId, preview }: { periodId: string; preview?: number }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pages, setPages] = useState(1)
   const query = useQuery({
@@ -522,7 +299,8 @@ function MovementsTab({ periodId }: { periodId: string }) {
     api('/api/native/money/movements/' + encodeURIComponent(id), { method: 'DELETE' }),
   )
   if (query.isError) return <p role="alert" className="text-sm text-warn">Could not load movements.</p>
-  const rows = query.data?.data ?? []
+  const allRows = query.data?.data ?? []
+  const rows = preview ? allRows.slice(0, preview) : allRows
   if (rows.length === 0) return <p className="py-3 text-sm text-ink-soft">No movements in this period yet.</p>
   return (
     <>
@@ -536,7 +314,7 @@ function MovementsTab({ periodId }: { periodId: string }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{title}</p>
                 <p className="flex flex-wrap gap-x-2 text-xs text-ink-soft tabular-nums">
-                  <span>{m.bookingDate}</span>
+                  <span>{formatShortDate(m.bookingDate)}</span>
                   <span>{KIND_LABEL[m.kind]}</span>
                   {m.category ? <span>· {moneyCategoryLabel(m.category)}</span> : null}
                   {m.note ? <span>· {m.note}</span> : null}
@@ -563,7 +341,7 @@ function MovementsTab({ periodId }: { periodId: string }) {
         )
       })}
     </ul>
-    {query.data?.nextOffset != null ? (
+    {!preview && query.data?.nextOffset != null ? (
       <div className="flex items-center gap-2 pt-2">
         <Button variant="quiet" size="sm" pending={query.isFetching} onClick={() => setPages((n) => n + 1)}>
           Load more
@@ -675,7 +453,7 @@ function ObligationsTab({ periodId }: { periodId: string }) {
                 </p>
                 <p className="text-xs text-ink-soft tabular-nums">
                   {formatMadMinor(ob.amountMinor)} · {ob.state}
-                  {ob.dueDate ? ' · due ' + ob.dueDate : ''}
+                  {ob.dueDate ? ' · due ' + formatShortDate(ob.dueDate) : ''}
                 </p>
               </div>
               <div className="flex items-center gap-1">
@@ -808,7 +586,7 @@ function CloseRolloverTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod
     <div className="space-y-6">
       {data.period.lifecycle === 'tracking' ? (
         <div className="space-y-2 rounded-panel border border-line bg-surface p-4">
-          <h3 className="text-sm font-semibold">Close day {data.period.activeDate}</h3>
+          <h3 className="text-sm font-semibold">Close day {formatPlanDate(data.period.activeDate)}</h3>
           <p className="text-xs text-ink-soft">
             Snapshots today&apos;s cash and reserves, records tomorrow&apos;s baseline, and advances the active date.
           </p>
@@ -844,7 +622,7 @@ function CloseRolloverTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod
         <div className="space-y-2 rounded-panel border border-line bg-surface p-4">
           <h3 className="text-sm font-semibold">Roll over to next period</h3>
           <p className="text-xs text-ink-soft tabular-nums">
-            Suggested next period: {data.rolloverSuggestion.startDate} to {data.rolloverSuggestion.endDate}.
+            Suggested next period: {formatDateRange(data.rolloverSuggestion.startDate, data.rolloverSuggestion.endDate)}.
             Carries forward {data.cash.recordedCashMinor === null ? 'unknown' : formatMadMinor(data.cash.recordedCashMinor)}.
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -886,7 +664,7 @@ function CloseRolloverTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod
           <ul className="divide-y divide-line text-sm">
             {data.dayCloses.map((dc) => (
               <li key={dc.id} className="flex items-center justify-between gap-2 py-2">
-                <span className="tabular-nums font-medium">{dc.closeDate}</span>
+                <span className="tabular-nums font-medium">{formatPlanDate(dc.closeDate)}</span>
                 <span className="truncate text-xs text-ink-soft">{dc.note || 'Closed'}</span>
                 <span className="text-xs text-ink-soft tabular-nums">
                   {typeof dc.snapshot.recordedCashMinor === 'number'
@@ -902,28 +680,154 @@ function CloseRolloverTab({ data }: { data: Extract<MoneySummaryDto, { hasPeriod
   )
 }
 
+const LIFECYCLE_LABEL: Record<string, string> = {
+  tracking: 'Current',
+  ended: 'Ended',
+  rolled_over: 'Rolled over',
+  superseded: 'Replaced',
+}
+
+function periodLabel(p: { startDate: string; endDate: string; lifecycle: string }): string {
+  return formatDateRange(p.startDate, p.endDate) + ' · ' + (LIFECYCLE_LABEL[p.lifecycle] ?? p.lifecycle)
+}
+
+type MoneySection = 'overview' | 'movements' | 'obligations' | 'budget' | 'close'
+
+const MONEY_SECTIONS: { section: MoneySection; label: string }[] = [
+  { section: 'overview', label: 'Overview' },
+  { section: 'movements', label: 'Spending' },
+  { section: 'obligations', label: 'Bills' },
+  { section: 'budget', label: 'Budget' },
+  { section: 'close', label: 'Close month' },
+]
+
+/** Compact one-line expense entry for the Spending page. The full form lives in Add expense. */
+function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defaultDate: string }) {
+  const [amount, setAmount] = useState('')
+  const [label, setLabel] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const idem = useIdempotencyKey()
+  const announce = useAnnounce()
+  const amountId = useId()
+  const add = useMoneyMutation((body: Record<string, unknown>) =>
+    api('/api/native/money/movements', { method: 'POST', body }),
+  )
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const minor = parseMadToMinor(amount)
+    if (minor === null || minor < 1) {
+      setErr('Enter a positive MAD amount (e.g. 45.50).')
+      return
+    }
+    setErr(null)
+    const payload = {
+        periodId,
+        kind: 'expense',
+        amountMinor: minor,
+        bookingDate: defaultDate,
+        category: null,
+        itemLabel: label.trim() || null,
+        note: null,
+    }
+    add.mutate(
+      { ...payload, idempotencyKey: idem.keyFor(payload) },
+      {
+        onSuccess: () => {
+          announce('Expense saved')
+          setAmount('')
+          setLabel('')
+          idem.reset()
+        },
+        onError: (error) => setErr(error instanceof Error ? error.message : 'Could not save entry.'),
+      },
+    )
+  }
+  return (
+    <form onSubmit={submit} aria-label="Quick expense" className="space-y-1.5">
+      <div className="flex items-center gap-2 rounded-panel border border-line bg-surface p-1.5 pl-3">
+        <Plus aria-hidden="true" className="size-4 shrink-0 text-ink-soft" />
+        <TextInput
+          id={amountId}
+          aria-label="Amount (MAD)"
+          inputMode="decimal"
+          placeholder="0.00"
+          value={amount}
+          disabled={add.isPending}
+          onChange={(e) => setAmount(e.target.value)}
+          className="!w-24 shrink-0"
+        />
+        <TextInput
+          aria-label="What was it?"
+          placeholder="Add an expense…"
+          value={label}
+          maxLength={120}
+          disabled={add.isPending}
+          onChange={(e) => setLabel(e.target.value)}
+          className="!w-auto min-w-0 flex-1 border-transparent bg-transparent"
+        />
+        <Button type="submit" size="sm" pending={add.isPending}>Add</Button>
+      </div>
+      {err ? <p role="alert" className="text-sm text-warn">{err}</p> : null}
+    </form>
+  )
+}
+
 export function MoneyView() {
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | undefined>(undefined)
-  const [tab, setTab] = useState<'movements' | 'obligations' | 'budget' | 'close'>('movements')
+  const search = useAppSearch()
+  const setSearch = useSetSearch()
+  const section: MoneySection =
+    search.section === 'movements' || search.section === 'obligations' || search.section === 'budget' || search.section === 'close'
+      ? search.section
+      : 'overview'
   const query = useMoneySummary(selectedPeriodId)
+  const title = MONEY_SECTIONS.find((s) => s.section === section)?.label ?? 'Overview'
 
   return (
-    <>
-      <PageHeader title="Money">
-        {query.data?.hasPeriod && query.data.periods.length > 1 ? (
+    <div className="mx-auto max-w-[920px]">
+      <PageHeader title={section === 'overview' ? 'Money' : title}>
+        {query.data?.hasPeriod ? (
+          query.data.periods.length > 1 ? (
+            <Select
+              aria-label="Money period"
+              value={query.data.period.id}
+              onChange={(e) => setSelectedPeriodId(e.target.value)}
+              className="max-w-full"
+            >
+              {query.data.periods.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {periodLabel(p)}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <p className="text-xs text-ink-soft tabular-nums">{periodLabel(query.data.period)}</p>
+          )
+        ) : null}
+      </PageHeader>
+
+      {/* Phone: compact section switcher, since the sidebar is hidden. */}
+      {query.data?.hasPeriod ? (
+        <div className="mb-4 min-[760px]:hidden">
           <Select
-            aria-label="Money period"
-            value={query.data.period.id}
-            onChange={(e) => setSelectedPeriodId(e.target.value)}
+            aria-label="Money section"
+            value={section}
+            onChange={(e) => {
+              const next = e.target.value as MoneySection
+              setSearch({ section: next === 'overview' ? undefined : next })
+            }}
+            className="w-full"
           >
-            {query.data.periods.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.startDate} → {p.endDate} ({p.lifecycle})
+            {MONEY_SECTIONS.map(({ section: key, label }) => (
+              <option key={key} value={key}>
+                {key === 'obligations' && query.data?.hasPeriod
+                  ? label + ' (' + query.data.pendingObligations.count + ')'
+                  : label}
               </option>
             ))}
           </Select>
-        ) : null}
-      </PageHeader>
+        </div>
+      ) : null}
 
       {query.isError ? (
         <div role="alert" className="rounded-panel border border-line bg-surface p-4 text-sm">
@@ -936,70 +840,65 @@ export function MoneyView() {
         <InitPeriodForm today={query.data.today} />
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-3 min-[540px]:grid-cols-4">
-            <div className="rounded-panel border border-line bg-surface p-3">
-              <p className="text-xs text-ink-soft">Recorded cash</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">
-                {query.data.cash.recordedCashMinor === null
-                  ? '—'
-                  : formatMadMinor(query.data.cash.recordedCashMinor)}
-              </p>
-            </div>
-            <div className="rounded-panel border border-line bg-surface p-3">
-              <p className="text-xs text-ink-soft">Safe to spend</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">
-                {query.data.reserves ? formatMadMinor(query.data.reserves.safeFlexibleMinor) : '—'}
-              </p>
-            </div>
-            <div className="rounded-panel border border-line bg-surface p-3">
-              <p className="text-xs text-ink-soft">
-                Today left
-                {query.data.dailyAllowance.available && query.data.dailyAllowance.allowanceAvailable ? ' (' + query.data.dailyAllowance.daysRemaining + 'd)' : ''}
-              </p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">
-                {query.data.dailyAllowance.available && query.data.dailyAllowance.allowanceAvailable
-                  ? formatMadMinor(query.data.dailyAllowance.dailyRemainingMinor)
-                  : '—'}
-              </p>
-            </div>
-            <div className="rounded-panel border border-line bg-surface p-3">
-              <p className="text-xs text-ink-soft">Unpaid bills</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">
-                {formatMadMinor(query.data.pendingObligations.totalMinor)}
-              </p>
-            </div>
-          </div>
+          {section === 'overview' ? (
+            <>
+              <div className="grid grid-cols-2 gap-2.5 min-[540px]:grid-cols-4 [&>*]:min-w-0">
+                <div className="rounded-panel border border-line bg-surface p-3">
+                  <p className="text-xs text-ink-soft">Recorded cash</p>
+                  <p className="mt-1 truncate text-lg font-semibold tabular-nums">
+                    {query.data.cash.recordedCashMinor === null
+                      ? '—'
+                      : formatMadMinor(query.data.cash.recordedCashMinor)}
+                  </p>
+                </div>
+                <div className="rounded-panel border border-line bg-surface p-3">
+                  <p className="text-xs text-ink-soft">Safe to spend</p>
+                  <p className="mt-1 truncate text-lg font-semibold tabular-nums">
+                    {query.data.reserves ? formatMadMinor(query.data.reserves.safeFlexibleMinor) : '—'}
+                  </p>
+                </div>
+                <div className="rounded-panel border border-line bg-surface p-3">
+                  <p className="truncate text-xs text-ink-soft">
+                    Today left
+                    {query.data.dailyAllowance.available && query.data.dailyAllowance.allowanceAvailable ? ' (' + query.data.dailyAllowance.daysRemaining + 'd)' : ''}
+                  </p>
+                  <p className="mt-1 truncate text-lg font-semibold tabular-nums">
+                    {query.data.dailyAllowance.available && query.data.dailyAllowance.allowanceAvailable
+                      ? formatMadMinor(query.data.dailyAllowance.dailyRemainingMinor)
+                      : '—'}
+                  </p>
+                </div>
+                <div className="rounded-panel border border-line bg-surface p-3">
+                  <p className="text-xs text-ink-soft">Unpaid bills</p>
+                  <p className="mt-1 truncate text-lg font-semibold tabular-nums">
+                    {formatMadMinor(query.data.pendingObligations.totalMinor)}
+                  </p>
+                </div>
+              </div>
 
-          <QuickEntryForm key={query.data.period.id} periodId={query.data.period.id} defaultDate={query.data.selectedDate} />
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="text-lg font-semibold text-ink">Recent spending</h2>
+                <Link to="/money" search={{ section: 'movements' }} className="inline-flex min-h-11 items-center text-sm font-medium">
+                  See all
+                </Link>
+              </div>
+              <div className="-mt-6">
+                <MovementsTab periodId={query.data.period.id} preview={6} />
+              </div>
+            </>
+          ) : null}
 
-          <div role="tablist" aria-label="Money sections" className="flex flex-wrap gap-1 border-b border-line pb-2">
-            {(
-              [
-                ['movements', 'Movements'],
-                ['obligations', 'Bills (' + query.data.pendingObligations.count + ')'],
-                ['budget', 'Budget & Caps'],
-                ['close', 'Day Close & Rollover'],
-              ] as const
-            ).map(([key, label]) => (
-              <Button
-                key={key}
-                role="tab"
-                aria-selected={tab === key}
-                size="sm"
-                variant={tab === key ? 'primary' : 'quiet'}
-                onClick={() => setTab(key)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-
-          {tab === 'movements' ? <MovementsTab periodId={query.data.period.id} /> : null}
-          {tab === 'obligations' ? <ObligationsTab periodId={query.data.period.id} /> : null}
-          {tab === 'budget' ? <BudgetCapsTab key={query.data.period.id} data={query.data} /> : null}
-          {tab === 'close' ? <CloseRolloverTab data={query.data} /> : null}
+          {section === 'movements' ? (
+            <>
+              <CompactExpenseEntry key={query.data.period.id} periodId={query.data.period.id} defaultDate={query.data.selectedDate} />
+              <MovementsTab periodId={query.data.period.id} />
+            </>
+          ) : null}
+          {section === 'obligations' ? <ObligationsTab periodId={query.data.period.id} /> : null}
+          {section === 'budget' ? <BudgetCapsTab key={query.data.period.id} data={query.data} /> : null}
+          {section === 'close' ? <CloseRolloverTab data={query.data} /> : null}
         </div>
       )}
-    </>
+    </div>
   )
 }
