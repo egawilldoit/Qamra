@@ -209,7 +209,7 @@ function Connection({ connection, zone }: { connection: ConnectionDto; zone: str
         open={confirming === 'disconnect'}
         onOpenChange={(open) => setConfirming(open ? 'disconnect' : null)}
         title={`Disconnect ${label}?`}
-        description={`Qamra deletes its access and hides everything from ${label}. Stored rows stay until you delete them. To be sure access is gone, also remove Qamra in ${label}.`}
+        description={`Qamra deletes its access and hides everything from ${label}. Stored rows stay until you delete them.${label === 'EGA House' ? ' Tasks, timer history and Money imported into Qamra stay.' : ''} To be sure access is gone, also remove Qamra in ${label}.`}
         confirmLabel="Disconnect"
         onConfirm={() => disconnect.mutate(id, { onSuccess: () => announce(`${label} disconnected`) })}
       />
@@ -217,7 +217,7 @@ function Connection({ connection, zone }: { connection: ConnectionDto; zone: str
         open={confirming === 'purge'}
         onOpenChange={(open) => setConfirming(open ? 'purge' : null)}
         title={`Delete stored ${label} data?`}
-        description={`This removes ${plural(connection.cachedItems, 'item', 'items')} from ${label} with their history, pins and project assignments. Your projects stay. You cannot undo this.`}
+        description={`This removes ${plural(connection.cachedItems, 'item', 'items')} from ${label} with their history, pins and project assignments. Your projects stay.${label === 'EGA House' ? ' Tasks, timer history and Money imported into Qamra stay.' : ''} You cannot undo this.`}
         confirmLabel="Delete data"
         onConfirm={() => purge.mutate(id)}
       />

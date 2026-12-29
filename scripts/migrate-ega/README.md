@@ -1,0 +1,142 @@
+# EGA House → Qamra match-file migration
+
+Moves EGA House areas, projects, tasks, subtasks, dependencies, work blocks, timer
+sessions and all Money history from Supabase into Qamra's permanent D1 tables
+(migrations `0006_native_projects_tasks_money.sql` and `0007_ega_project_map_session_days.sql`).
+Nothing here writes to Supabase.
+
+The flow is one versioned match file:
+
+```
+Supabase ──export-supabase.mjs──▶ ega-export.json ──convert-to-d1.mjs──▶ import.sql + checksums.json
+                                                                          │
+                                              wrangler d1 execute ◀───────┘
+                                                                          │
+                                                              verify-d1.mjs (exit 1 on any mismatch)
+```
+
+Requires Node 22.19+ and the `psql` client for the export. No npm dependencies.
+
+## Before you start: set the connection string
+
+```sh
+export DATABASE_URL='postgres://…'   # Supabase connection string; never commit it
+```
+
+## 0. Full archive (keep this forever)
+
+```sh
+pg_dump "$DATABASE_URL" --format=custom --no-owner --file="ega-house-archive-$(date +%F).dump"
+```
+
+Goals, notes, reviews, attachments and everything else stay in this archive.
+
+## 1. Apply the D1 schema
+
+```sh
+npx wrangler d1 migrations apply qamra --local  --config wrangler.local.jsonc
+npx wrangler d1 migrations apply qamra --remote --config wrangler.local.jsonc
+```
+
+## 2. Export the match file (read-only)
+
+```sh
+node scripts/migrate-ega/export-supabase.mjs --out ega-export.json --zone Africa/Casablanca
+```
+
+The export runs in one `REPEATABLE READ READ ONLY` transaction. The file holds every
+chosen table plus checksums: row counts, total tracked seconds, and per-period cash
+(opening + in − out, soft-deleted movements excluded). `--zone` sets the time zone
+used to put each timer session on a local day.
+
+## 3. Convert and validate offline
+
+```sh
+node scripts/migrate-ega/convert-to-d1.mjs ega-export.json --out import.sql --checksums checksums.json
+```
+
+The converter refuses the file when a foreign key is broken, a status is unknown,
+money is not whole centimes, more than one timer is running, or the file's own
+checksums disagree with its rows. Output is deterministic.
+
+Type mapping: UUID → TEXT, timestamptz → epoch ms, boolean → 0/1, jsonb and arrays →
+JSON TEXT, date → `YYYY-MM-DD`. `task_recurrences` is folded into `tasks.recurrence`.
+EGA `focus_rank` becomes `tasks.focus_pin = 1` (the rank is kept in `focus_rank`).
+
+Projects: an EGA project already linked to a Qamra project (through `project_links`,
+connection `ega`, identity `ega_project`) is merged into that Qamra project, whose ID
+stays the same, so its links to T3 threads and Hermes bots keep working. Any other EGA
+project becomes a new Qamra project that keeps its EGA UUID as its ID.
+
+Every mapping is recorded in `ega_project_map` (one row per EGA project). If several
+EGA projects are linked to the same Qamra project, they all map to it: no extra empty
+project is created, and their tasks and tracked time land in that one project. Only
+the lowest EGA id writes its snapshot status, area and description to the shared
+project, and `projects.ega_project_id` keeps that id.
+
+Replay: the snapshot metadata of a Qamra project is written only the first time an
+EGA project is imported into it. Running `import.sql` again does not overwrite a
+status, archive state, area or description changed in Qamra since then. The first
+write bumps the project `revision`.
+
+## 4. Dry-run locally
+
+```sh
+npx wrangler d1 execute qamra --local --config wrangler.local.jsonc --file import.sql
+node scripts/migrate-ega/verify-d1.mjs checksums.json --local --config wrangler.local.jsonc
+```
+
+## 5. Load and verify production
+
+```sh
+npx wrangler d1 export qamra --remote --config wrangler.local.jsonc --output "qamra-before-import-$(date +%F).sql"
+npx wrangler d1 execute qamra --remote --config wrangler.local.jsonc --file import.sql
+node scripts/migrate-ega/verify-d1.mjs checksums.json --remote --config wrangler.local.jsonc
+```
+
+Loading runs outside the Worker, so the 10 ms CPU limit does not apply. Every insert
+is `INSERT OR IGNORE`, and project metadata is written only once, so running the file
+again does not undo edits made in Qamra. `time_daily` is rebuilt from the sessions in
+D1 on every load; do not reload the file after the native timer (Phase 2) starts
+writing sessions.
+
+## Cutover: freeze EGA House writes first
+
+The export is a point-in-time snapshot. Anything written in EGA House after the
+export is not in D1, even when verification passes.
+
+1. Before the final export, stop every EGA House writer: stop using the EGA House web
+   and Android apps, pause agents or MCP clients that write to EGA House, and stop any
+   running EGA timer.
+2. Take the final export (step 2), convert it (step 3), and load it into production
+   (step 5).
+3. Verify (step 5). Then export EGA House again to a second file and compare its
+   checksums with the first:
+
+   ```sh
+   node scripts/migrate-ega/export-supabase.mjs --out ega-export-check.json --zone Africa/Casablanca
+   node scripts/migrate-ega/convert-to-d1.mjs ega-export-check.json --out import-check.sql --checksums checksums-check.json
+   diff checksums.json checksums-check.json && echo "No changes in EGA House since the export"
+   ```
+
+4. If the checksums differ, EGA House changed after the export. Rows that were not
+   imported yet are added by loading `import-check.sql`, but rows that already exist
+   are skipped (`INSERT OR IGNORE`), so edits to existing rows are not copied. Compare
+   the changed rows by hand, or restore the pre-import D1 backup
+   (`qamra-before-import-….sql`), and repeat from step 1 with writers stopped.
+5. Keep EGA House frozen (read-only) until Qamra is the only place you write.
+
+## 6. Turn off the EGA House sync
+
+When verification passes, turn off **EGA House sync** in Settings (or
+`PUT /api/native/sync` with `{ "egaSyncEnabled": false }`). The cron then skips every
+EGA House scope.
+
+## Tests
+
+```sh
+node --import ./test/resolve.mjs --test test/migrate-ega.test.ts test/native-api.test.ts
+```
+
+Keep `ega-export.json`, `import.sql` and `checksums.json` out of git: they contain
+your data.

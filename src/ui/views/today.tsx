@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { NativeTodaySection } from '../components/native'
 import { addDays } from '../../domain/time'
 import type { PlanBlock } from '../../domain/types'
 import type { TodayDto } from '../../shared/api'
@@ -102,6 +103,9 @@ export function TodayView() {
           </Button>
         ) : null}
       </PageHeader>
+      <div className="mb-8">
+        <NativeTodaySection date={date} />
+      </div>
       <Loaded query={query}>{(data) => <Plan data={data} />}</Loaded>
     </>
   )

@@ -23,6 +23,8 @@ export const settings = sqliteTable('settings', {
   title_policy: text().$type<'alias' | 'titles'>().notNull().default('alias'),
   quiet_hours_start: integer(),
   quiet_hours_end: integer(),
+  /** 0 stops the EGA House sync once native data is verified. */
+  ega_sync_enabled: integer().notNull().default(1),
   revision: integer().notNull().default(1),
   /** Bumped by every committed projection or local change. */
   projection_revision: integer().notNull().default(1),
@@ -104,6 +106,16 @@ export const projects = sqliteTable('projects', {
   sort_order: integer().notNull().default(0),
   archived: integer().notNull().default(0),
   revision: integer().notNull().default(1),
+  /** Native project fields (migration 0006). */
+  area_id: text(),
+  description: text(),
+  status: text().$type<'planned' | 'active' | 'done' | 'paused' | 'archived'>().notNull().default('active'),
+  is_inbox: integer().notNull().default(0),
+  /** Original EGA House project UUID when this project came from EGA House. */
+  ega_project_id: text(),
+  archived_at: integer(),
+  created_at: integer(),
+  updated_at: integer(),
 })
 
 export const project_links = sqliteTable(
@@ -333,3 +345,5 @@ export const push_dispatches = sqliteTable('push_dispatches', {
   fingerprint: text().notNull(),
   notified_at: integer().notNull(),
 })
+
+export * from './native'
