@@ -3,9 +3,9 @@
 Repository: `egawilldoit/Qamra`. State described: 2026-12-30.
 
 - **main:** `7e507a3ff522097a8178d5b4619e9ac96211b9d3` (PR #5), deployed.
-- **PR #6 (open, not merged or deployed):** branch `feat/followups-recurring-backups`, head `3d3bbb529b2bc7133092f7776688f799d9db1579`.
+- **PR #6 is merged:** main is `ba9e2729757401c9ce347591d4f8427bb9419961` (head was `3d3bbb5`). Whether it has been deployed is not confirmed here. Everything marked **[PR #6]** below is now on main.
 - This document follows the PR #6 code. Features marked **[PR #6]** exist only on that branch; everything else in the code sections is on main too. Production figures come from the cutover and deploy records, not from the repository.
-- This file was added on a separate docs branch from main, so it does not depend on merging PR #6.
+- The UX redesign plan to implement next is `docs/REDESIGN-PLAN.md`.
 
 ## Contents
 
@@ -213,7 +213,7 @@ Three spaces, defined in `src/ui/lib/spaces.ts`, switched from a left icon rail 
 | #3 | Merged `0e6d055d5feeff83a852fa06db7c7b93eab142d3` | Native timer, Money, unified UI, migration safety |
 | #4 | Merged `85948fc97a42b594b6b08e5788f0b09ec8db4a30` | Analytics with Work and Money tabs |
 | #5 | Merged `7e507a3ff522097a8178d5b4619e9ac96211b9d3` | Work, Money and Agents spaces redesign; deployed as version `081d7f13-18dd-4c83-8550-cb5e2bde3e2d` |
-| #6 | Open, head `3d3bbb529b2bc7133092f7776688f799d9db1579` | Five review fixes, recurring tasks, restore fix, nightly backup |
+| #6 | Merged as `ba9e272` (head `3d3bbb5`) | Five review fixes, recurring tasks, restore fix, nightly backup |
 
 ## 5. EGA House migration
 
