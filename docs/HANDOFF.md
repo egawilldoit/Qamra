@@ -4,7 +4,7 @@ Repository: `egawilldoit/Qamra`. State described: 2026-12-30.
 
 - **main:** `7e507a3ff522097a8178d5b4619e9ac96211b9d3` (PR #5), deployed.
 - **PR #6 is merged:** main is `ba9e2729757401c9ce347591d4f8427bb9419961` (head was `3d3bbb5`). Whether it has been deployed is not confirmed here. Everything marked **[PR #6]** below is now on main.
-- This document follows the PR #6 code. Features marked **[PR #6]** exist only on that branch; everything else in the code sections is on main too. Production figures come from the cutover and deploy records, not from the repository.
+- This document follows the PR #6 code. Features marked **[PR #6]** have since merged into main. Production figures come from the cutover and deploy records, not from the repository.
 - The UX redesign plan to implement next is `docs/REDESIGN-PLAN.md`.
 
 ## Contents
@@ -94,7 +94,7 @@ All are under `/api`.
 
 - **Synced data (read):** `GET /revision`, `/overview`, `/items`, `/items/:id`, `/items/:id/content`, `/chats` and `/items/:id/chat…`, `/items/:id/question`, `/today`, `/projects`, `/projects/:id`, `/project-links`, `/outcomes`, `/activity`, `/connections`, `/settings`, `/push`.
 - **Synced data (write):** pins, read positions, legacy `/projects` and project links, `POST /items/:id/actions`, `/answer`, chat actions, `POST /create`, connection connect/refresh/disconnect, `PATCH /settings`, push subscriptions and test. OAuth callback: `GET /api/oauth/:provider/callback`.
-- **Native work:** `/native/areas` (list, create, patch, archive); `/native/projects` (list, get, create, patch, archive); `/native/tasks` and `/native/tasks/counts`; `GET`, `POST`, `PATCH`, `DELETE /native/tasks/:id` (DELETE only marks the task canceled); subtasks at `POST /native/tasks/:id/subtasks` and `PATCH`/`DELETE /native/subtasks/:id`; `GET /native/today`; `GET`/`PUT /native/sync` for the EGA sync switch.
+- **Native work:** `/native/areas` (list, create, patch, archive); `/native/projects` (list, get, create, patch, archive); `/native/tasks` and `/native/tasks/counts`; `POST /native/tasks`; `GET`, `PATCH`, `DELETE /native/tasks/:id` (DELETE only marks the task canceled); subtasks at `POST /native/tasks/:id/subtasks` and `PATCH`/`DELETE /native/subtasks/:id`; `GET /native/today`; `GET`/`PUT /native/sync` for the EGA sync switch.
 - **Timer:** `GET /native/timer`, `GET /native/timer/summary`, `POST /native/timer/start`, `POST /native/timer/stop`, `POST /native/timer/sessions`, `PATCH`/`DELETE /native/timer/sessions/:id`.
 - **Money:** `GET /native/money/summary`; `POST /native/money/periods`; movements (list, create, patch, delete); `GET /native/money/obligations`, `POST …/obligation-templates`, `POST …/obligations`, `POST …/obligations/:id/pay|waive|undo`; `PUT /native/money/budget`, `PUT /native/money/caps`; `POST /native/money/day-close`, `POST /native/money/rollover`.
 - **Analytics:** `GET /native/analytics/work`, `PUT /native/analytics/target`, `GET /native/analytics/money`.
@@ -187,8 +187,7 @@ Three spaces, defined in `src/ui/lib/spaces.ts`, switched from a left icon rail 
 
 ### Recurring tasks
 
-- **On main:** imported JSON is stored in `tasks.recurrence`, but completing a task does not repeat it.
-- **[PR #6]:** completing a recurring task creates a **new** todo task, as EGA House did. The completed task stays done.
+- **On main (PR #6 merged):** completing a recurring task creates a **new** todo task, as EGA House did. The completed task stays done.
   - Stored shape: `{ rule, anchorDate, timezone, nextOccurrenceDate }`, plus `lastGeneratedAt` on the completed task after it generates.
   - Rules: `daily`, `weekdays`, `weekly:sunday` … `weekly:saturday`, `monthly:day-of-month` (clamps to month end, keeps the anchor day afterwards).
   - The new task is due on the first occurrence **after the completion day in the recurrence's own time zone**. It copies project, goal, title, description, priority and estimate; `planned_for_date` is null; subtasks are not copied.
@@ -287,10 +286,10 @@ pnpm exec vite       # client only, with Vite live reload
 
 ```sh
 cd /home/ubuntu/Qamra
-pnpm install
-pnpm typecheck && pnpm test && pnpm build
-pnpm exec wrangler d1 migrations apply qamra --remote --config wrangler.local.jsonc
-pnpm exec wrangler deploy --config wrangler.local.jsonc
+pnpm install --frozen-lockfile &&
+  pnpm typecheck && pnpm test && pnpm build &&
+  pnpm exec wrangler d1 migrations apply qamra --remote --config wrangler.local.jsonc &&
+  pnpm exec wrangler deploy --config wrangler.local.jsonc
 ```
 
 - Rollback code: `pnpm exec wrangler rollback --config wrangler.local.jsonc`. Data: D1 Time Travel (7 days on the free plan) or a backup below.
@@ -312,16 +311,18 @@ pnpm exec wrangler deploy --config wrangler.local.jsonc
 
 ```sh
 umask 077
-mkdir -p /tmp/qamra-restore-test && cd /tmp/qamra-restore-test
+restore_dir=$(mktemp -d /tmp/qamra-restore-test.XXXXXX)
+cd "$restore_dir"
+set -e
 # Use a checkout that contains PR #6 for /path/to/Qamra.
 gunzip -c /path/to/qamra-YYYYMMDD-HHMMSS.sql.gz > backup.sql
 node /path/to/Qamra/scripts/migrate-ega/restore-d1-backup.mjs backup.sql --out restored.sql
-/path/to/Qamra/node_modules/.bin/wrangler d1 execute qamra --local --config /path/to/Qamra/wrangler.local.jsonc --file restored.sql -y
+/path/to/Qamra/node_modules/.bin/wrangler d1 execute qamra --local --config /path/to/Qamra/wrangler.local.jsonc --persist-to "$restore_dir/state" --file restored.sql -y
 /path/to/Qamra/node_modules/.bin/wrangler d1 execute qamra --local --config /path/to/Qamra/wrangler.local.jsonc \
-  --command "SELECT COUNT(*) AS tasks FROM tasks; SELECT COUNT(*) AS movements FROM personal_expenses;"
+  --persist-to "$restore_dir/state" --command "SELECT COUNT(*) AS tasks FROM tasks; SELECT COUNT(*) AS movements FROM personal_expenses;"
 ```
 
-- Run from the separate directory so the normal local database is not changed. Wrangler resolves relative config paths against the current directory.
+- Use the same explicit fresh persistence directory for import and verification; a different working directory alone does not isolate Wrangler local state.
 - **Main's** restore script emits `PRAGMA foreign_keys = OFF/ON`, which wrangler local D1 rejects. **PR #6** uses `PRAGMA defer_foreign_keys = TRUE` inside a transaction and clears `sqlite_sequence` before loading the dump's sequence rows. Verified locally by exporting, restoring into a fresh local D1, and comparing.
 - The restore script also supports `--sqlite path/to.db`.
 
@@ -340,11 +341,11 @@ node /path/to/Qamra/scripts/migrate-ega/restore-d1-backup.mjs backup.sql --out r
 
 ## 9. Known gaps and ideas
 
-- Merge and deploy PR #6 (no migration). Then confirm the 11 imported recurrences in remote D1:
+- Deploy PR #6 only during a separately authorized deployment (no new migration). Then confirm the 11 imported recurrences in remote D1:
   ```sh
   pnpm exec wrangler d1 execute qamra --remote --config wrangler.local.jsonc --command "SELECT COUNT(*) FROM tasks WHERE recurrence IS NOT NULL;"
   ```
-  Once PR #6 is live, the count grows because completed tasks keep their JSON too. Count active schedules with `json_extract(recurrence, '$.lastGeneratedAt') IS NULL` alongside `recurrence IS NOT NULL`. The import did not copy EGA's `last_generated_at`.
+  Once PR #6 is live, the count grows because completed tasks keep their JSON too. Count active schedules with `json_extract(recurrence, '$.lastGeneratedAt') IS NULL AND recurrence IS NOT NULL AND status NOT IN ('done','canceled') AND archived_at IS NULL`. The import did not copy EGA's `last_generated_at`.
 - Fix the documented cron timezone for Ubuntu's default cron (section 7), install the cron job, and do a restore test on the server.
 - Live click-through of **Work, Money, Agents and `/completed`** is unverified because Cloudflare Access blocks the server agent. The owner needs to check these.
 - Clean up the possible test projects listed in section 5, after checking whether they hold tasks or time. The API archives projects; it has no route to delete them.
