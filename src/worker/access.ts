@@ -25,6 +25,14 @@ function keysFor(teamDomain: string) {
  */
 export async function requireOwner(request: Request, env: Env): Promise<{ subject: string }> {
   const { ACCESS_TEAM_DOMAIN, ACCESS_AUD, OWNER_EMAIL, APP_ORIGIN } = env
+  // Test-only, with three independent fail-closed guards. The runner binds to
+  // loopback and writes the flag only to its ignored .dev.vars; a configured
+  // Access deployment NEVER enters this branch.
+  const url = new URL(request.url)
+  if (env.QAMRA_LOCAL_E2E === '1' && !ACCESS_TEAM_DOMAIN && !ACCESS_AUD && !OWNER_EMAIL
+      && url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.origin === APP_ORIGIN) {
+    return { subject: 'synthetic-local-e2e' }
+  }
   if (!ACCESS_TEAM_DOMAIN || !ACCESS_AUD || !OWNER_EMAIL || !APP_ORIGIN) {
     throw new ApiError(403, 'not_configured', 'Access is not configured.')
   }

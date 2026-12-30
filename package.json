@@ -11,9 +11,14 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "db:generate": "drizzle-kit generate",
-    "test": "node --import ./test/resolve.mjs --test test/*.test.ts"
+    "test": "node --import ./test/resolve.mjs --test test/*.test.ts",
+    "e2e": "playwright test",
+    "theme:build": "astryx theme build src/ui/theme/qamra-source.ts -o src/ui/theme/generated/qamra.css"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.36",
+    "@astryxdesign/theme-neutral": "0.7.36",
+    "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-query": "5.108.9",
     "@tanstack/react-router": "1.172.1",
     "hono": "5.0.5",
@@ -25,7 +30,10 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "0.7.36",
+    "@axe-core/playwright": "4.14.1",
     "@cloudflare/workers-types": "5.20261223.1",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

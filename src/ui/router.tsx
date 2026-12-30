@@ -7,13 +7,14 @@ import {
   Outlet,
   useNavigate,
 } from '@tanstack/react-router'
-import { useCallback } from 'react'
+import { lazy, Suspense, useCallback } from 'react'
 import { ErrorState, SkeletonRows } from './components/states'
 import { DetailPanel } from './detail-panel'
 import { parseSearch, type Search, useAppSearch } from './lib/search'
 import { Shell } from './shell'
-import { ItemDetail } from './views/item'
 import { TodayView } from './views/today'
+
+const ItemDetail = lazy(() => import('./views/item').then(module => ({ default: module.ItemDetail })))
 
 /** The list stays mounted under an open item, so its place is never lost. */
 function Root() {
@@ -36,7 +37,7 @@ function Root() {
         </div>
         {item ? (
           <DetailPanel key={item} itemId={item} label="Item detail" onClose={close}>
-            <ItemDetail id={item} />
+            <Suspense fallback={<SkeletonRows />}><ItemDetail id={item} /></Suspense>
           </DetailPanel>
         ) : null}
       </div>

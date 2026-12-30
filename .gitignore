@@ -13,3 +13,7 @@ import.sql
 checksums.json
 ega-house-archive-*.dump
 qamra-before-import-*.sql
+
+# Playwright transient reports
+/test-results/
+/playwright-report/

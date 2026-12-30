@@ -18,6 +18,7 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
+  "font-src 'self'",
   // blob: is for the preview of an image that is not sent yet.
   "img-src 'self' data: blob:",
   "connect-src 'self'",

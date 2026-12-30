@@ -1,4 +1,6 @@
-import { forwardRef } from 'react'
+import { Children, forwardRef, isValidElement } from 'react'
+import { Button as AstryxButton } from '@astryxdesign/core/Button'
+import { IconButton as AstryxIconButton } from '@astryxdesign/core/IconButton'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -6,7 +8,7 @@ import type {
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react'
-import { Check, ChevronDown, LoaderCircle } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 
 function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
@@ -21,106 +23,44 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   pending?: boolean
 }
 
-const buttonBase =
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-control border font-medium transition-colors duration-[160ms] ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-55'
+const variants = { primary: 'primary', quiet: 'secondary', danger: 'destructive' } as const
 
-const buttonVariant: Record<ButtonVariant, string> = {
-  primary: 'border-transparent bg-accent text-accent-ink hover:bg-accent/90',
-  quiet: 'border-line bg-transparent text-ink hover:bg-line/35',
-  danger: 'border-transparent bg-danger text-ground hover:bg-danger/90',
+function buttonLabel(children: ReactNode): string {
+  return Children.toArray(children).map(child =>
+    typeof child === 'string' || typeof child === 'number' ? String(child) :
+      isValidElement<{ children?: ReactNode }>(child) ? buttonLabel(child.props.children) : '',
+  ).join(' ').trim()
 }
 
-const buttonSize: Record<ButtonSize, string> = {
-  sm: 'px-3 text-sm',
-  md: 'px-4 text-base',
-}
-
+/** Preserve existing native event/submit/ref contracts while Astryx owns visuals. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  {
-    variant = 'primary',
-    size = 'md',
-    pending = false,
-    disabled,
-    type = 'button',
-    className,
-    children,
-    ...props
-  },
+  { variant = 'primary', size = 'md', pending = false, disabled, type = 'button', className, children, ...props },
   ref,
 ) {
-  return (
-    <button
-      ref={ref}
-      type={type}
-      disabled={disabled || pending}
-      aria-busy={pending || undefined}
-      className={cx(buttonBase, buttonVariant[variant], buttonSize[size], className)}
-      {...props}
-    >
-      {pending ? (
-        <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" />
-      ) : null}
-      {children}
-    </button>
-  )
+  const label = props['aria-label'] || buttonLabel(children) || props.title || 'Action'
+  return <AstryxButton {...props} ref={ref} type={type} label={label}
+    variant={variants[variant]} size={size === 'sm' ? 'md' : 'lg'}
+    isDisabled={disabled} isLoading={pending} className={cx('min-h-11', className)}>
+    {children}
+  </AstryxButton>
 })
 
 export type IconButtonVariant = 'quiet' | 'primary' | 'danger'
-
 export type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'> & {
   label: string
   variant?: IconButtonVariant
   pending?: boolean
   pressed?: boolean
 }
-
-const iconButtonVariant: Record<IconButtonVariant, string> = {
-  quiet: 'border-transparent bg-transparent text-ink-soft hover:bg-line/35 hover:text-ink',
-  primary: 'border-transparent bg-accent text-accent-ink hover:bg-accent/90',
-  danger: 'border-transparent bg-danger text-ground hover:bg-danger/90',
-}
+const iconVariants = { primary: 'primary', quiet: 'ghost', danger: 'destructive' } as const
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  {
-    label,
-    variant = 'quiet',
-    pending = false,
-    pressed,
-    disabled,
-    type = 'button',
-    className,
-    children,
-    ...props
-  },
+  { label, variant = 'quiet', pending = false, pressed, disabled, type = 'button', className, children, ...props },
   ref,
 ) {
-  const resolvedVariant =
-    variant === 'quiet' && pressed
-      ? 'border-transparent bg-transparent text-accent hover:bg-line/35'
-      : iconButtonVariant[variant]
-  return (
-    <button
-      ref={ref}
-      type={type}
-      disabled={disabled || pending}
-      aria-label={label}
-      title={label}
-      aria-pressed={pressed}
-      aria-busy={pending || undefined}
-      className={cx(
-        'inline-flex size-11 shrink-0 items-center justify-center rounded-control border transition-colors duration-[160ms] ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-55',
-        resolvedVariant,
-        className,
-      )}
-      {...props}
-    >
-      {pending ? (
-        <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-      ) : (
-        children
-      )}
-    </button>
-  )
+  return <AstryxIconButton {...props} ref={ref} type={type} label={label} icon={children}
+    tooltip={label} aria-pressed={pressed} variant={pressed && variant === 'quiet' ? 'secondary' : iconVariants[variant]}
+    size="lg" isLoading={pending} isDisabled={disabled} className={cx('min-h-11 min-w-11 shrink-0',className)} />
 })
 
 export type FieldProps = {
