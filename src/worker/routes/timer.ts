@@ -4,6 +4,7 @@ import { all, bumpRevision, readSettings } from '../../db/rows'
 import { addDays, localDate } from '../../domain/time'
 import { ApiError, conflict, invalid, notFound } from '../errors'
 import { type AppEnv, readBody, readId } from './input'
+import { recurrenceStatements } from '../recurrence'
 
 export const timerRoutes = new Hono<AppEnv>()
 
@@ -144,6 +145,14 @@ function outcomeTaskStatements(
       )
       .bind(now, taskId),
   ]
+}
+
+/** Next-occurrence statements when a timer outcome completes a recurring task that was not already done. */
+async function recurrenceForOutcome(db: D1Database, taskId: string, outcome: string | null | undefined, now: number) {
+  if (outcome !== 'done') return []
+  const task = await db.prepare('SELECT status, recurrence FROM tasks WHERE id = ?').bind(taskId).first<{ status: string; recurrence: string | null }>()
+  if (!task || task.status === 'done' || !task.recurrence) return []
+  return recurrenceStatements(db, taskId, task.recurrence, now, 't_' + crypto.randomUUID())
 }
 
 async function checkTaskExists(db: D1Database, taskId: string) {
@@ -401,6 +410,7 @@ timerRoutes.post('/native/timer/start', async (c) => {
       ]),
     )
     statements.push(...outcomeTaskStatements(db, running.task_id, outcome, input.blockedReason, now))
+    statements.push(...(await recurrenceForOutcome(db, running.task_id, outcome, now)))
   } else {
     // Starting without switching must not race another start that committed after the pre-read.
     statements.push(guardStatement(db, 'NOT EXISTS (SELECT 1 FROM task_sessions WHERE ended_at IS NULL AND id <> ?)', [newSessionId]))
@@ -489,6 +499,7 @@ timerRoutes.post('/native/timer/stop', async (c) => {
       expectedRev + 1,
     ]),
     ...outcomeTaskStatements(db, current.task_id, input.outcome, input.blockedReason, now),
+    ...(await recurrenceForOutcome(db, current.task_id, input.outcome, now)),
     ...rollupStatements(db, now),
     bumpRevision(db),
   ]).catch((error: unknown) => {

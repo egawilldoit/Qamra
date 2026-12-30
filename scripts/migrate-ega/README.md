@@ -171,3 +171,58 @@ Use the restore helper to reorder tables before inserts:
 node scripts/migrate-ega/restore-d1-backup.mjs qamra-before-import.sql --out qamra-restorable.sql
 npx wrangler d1 execute qamra --local --config wrangler.local.jsonc --file qamra-restorable.sql
 ```
+
+
+The helper writes `PRAGMA defer_foreign_keys = TRUE` (local D1 rejects `PRAGMA foreign_keys = OFF/ON`)
+and places `DELETE FROM sqlite_sequence` before the inserts. It repeats that delete after the inserts,
+before the dump's own `sqlite_sequence` rows, because inserting explicit ids into AUTOINCREMENT tables
+adds sequence rows of its own. If the backup is gzipped, decompress it first (`gunzip -k file.sql.gz`).
+
+## Nightly backup on the Ubuntu server
+
+`scripts/backup-d1.sh` runs `wrangler d1 export qamra --remote --config wrangler.local.jsonc` from
+`/home/ubuntu/Qamra` and writes `/home/ubuntu/qamra-backups/qamra-YYYYMMDD-HHMMSS.sql.gz`
+(timestamp in Africa/Casablanca). Files and the log are mode 600, the directory is 700, and the
+newest 30 backups are kept. A failure exits non-zero and appends an error to
+`/home/ubuntu/qamra-backups/backup.log`, with token-like values redacted. Wrangler must already be
+logged in for the `ubuntu` user, and `wrangler.local.jsonc` must exist in the repo directory.
+
+Install the cron job as `ubuntu`:
+
+```sh
+chmod +x /home/ubuntu/Qamra/scripts/backup-d1.sh
+crontab -e
+```
+
+Add:
+
+```cron
+CRON_TZ=Africa/Casablanca
+0 3 * * * /home/ubuntu/Qamra/scripts/backup-d1.sh
+```
+
+`CRON_TZ` makes 03:00 follow Africa/Casablanca even if the server clock is UTC. Run it once by hand
+and check the result:
+
+```sh
+/home/ubuntu/Qamra/scripts/backup-d1.sh; echo "exit=$?"
+ls -l /home/ubuntu/qamra-backups
+tail -n 5 /home/ubuntu/qamra-backups/backup.log
+```
+
+### Test a restore locally
+
+Do this on a development machine, never against the remote database. Copy a backup down, then load it
+into a separate local D1 directory so the normal local database is untouched:
+
+```sh
+mkdir -p /tmp/qamra-restore-test && cd /tmp/qamra-restore-test
+gunzip -k /path/to/qamra-YYYYMMDD-HHMMSS.sql.gz
+node /path/to/Qamra/scripts/migrate-ega/restore-d1-backup.mjs qamra-YYYYMMDD-HHMMSS.sql --out restored.sql
+npx wrangler d1 execute qamra --local --config /path/to/Qamra/wrangler.local.jsonc --file restored.sql -y
+npx wrangler d1 execute qamra --local --config /path/to/Qamra/wrangler.local.jsonc \
+  --command "SELECT COUNT(*) AS tasks FROM tasks; SELECT COUNT(*) AS expenses FROM personal_expenses;"
+```
+
+Run these commands from `/tmp/qamra-restore-test`, because local D1 state is stored under the current
+directory's `.wrangler/state`. Compare the counts with what you expect from the backup.

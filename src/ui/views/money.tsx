@@ -706,6 +706,12 @@ function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defa
   const [amount, setAmount] = useState('')
   const [label, setLabel] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  // Keep the date this entry was started with. If a save loses its response and the
+  // summary refreshes after midnight, an unchanged retry must send the same payload and key.
+  // Once a save is attempted, keep that booking date until it succeeds, so a retry of an
+  // unchanged entry after midnight sends the same payload and idempotency key.
+  const [attemptedDate, setAttemptedDate] = useState<string | null>(null)
+  const bookingDate = attemptedDate ?? defaultDate
   const idem = useIdempotencyKey()
   const announce = useAnnounce()
   const amountId = useId()
@@ -720,11 +726,12 @@ function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defa
       return
     }
     setErr(null)
+    setAttemptedDate(bookingDate)
     const payload = {
         periodId,
         kind: 'expense',
         amountMinor: minor,
-        bookingDate: defaultDate,
+        bookingDate,
         category: null,
         itemLabel: label.trim() || null,
         note: null,
@@ -736,6 +743,7 @@ function CompactExpenseEntry({ periodId, defaultDate }: { periodId: string; defa
           announce('Expense saved')
           setAmount('')
           setLabel('')
+          setAttemptedDate(null)
           idem.reset()
         },
         onError: (error) => setErr(error instanceof Error ? error.message : 'Could not save entry.'),

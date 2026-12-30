@@ -94,20 +94,32 @@ export function splitSqlStatements(sql) {
   return statements
 }
 
-/** Reorder statements: PRAGMA foreign_keys = OFF, CREATE TABLEs, INSERTs, indexes/triggers, PRAGMA ON. */
+/**
+ * Reorder statements so the dump loads with wrangler d1 execute --local:
+ * PRAGMA defer_foreign_keys = TRUE (wrangler rejects foreign_keys OFF/ON), CREATE TABLEs,
+ * DELETE FROM sqlite_sequence, INSERTs (including the dump's sqlite_sequence rows), indexes/triggers.
+ */
 export function reorderD1Export(sql) {
   const statements = splitSqlStatements(sql)
   const tables = []
   const inserts = []
+  const sequenceInserts = []
+  let sawSequenceDelete = false
   const indexesAndTriggers = []
   const other = []
 
   for (const stmt of statements) {
     const upper = stmt.replace(/^\s+/, '').toUpperCase()
     if (upper.startsWith('PRAGMA ')) continue
+    if (/^DELETE\s+FROM\s+["'`\[]?SQLITE_SEQUENCE\b/.test(upper)) {
+      sawSequenceDelete = true
+      continue
+    }
     if (upper === 'BEGIN TRANSACTION;' || upper === 'BEGIN;' || upper === 'COMMIT;') continue
     if (upper.startsWith('CREATE TABLE ')) {
       tables.push(stmt)
+    } else if (/^INSERT\s+(OR\s+\w+\s+)?INTO\s+["'\x60\[]?SQLITE_SEQUENCE\b/.test(upper)) {
+      sequenceInserts.push(stmt)
     } else if (upper.startsWith('INSERT ')) {
       inserts.push(stmt)
     } else if (
@@ -124,12 +136,18 @@ export function reorderD1Export(sql) {
 
   return [
     '-- Reordered by scripts/migrate-ega/restore-d1-backup.mjs for clean restore into empty D1/SQLite.',
-    'PRAGMA foreign_keys = OFF;',
+    'PRAGMA defer_foreign_keys = TRUE;',
+    'BEGIN TRANSACTION;',
     ...tables,
+    ...(sequenceInserts.length > 0 || sawSequenceDelete ? ['DELETE FROM sqlite_sequence;'] : []),
     ...inserts,
+    // Inserting explicit ids into AUTOINCREMENT tables adds sqlite_sequence rows, so reset it
+    // after the inserts and then restore the dump's own sequence values.
+    ...(sequenceInserts.length > 0 || sawSequenceDelete ? ['DELETE FROM sqlite_sequence;'] : []),
+    ...sequenceInserts,
     ...indexesAndTriggers,
     ...other,
-    'PRAGMA foreign_keys = ON;',
+    'COMMIT;',
     '',
   ].join('\n')
 }

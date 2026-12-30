@@ -3,6 +3,14 @@ import { z } from 'zod'
 import { all, bumpRevision, readSettings } from '../../db/rows'
 import { localDate } from '../../domain/time'
 import { conflict, invalid, notFound } from '../errors'
+import {
+  TASK_RECURRENCE_RULES,
+  buildRecurrence,
+  isValidDateOnly,
+  isValidTimezone,
+  parseRecurrence,
+  recurrenceStatements,
+} from '../recurrence'
 import { type AppEnv, planDate, readBody, readId, readQuery } from './input'
 
 /**
@@ -140,6 +148,17 @@ const taskUpdate = taskCreate.partial().extend({
   startDate: dateOrNull.optional(),
   archived: z.boolean().optional(),
   revision: revision.optional(),
+  // null removes the recurrence; { rule } sets or changes it.
+  recurrence: z
+    .union([
+      z.null(),
+      z.strictObject({
+        rule: z.enum(TASK_RECURRENCE_RULES),
+        anchorDate: z.string().optional(),
+        timezone: z.string().optional(),
+      }),
+    ])
+    .optional(),
 })
 const taskListQuery = z.object({
   view: z.enum(TASK_VIEWS).optional(),
@@ -549,6 +568,20 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
   const status = input.status ?? current.status
   const now = Date.now()
   const completedAt = status === 'done' ? (current.status === 'done' ? current.completed_at : now) : null
+  let recurrenceJson = current.recurrence
+  if (input.recurrence === null) {
+    recurrenceJson = null
+  } else if (input.recurrence) {
+    const plan = await planningToday(db)
+    const anchor = input.recurrence.anchorDate ?? input.plannedForDate ?? current.planned_for_date ?? due ?? plan.today
+    if (!isValidDateOnly(anchor)) throw invalid('The recurrence anchor date is invalid.')
+    const timezone = input.recurrence.timezone ?? parseRecurrence(current.recurrence)?.timezone ?? plan.zone
+    if (!isValidTimezone(timezone)) throw invalid('The recurrence timezone is invalid.')
+    const built = buildRecurrence(input.recurrence.rule, anchor, timezone)
+    if (!built) throw invalid('The recurrence is invalid.')
+    recurrenceJson = JSON.stringify(built)
+  }
+  const completing = status === 'done' && current.status !== 'done'
   const [updated] = await db.batch<TaskRow>([
     db.prepare(
       'UPDATE tasks SET title = COALESCE(?1, title), project_id = COALESCE(?2, project_id),' +
@@ -559,7 +592,8 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
         ' planned_for_date = CASE WHEN ?16 = 1 THEN ?17 ELSE planned_for_date END,' +
         ' blocked_reason = CASE WHEN ?18 = 1 THEN ?19 ELSE blocked_reason END,' +
         ' archived_at = CASE WHEN ?20 = 1 THEN COALESCE(archived_at, ?21) WHEN ?20 = 0 THEN NULL ELSE archived_at END,' +
-        ' completed_at = ?22, revision = revision + 1, updated_at = ?21' +
+        ' completed_at = ?22, revision = revision + 1, updated_at = ?21,' +
+        ' recurrence = CASE WHEN ?25 = 1 THEN ?26 ELSE recurrence END' +
         ' WHERE id = ?23 AND revision = ?24 RETURNING *',
     ).bind(
       input.title ?? null, input.projectId ?? null,
@@ -574,7 +608,10 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
       input.blockedReason !== undefined ? 1 : 0, input.blockedReason ?? null,
       input.archived === undefined ? -1 : Number(input.archived), now,
       completedAt, id, input.revision ?? current.revision,
+      input.recurrence !== undefined ? 1 : 0, recurrenceJson,
     ),
+    // Same batch as the completion: the next occurrence is created only if this update applied.
+    ...(completing ? recurrenceStatements(db, id, recurrenceJson, now, newId('t')) : []),
     ...rollupStatements(db),
     bumpRevision(db),
   ])

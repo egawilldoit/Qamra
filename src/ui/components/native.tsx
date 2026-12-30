@@ -14,6 +14,32 @@ export type NativeTaskStatus = 'todo' | 'in_progress' | 'review' | 'done' | 'blo
 export type NativeProjectStatus = 'planned' | 'active' | 'done' | 'paused' | 'archived'
 
 export type NativeSubtask = { id: string; taskId: string; title: string; completed: boolean; sortOrder: number }
+export type NativeRecurrence = {
+  rule: string
+  anchorDate: string
+  timezone: string
+  nextOccurrenceDate: string
+  lastGeneratedAt?: string | null
+}
+
+export const RECURRENCE_RULES: { value: string; label: string }[] = [
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekdays', label: 'Weekdays' },
+  { value: 'weekly:monday', label: 'Weekly on Monday' },
+  { value: 'weekly:tuesday', label: 'Weekly on Tuesday' },
+  { value: 'weekly:wednesday', label: 'Weekly on Wednesday' },
+  { value: 'weekly:thursday', label: 'Weekly on Thursday' },
+  { value: 'weekly:friday', label: 'Weekly on Friday' },
+  { value: 'weekly:saturday', label: 'Weekly on Saturday' },
+  { value: 'weekly:sunday', label: 'Weekly on Sunday' },
+  { value: 'monthly:day-of-month', label: 'Monthly' },
+]
+
+export function recurrenceLabel(rule: string | null | undefined): string {
+  if (!rule) return 'Does not repeat'
+  return RECURRENCE_RULES.find((r) => r.value === rule)?.label ?? rule
+}
+
 export type NativeTask = {
   id: string
   projectId: string
@@ -27,6 +53,7 @@ export type NativeTask = {
   focusPin: boolean
   dueDate: string | null
   plannedForDate: string | null
+  recurrence?: NativeRecurrence | null
   completedAt: number | null
   archivedAt: number | null
   revision: number
