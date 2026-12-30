@@ -15,6 +15,8 @@ export type Env = {
   OWNER_EMAIL?: string
   /** https origin of this deployment. Callbacks and same-origin checks use it. */
   APP_ORIGIN?: string
+  /** Synthetic local Playwright environment only; never set on deployed Workers. */
+  QAMRA_LOCAL_E2E?: string
 
   EGA_MCP_URL?: string
   T3_MCP_URL?: string

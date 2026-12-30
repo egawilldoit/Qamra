@@ -357,3 +357,14 @@ node /path/to/Qamra/scripts/migrate-ega/restore-d1-backup.mjs backup.sql --out r
 - A recurring task whose stored recurrence is invalid generates nothing, silently. Recurrences can only be edited from the drawer; a newly created task needs a second save to add one.
 - Drizzle generation reads only `src/db/schema.ts` (`drizzle.config.ts`), not `src/db/native.ts`; write new native migrations by hand and review generated SQL.
 - T3 Code does not issue renewable access, so it must be reconnected in Settings → Connections when access expires.
+
+## Astryx redesign execution
+
+See [ASTRYX-MIGRATION.md](ASTRYX-MIGRATION.md) for the live inventory. The phase 0
+branch introduces the static Qamra theme (Astryx Neutral with teal accent), shared
+button and icon-button adapters and a disposable, local-only Playwright harness.
+The runner builds the real Vite client, applies migrations only to a fresh local
+D1, seeds synthetic projects/tasks/sessions/money/agent cache, and serves the
+actual Worker on 127.0.0.1. Its local auth flag is generated only in ignored
+`.wrangler/e2e/.dev.vars`, with fail-closed origin and Access-configuration
+guards. The repository workflow runs tests and never deploys.
