@@ -79,6 +79,7 @@ export function TodayView() {
   const today = settings ? localDate(Date.now(), settings.planningZone) : (serverToday.data?.date ?? '')
   const selectedDate = search.date ?? today
   const isActualToday = selectedDate === today
+  const dateReady = /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)
   const requestDate = selectedDate || undefined
 
   const nativeQuery = useNativeToday(requestDate)
@@ -125,7 +126,10 @@ export function TodayView() {
         <div className="flex items-center gap-1">
           <IconButton
             label="Previous day"
-            onClick={() => setSearch({ date: addDays(selectedDate, -1) })}
+            disabled={!dateReady}
+            onClick={() => {
+              if (dateReady) setSearch({ date: addDays(selectedDate, -1) })
+            }}
           >
             <ChevronLeft aria-hidden="true" className="size-4" />
           </IconButton>
@@ -136,7 +140,10 @@ export function TodayView() {
           ) : null}
           <IconButton
             label="Next day"
-            onClick={() => setSearch({ date: addDays(selectedDate, 1) })}
+            disabled={!dateReady}
+            onClick={() => {
+              if (dateReady) setSearch({ date: addDays(selectedDate, 1) })
+            }}
           >
             <ChevronRight aria-hidden="true" className="size-4" />
           </IconButton>
@@ -192,10 +199,14 @@ export function TodayView() {
       </div>
 
       {/* Inline Quick Add */}
-      <InlineQuickAdd
-        placeholder={isActualToday ? 'Add a task for today…' : 'Add a task for ' + selectedDate + '…'}
-        plannedForDate={selectedDate}
-      />
+      {dateReady ? (
+        <InlineQuickAdd
+          placeholder={isActualToday ? 'Add a task for today…' : 'Add a task for ' + selectedDate + '…'}
+          plannedForDate={selectedDate}
+        />
+      ) : (
+        <p className="px-2.5 py-2 text-sm text-ink-soft">Loading today’s date…</p>
+      )}
 
       {/* Native Tasks List */}
       {nativeQuery.isError ? (

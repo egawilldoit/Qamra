@@ -8,6 +8,7 @@ import {
   ListChecks,
   Pin,
   Plus,
+  Repeat,
   Trash2,
   X,
 } from 'lucide-react'
@@ -20,7 +21,9 @@ import { formatShortDate } from '../lib/format'
 import { Button, Field, IconButton, Select, TextArea, TextInput } from './button'
 import { useAnnounce } from './live-region'
 import {
+  RECURRENCE_RULES,
   STATUS_LABEL,
+  recurrenceLabel,
   useNativeProjects,
   type NativeSubtask,
   type NativeTask,
@@ -282,6 +285,13 @@ export function WorkTaskRow({
               {formatShortDate(task.plannedForDate, today)}
             </span>
           ) : null}
+          {task.recurrence?.rule ? (
+            <span className="inline-flex items-center gap-1" title={recurrenceLabel(task.recurrence.rule)}>
+              <Repeat aria-hidden="true" className="size-3" />
+              <span className="sr-only">Repeats: </span>
+              {recurrenceLabel(task.recurrence.rule)}
+            </span>
+          ) : null}
         </span>
       </button>
 
@@ -291,7 +301,7 @@ export function WorkTaskRow({
             'shrink-0 transition-opacity duration-150 ' +
             (isTiming
               ? 'opacity-100'
-              : 'opacity-100 min-[760px]:opacity-0 min-[760px]:group-hover:opacity-100 min-[760px]:group-focus-within:opacity-100')
+              : 'opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100')
           }
         >
           <TaskTimerButton taskId={task.id} taskTitle={task.title} />
@@ -335,25 +345,18 @@ function LiveTaskDetail({ initial, onClose }: { initial: NativeTask; onClose: ()
     queryFn: ({ signal }) => api<NativeTask>('/api/native/tasks/' + enc(initial.id), { signal }),
   })
   const task = live.data ?? initial
-  if (live.isError && !live.data) {
-    return (
-      <>
-        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <Dialog.Title className="text-sm font-semibold text-ink">Task details</Dialog.Title>
-          <Dialog.Close asChild>
-            <IconButton label="Close task details">
-              <X aria-hidden="true" className="size-4" />
-            </IconButton>
-          </Dialog.Close>
-        </div>
-        <p role="alert" className="px-4 py-4 text-sm text-warn">
-          This task could not be loaded.{' '}
+  // Keep the form mounted when loading fails, so edits made from the list snapshot are not lost.
+  return (
+    <>
+      {live.isError ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 text-sm text-warn">
+          The latest task details could not be loaded. Your edits are kept.
           <Button variant="quiet" size="sm" onClick={() => void live.refetch()}>Try again</Button>
         </p>
-      </>
-    )
-  }
-  return <TaskDetailBody task={task} onClose={onClose} />
+      ) : null}
+      <TaskDetailBody task={task} onClose={onClose} />
+    </>
+  )
 }
 
 type TaskForm = {
@@ -367,6 +370,7 @@ type TaskForm = {
   estimate: string
   focusPin: boolean
   blockedReason: string
+  recurrence: string
 }
 
 function messageOf(error: unknown, fallback: string): string {
@@ -385,6 +389,7 @@ function formOf(task: NativeTask): TaskForm {
     estimate: task.estimateMinutes ? String(task.estimateMinutes) : '',
     focusPin: task.focusPin,
     blockedReason: task.blockedReason ?? '',
+    recurrence: task.recurrence?.rule ?? '',
   }
 }
 
@@ -397,7 +402,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
   const announce = useAnnounce()
 
   const [form, setForm] = useState<TaskForm>(() => formOf(task))
-  const { title, description, status, priority, projectId, plannedForDate, dueDate, estimate, focusPin, blockedReason } = form
+  const { title, description, status, priority, projectId, plannedForDate, dueDate, estimate, focusPin, blockedReason, recurrence } = form
   const setField = <K extends keyof TaskForm>(key: K, value: TaskForm[K]) => setForm((f) => ({ ...f, [key]: value }))
   const setTitle = (v: string) => setField('title', v)
   const setDescription = (v: string) => setField('description', v)
@@ -440,6 +445,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
     project: useId(),
     planned: useId(),
     due: useId(),
+    recurrence: useId(),
     est: useId(),
     blocked: useId(),
     sub: useId(),
@@ -494,6 +500,8 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
         estimateMinutes: parsedEst,
         focusPin,
         blockedReason: status === 'blocked' ? blockedReason.trim() || null : null,
+        // Only send the recurrence when it changed, so an unrelated save keeps its anchor and next date.
+        ...(recurrence !== (task.recurrence?.rule ?? '') ? { recurrence: recurrence ? { rule: recurrence } : null } : {}),
       },
       {
         onSuccess: () => {
@@ -570,6 +578,26 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               <TextInput id={ids.due} type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
             </Field>
           </div>
+          <Field label="Repeats" htmlFor={ids.recurrence}>
+            <Select id={ids.recurrence} value={recurrence} onChange={(e) => setField('recurrence', e.target.value)}>
+              <option value="">Does not repeat</option>
+              {RECURRENCE_RULES.map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+              {recurrence && !RECURRENCE_RULES.some((r) => r.value === recurrence) ? (
+                <option value={recurrence}>{recurrence}</option>
+              ) : null}
+            </Select>
+          </Field>
+          {recurrence ? (
+            <p className="text-xs text-ink-soft">
+              Completing this task creates the next one
+              {task.recurrence?.rule === recurrence && task.recurrence.nextOccurrenceDate && !task.recurrence.lastGeneratedAt
+                ? ', due ' + formatShortDate(task.recurrence.nextOccurrenceDate, today)
+                : ''}
+              .
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-1.5">
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(today)}>Plan today</Button>
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(tomorrow)}>Tomorrow</Button>
