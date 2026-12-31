@@ -515,6 +515,11 @@
     color: var(--color-on-error-muted);
   }
 
+  .astryx-button[data-variant="primary"] {
+    --color-overlay-hover: #0000001a;
+    --color-overlay-pressed: #00000033;
+  }
+
   .astryx-badge[data-variant="neutral"] {
     background-color: var(--color-background-gray);
     color: var(--color-text-gray);

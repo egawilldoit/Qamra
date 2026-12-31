@@ -38,4 +38,8 @@ export const qamraTheme = defineTheme({
     // The page title leads. Section titles only name what follows.
     ...TITLES,
   },
+  components: {
+    // White on blue has little contrast to spare, so a primary button darkens under the pointer in both themes.
+    button: { 'variant:primary': { '--color-overlay-hover': '#0000001a', '--color-overlay-pressed': '#00000033' } },
+  },
 })

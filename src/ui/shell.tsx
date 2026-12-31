@@ -344,7 +344,7 @@ export function Shell({ children }: { children: ReactNode }) {
               onClick={() => setCreateOpen(true)}
               aria-label={SPACE_CREATE_LABEL[space]}
               title={SPACE_CREATE_LABEL[space] + ' (N)'}
-              className="hidden h-8 items-center gap-1 rounded-control bg-accent-fill px-2.5 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 min-[760px]:inline-flex"
+              className="hidden h-8 items-center gap-1 rounded-control bg-accent-fill px-2.5 text-xs font-medium text-accent-ink transition-colors hover:bg-accent-fill-hover min-[760px]:inline-flex"
             >
               <Plus aria-hidden="true" className="size-3.5" strokeWidth={2.2} />
               <span className="hidden min-[1020px]:inline">{SPACE_CREATE_LABEL[space]}</span>

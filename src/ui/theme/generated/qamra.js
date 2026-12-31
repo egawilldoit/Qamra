@@ -417,6 +417,10 @@ export const qamraTheme = {
       "variant:destructive": {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
+      },
+      "variant:primary": {
+        "--color-overlay-hover": "#0000001a",
+        "--color-overlay-pressed": "#00000033"
       }
     },
     "badge": {
