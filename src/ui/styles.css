@@ -8,6 +8,7 @@
 
 :root {
   --content-list-width: 55rem;
+  --confirmation-list-height: 32dvh;
   --content-wide-width: 100%;
   --health-panel-width: 20.5rem;
   --health-panel-height: 32.5rem;

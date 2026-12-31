@@ -443,3 +443,10 @@ export const ega_project_map = sqliteTable(
   },
   (t) => [index('ega_project_map_project').on(t.project_id)],
 )
+
+export const project_operation_receipts = sqliteTable('project_operation_receipts', {
+  operation_id: text().primaryKey().notNull(),
+  fingerprint: text().notNull(),
+  result_json: text().notNull(),
+  created_at: integer().notNull(),
+})

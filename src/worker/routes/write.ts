@@ -19,6 +19,7 @@ import {
 } from '../push'
 import { ApiError, conflict, invalid, notFound } from '../errors'
 import { guardedBatch } from '../sync/commit'
+import { activeProjectGuard, projectGuardFailed } from '../project-guard'
 import { remapItems } from '../sync/projects'
 import { runPass } from '../sync/run'
 import {
@@ -149,7 +150,10 @@ writeRoutes.put('/project-links/:id', async (c) => {
   if (!link) throw notFound()
   if (projectId && (await findProject(db, projectId)).archived) throw invalid('That project is archived. Restore it first.')
   if (link.revision !== revision) throw conflict()
-  const [updated] = await db.batch<ProjectLinkRow>([
+  const guard=projectId?[activeProjectGuard(db,projectId)]:[]
+  let updated:D1Result<ProjectLinkRow>|undefined
+  try{const results=await db.batch<ProjectLinkRow>([
+    ...guard,
     db
       .prepare(
         `UPDATE project_links SET project_id = ?1, revision = revision + 1
@@ -158,7 +162,7 @@ writeRoutes.put('/project-links/:id', async (c) => {
       .bind(projectId, id, revision),
     remapItems(db, link.connection_id),
     bumpRevision(db),
-  ])
+  ]);updated=results[guard.length]}catch(error){if(projectGuardFailed(error))throw conflict();throw error}
   const row = updated?.results[0]
   if (!row) throw conflict()
   return c.json(linkDto(row, await all<ProjectRow>(db.prepare('SELECT * FROM projects'))))
@@ -176,9 +180,10 @@ writeRoutes.put('/items/:id/project', async (c) => {
     .bind(id)
     .first<ItemRow>()
   if (!item) throw notFound()
-  if (projectId && (await findProject(db, projectId)).archived) throw invalid('That project is archived. Restore it first.')
+  if (!inherit && projectId && (await findProject(db, projectId)).archived) throw invalid('That project is archived. Restore it first.')
   const nativeId = `${item.kind}:${item.native_key}`
-  await db.batch([
+  try{await db.batch([
+    ...(!inherit&&projectId?[activeProjectGuard(db,projectId)]:[]),
     inherit
       ? db
           .prepare(
@@ -195,7 +200,7 @@ writeRoutes.put('/items/:id/project', async (c) => {
           .bind(`l_${crypto.randomUUID()}`, item.connection_id, nativeId, projectId),
     remapItems(db, item.connection_id),
     bumpRevision(db),
-  ])
+  ])}catch(error){if(projectGuardFailed(error))throw conflict();throw error}
   return c.json({ ok: true })
 })
 

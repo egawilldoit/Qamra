@@ -4,7 +4,6 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Stack, StackItem } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
-import { Badge } from '@astryxdesign/core/Badge'
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput'
 import { useNativeProjects, useNativeProjectCreate, type NativeProject, formatTracked } from '../components/native'
 import { api } from '../lib/api'
@@ -85,9 +84,9 @@ function ProjectEditor({project,checked,onSelect,disabled}:{project:NativeProjec
       <StackItem size="fill" className="min-w-0">
         <Stack direction="horizontal" align="center" wrap="wrap" gap={1}>
           <Text weight="semibold" wordBreak="break-word">{project.name}</Text>
-          {project.isInbox?<Badge label="Protected"/>:null}
-          {project.archived?<Badge label="Archived"/>:null}
-          {likelyTest(project.name)?<Badge label="Likely test"/>:null}
+          {project.isInbox?<Text type="supporting" color="secondary">Protected</Text>:null}
+          {project.archived?<Text type="supporting" color="secondary">Archived</Text>:null}
+          {likelyTest(project.name)?<Text type="supporting" color="secondary">Likely test</Text>:null}
         </Stack>
         <Text type="supporting" color="secondary" hasTabularNumbers>{project.tasks.open} open · {project.tasks.done} done · {formatTracked(project.trackedSeconds)}</Text>
       </StackItem>
@@ -156,7 +155,7 @@ function ProjectCleanup({projects}:{projects:NativeProject[]}){
       {confirmation?<Stack gap={3} padding={3}>
         <DialogHeader title={actionLabel}/>
         <Text wordBreak="break-word">{confirmation.action==='merge'?'Move all tasks, time records and current source links into the chosen active project. The source is archived. Restoring the source will not undo the move.':confirmation.action==='archive'?'These projects will disappear from normal lists and pickers. Tasks, time and history are retained.':'These projects and their tasks will return to normal lists.'}</Text>
-        <ul className="max-h-[32dvh] overflow-y-auto divide-y divide-line">{confirmation.rows.map(p=><li key={p.id} className="py-2"><Text weight="semibold" wordBreak="break-word">{p.name}</Text><Text display="block" color="secondary" type="supporting">{p.open} open · {p.done} done · {formatTracked(p.trackedSeconds)}</Text></li>)}</ul>
+        <ul className="max-h-(--confirmation-list-height) overflow-y-auto divide-y divide-line">{confirmation.rows.map(p=><li key={p.id} className="py-2"><Text weight="semibold" wordBreak="break-word">{p.name}</Text><Text display="block" color="secondary" type="supporting">{p.open} open · {p.done} done · {formatTracked(p.trackedSeconds)}</Text></li>)}</ul>
         {confirmation.action==='merge'?<Field label="Target project" htmlFor="merge-target-project"><Select id="merge-target-project" value={targetId} onChange={e=>setTargetId(e.target.value)}><option value="">Choose an active project</option>{targets.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>:null}
         {mutation.isError?<ErrorState error={mutation.error}/>:null}
         <Stack direction="horizontal" wrap="wrap" justify="end" gap={2}>

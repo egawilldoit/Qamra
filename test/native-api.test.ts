@@ -348,6 +348,7 @@ test('bulk project archive and restore is atomic, revision-guarded and replay sa
   const bulk={action:'archive',projects:[{id:a.id,revision:a.revision},{id:b.id,revision:b.revision}]}
   const invalid=await call('POST','/api/native/projects/bulk',{...bulk,projects:[...bulk.projects,{id:'p_inbox',revision:1}]})
   assert.equal(invalid.status,400)
+  assert.equal((await call('POST','/api/native/projects/bulk',{...bulk,projects:[bulk.projects[0],bulk.projects[0]]})).status,400)
   assert.equal((await call('GET','/api/native/projects/'+a.id)).body.project.archived,false)
   assert.equal((await call('POST','/api/native/projects/bulk',{...bulk,projects:[bulk.projects[0],{id:b.id,revision:b.revision+10}]})).status,409)
   assert.equal((await call('GET','/api/native/projects/'+a.id)).body.project.archived,false)
@@ -356,7 +357,7 @@ test('bulk project archive and restore is atomic, revision-guarded and replay sa
   assert.equal(archived.status,200);assert.equal(archived.body.changed,2)
   const afterRev=Number((db.prepare('SELECT projection_revision FROM settings WHERE id=1').get() as {projection_revision:number}).projection_revision)
   assert.equal(afterRev,beforeRev+1)
-  const replay=await call('POST','/api/native/projects/bulk',bulk)
+  const replay=await call('POST','/api/native/projects/bulk',{...bulk,projects:[...bulk.projects].reverse()})
   assert.equal(replay.status,200);assert.equal(replay.body.changed,0)
   assert.equal(Number((db.prepare('SELECT projection_revision FROM settings WHERE id=1').get() as {projection_revision:number}).projection_revision),afterRev)
   assert.equal((db.prepare('SELECT revision FROM projects WHERE id=?').get(a.id) as {revision:number}).revision,a.revision+1)
@@ -365,6 +366,10 @@ test('bulk project archive and restore is atomic, revision-guarded and replay sa
   assert.ok(!(await call('GET','/api/native/today')).body.tasks.some((t:any)=>t.id===task.id))
   assert.equal((await call('GET','/api/search?q=Cleanup task')).body.groups.tasks.length,0)
   assert.equal((await call('POST','/api/native/tasks',{title:'Should not create',projectId:a.id})).status,400)
+  const renamed=await call('PATCH','/api/native/tasks/'+task.id,{title:'Edited archived task',projectId:a.id,revision:task.revision})
+  assert.equal(renamed.status,200);assert.equal(renamed.body.title,'Edited archived task')
+  const elsewhere=(await call('POST','/api/native/tasks',{title:'Elsewhere'})).body
+  assert.equal((await call('PATCH','/api/native/tasks/'+elsewhere.id,{projectId:a.id,revision:elsewhere.revision})).status,400)
   const restored=await call('POST','/api/native/projects/bulk',{action:'restore',projects:bulk.projects.map(p=>({...p,revision:p.revision+1}))})
   assert.equal(restored.status,200);assert.equal(restored.body.changed,2)
   assert.ok((await call('GET','/api/native/today')).body.tasks.some((t:any)=>t.id===task.id))
@@ -425,5 +430,21 @@ test('native project creation uses a stable retry identity',async()=>{
   const payload={name:'Retry project',idempotencyKey:'ui:12345678-1234-4321-a123-123456789abc'}
   const a=await call('POST','/api/native/projects',payload),b=await call('POST','/api/native/projects',payload)
   assert.equal(a.status,201);assert.equal(b.status,200);assert.equal(a.body.id,b.body.id)
+  const renamed=await call('PATCH','/api/native/projects/'+a.body.id,{name:'New name',status:'archived',revision:a.body.revision})
+  assert.equal(renamed.status,200)
+  const replay=await call('POST','/api/native/projects',payload)
+  assert.equal(replay.status,200);assert.equal(replay.body.name,'New name');assert.equal(replay.body.archived,true)
   assert.equal((await call('POST','/api/native/projects',{...payload,name:'Different'})).status,409)
+  assert.equal((await call('POST','/api/native/projects',{...payload,name:'New name',status:'archived'})).status,400)
+})
+
+test('bulk no-op receipt conflicts after intervening rename even when archive state stays the same',async()=>{
+  const {call}=setup()
+  const p=(await call('POST','/api/native/projects',{name:'No-op restore'})).body
+  const payload={action:'restore',projects:[{id:p.id,revision:p.revision}]}
+  assert.equal((await call('POST','/api/native/projects/bulk',payload)).body.changed,0)
+  assert.equal((await call('POST','/api/native/projects/bulk',payload)).status,200)
+  const renamed=await call('PATCH','/api/native/projects/'+p.id,{name:'Renamed',revision:p.revision})
+  assert.equal(renamed.status,200)
+  assert.equal((await call('POST','/api/native/projects/bulk',payload)).status,409)
 })

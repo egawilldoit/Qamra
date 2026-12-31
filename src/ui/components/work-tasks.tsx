@@ -551,7 +551,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
 
         <Field label="Project" htmlFor={ids.project}>
           <Select id={ids.project} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            {projectId&&!projects.some(p=>p.id===projectId)?<option value={projectId} disabled>{task.projectName??'Unavailable project'} (archived or unavailable)</option>:null}
+            {projectId&&!projects.some(p=>p.id===projectId)?<option value={projectId} disabled>{(projectId===task.projectId?task.projectName:null)??'Unavailable project'} (archived or unavailable)</option>:null}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}

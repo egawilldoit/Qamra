@@ -4,6 +4,7 @@ import { all, bumpRevision, readSettings } from '../../db/rows'
 import { addDays, localDate, startOfLocalDay } from '../../domain/time'
 import { LIVE_TASKS, TASK_VIEWS, readTaskCounts, taskViewPredicate } from '../task-views'
 import { conflict, invalid, notFound } from '../errors'
+import { projectGuard, projectGuardFailed } from '../project-guard'
 import {
   TASK_RECURRENCE_RULES,
   buildRecurrence,
@@ -355,25 +356,46 @@ async function checkArea(db: D1Database, areaId: string | null | undefined) {
   if (!area) throw invalid('That area does not exist.')
 }
 
+async function requestFingerprint(value:unknown):Promise<string>{
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))
+  return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')
+}
+
+type ProjectReceipt={fingerprint:string;result_json:string}
+const readProjectReceipt=(db:D1Database,id:string)=>db.prepare('SELECT fingerprint,result_json FROM project_operation_receipts WHERE operation_id=?').bind(id).first<ProjectReceipt>()
+
 nativeRoutes.post('/native/projects', async (c) => {
   const input = await readBody(c, projectCreate)
   const db = c.env.DB
-  await checkArea(db, input.areaId)
   const now = Date.now()
-  const id=input.idempotencyKey?'p_'+input.idempotencyKey.slice(3):newId('p')
+  const id=input.idempotencyKey?'p_'+input.idempotencyKey.slice(3).toLowerCase():newId('p')
+  const operationId=input.idempotencyKey?'create:'+input.idempotencyKey.toLowerCase():null
+  const fingerprint=await requestFingerprint([input.name,input.description??null,input.areaId??null,input.status??'active'])
+  const replay=async()=>{
+    if(!operationId)return null
+    const receipt=await readProjectReceipt(db,operationId)
+    if(!receipt)return null
+    if(receipt.fingerprint!==fingerprint)throw conflict()
+    const result=JSON.parse(receipt.result_json) as {projectId:string}
+    return (await loadProjectDetail(db,result.projectId)).project
+  }
+  const previous=await replay()
+  if(previous)return c.json(previous)
+  await checkArea(db, input.areaId)
   const [created] = await db.batch<NativeProjectRow>([
     db.prepare(
       'INSERT INTO projects (id, name, sort_order, description, area_id, status, created_at, updated_at)' +
         ' VALUES (?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects), ?3, ?4, ?5, ?6, ?6) ON CONFLICT(id) DO NOTHING RETURNING *',
     ).bind(id, input.name, input.description ?? null, input.areaId ?? null, input.status ?? 'active', now),
+    ...(operationId?[db.prepare('INSERT INTO project_operation_receipts(operation_id,fingerprint,result_json,created_at) SELECT ?,?,?,? WHERE changes()>0').bind(operationId,fingerprint,JSON.stringify({projectId:id}),now)]:[]),
     db.prepare('UPDATE settings SET projection_revision=projection_revision+1 WHERE id=1 AND changes()>0'),
   ])
-  const row=created?.results[0]
-  if(!row){
-    const existing=await db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first<NativeProjectRow>()
-    if(!input.idempotencyKey||!existing||existing.name!==input.name||existing.description!==(input.description??null)||existing.area_id!==(input.areaId??null)||existing.status!==(input.status??'active'))throw conflict()
+  if(!created?.results[0]){
+    const existing=await replay()
+    if(!existing)throw conflict()
+    return c.json(existing)
   }
-  return c.json((await loadProjectDetail(db,id)).project,row?201:200)
+  return c.json((await loadProjectDetail(db,id)).project,201)
 })
 
 nativeRoutes.patch('/native/projects/:id', async (c) => {
@@ -420,33 +442,39 @@ nativeRoutes.post('/native/projects/:id/archive', async (c) => {
 
 // ------------------------------------------------------------------ tasks
 
-/** A failed assertion rolls back every statement in the D1 batch. */
-function projectGuard(db:D1Database,condition:string,params:unknown[]){
-  return db.prepare('INSERT INTO lease_guard(id,ok) VALUES(1,(SELECT 1 WHERE '+condition+')) ON CONFLICT(id) DO UPDATE SET ok=excluded.ok').bind(...params)
-}
-const projectGuardFailed=(error:unknown)=>String(error).includes('lease_guard')
-
 nativeRoutes.post('/native/projects/bulk',async c=>{
   const {action,projects}=await readBody(c,projectBulk)
   const db=c.env.DB,archived=action==='archive'?1:0
   if(new Set(projects.map(p=>p.id)).size!==projects.length)throw invalid('Select each project only once.')
   if(projects.some(p=>p.id===INBOX_ID))throw invalid('The Inbox project cannot be archived or restored.')
-  const selection=JSON.stringify(projects)
+  const selection=JSON.stringify([...projects].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0))
+  const fingerprint=await requestFingerprint([action,selection])
+  const operationId='bulk:'+fingerprint
   const rows=await all<NativeProjectRow>(db.prepare("SELECT p.* FROM projects p JOIN json_each(?) j ON p.id=json_extract(j.value,'$.id')").bind(selection))
   if(rows.length!==projects.length)throw notFound()
   if(rows.some(p=>p.is_inbox))throw invalid('The Inbox project cannot be archived or restored.')
-  // The same revision plus desired state, or its immediate committed successor,
-  // is a safe no-op on retry. Later intervening edits are conflicts.
-  const predicate="p.id=json_extract(j.value,'$.id') AND p.is_inbox=0 AND (p.revision=json_extract(j.value,'$.revision') OR (p.revision=json_extract(j.value,'$.revision')+1 AND p.archived=?))"
+  // A receipt records the exact committed revision of each project, including
+  // already-in-state rows. A rename/restore after that operation conflicts.
+  const replay=async()=>{
+    const found=await db.prepare("SELECT r.fingerprint,(SELECT COUNT(*) FROM json_each(r.result_json) j JOIN projects p ON p.id=j.key AND p.revision=j.value AND p.archived=?) AS n FROM project_operation_receipts r WHERE r.operation_id=?").bind(archived,operationId).first<{fingerprint:string;n:number}>()
+    if(found){if(found.fingerprint===fingerprint&&Number(found.n)===projects.length)return true;throw conflict()}
+    return false
+  }
+  const response=(changed:number)=>({action,changed,ids:projects.map(p=>p.id)})
+  if(await replay())return c.json(response(0))
   const now=Date.now()
   try{
     const [,updated]=await db.batch<{id:string}>([
-      projectGuard(db,"(SELECT COUNT(*) FROM json_each(?) j JOIN projects p ON "+predicate+")=?",[selection,archived,projects.length]),
+      projectGuard(db,"NOT EXISTS(SELECT 1 FROM project_operation_receipts WHERE operation_id=?) AND (SELECT COUNT(*) FROM json_each(?) j JOIN projects p ON p.id=json_extract(j.value,'$.id') AND p.is_inbox=0 AND p.revision=json_extract(j.value,'$.revision'))=?",[operationId,selection,projects.length]),
       db.prepare("UPDATE projects SET archived=?1,status=CASE WHEN ?1=1 THEN 'archived' WHEN status='archived' THEN 'active' ELSE status END,archived_at=CASE WHEN ?1=1 THEN COALESCE(archived_at,?2) ELSE NULL END,revision=revision+1,updated_at=?2 WHERE archived<>?1 AND is_inbox=0 AND EXISTS(SELECT 1 FROM json_each(?3) j WHERE projects.id=json_extract(j.value,'$.id') AND projects.revision=json_extract(j.value,'$.revision')) RETURNING id").bind(archived,now,selection),
       db.prepare('UPDATE settings SET projection_revision=projection_revision+1 WHERE id=1 AND changes()>0'),
+      db.prepare("INSERT INTO project_operation_receipts(operation_id,fingerprint,result_json,created_at) SELECT ?,?,json_group_object(p.id,p.revision),? FROM projects p JOIN json_each(?) j ON p.id=json_extract(j.value,'$.id')").bind(operationId,fingerprint,now,selection),
     ])
-    return c.json({action,changed:updated?.results.length??0,ids:projects.map(p=>p.id)})
-  }catch(error){if(projectGuardFailed(error))throw conflict();throw error}
+    return c.json(response(updated?.results.length??0))
+  }catch(error){
+    if(projectGuardFailed(error)){if(await replay())return c.json(response(0));throw conflict()}
+    throw error
+  }
 })
 
 nativeRoutes.post('/native/projects/:id/merge',async c=>{
@@ -615,7 +643,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
   const db = c.env.DB
   const current = await db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<TaskRow>()
   if (!current) throw notFound()
-  if (input.projectId) await checkProject(db, input.projectId)
+  if (input.projectId && input.projectId!==current.project_id) await checkProject(db, input.projectId)
   const start = input.startDate !== undefined ? input.startDate : current.start_date
   const due = input.dueDate !== undefined ? input.dueDate : current.due_date
   if (start && due && due < start) throw invalid('The due date is before the start date.')
@@ -636,7 +664,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
     recurrenceJson = JSON.stringify(built)
   }
   const completing = status === 'done' && current.status !== 'done'
-  const moveGuard=input.projectId?[projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[input.projectId])]:[]
+  const moveGuard=input.projectId&&input.projectId!==current.project_id?[projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[input.projectId])]:[]
   let result:D1Result<TaskRow>[]
   try{result=await db.batch<TaskRow>([
     ...moveGuard,
