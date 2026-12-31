@@ -12,6 +12,7 @@ import { ErrorState, SkeletonRows } from './components/states'
 import { DetailPanel } from './detail-panel'
 import { parseSearch, type Search, useAppSearch } from './lib/search'
 import { Shell } from './shell'
+import { TaskUrlDrawer } from './components/work-tasks'
 import { TodayView } from './views/today'
 
 const ItemDetail = lazy(() => import('./views/item').then(module => ({ default: module.ItemDetail })))
@@ -41,6 +42,7 @@ function Root() {
           </DetailPanel>
         ) : null}
       </div>
+      <TaskUrlDrawer />
     </Shell>
   )
 }

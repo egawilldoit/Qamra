@@ -66,3 +66,39 @@ browser cases and 24 axe checks with zero serious/critical issues. Final local
 lab LCP 2352/1588 ms (desktop light/dark) and 2812/3444 ms (Android); CLS
 approximately zero; longest tasks 167/167/428/278 ms. Initial JS/CSS gzip
 316.49/69.94 kB. Android local CPU/LCP targets remain a later optimization.
+
+## Phase 2 — navigation
+
+A single labelled workspace sidebar keeps Work, Money and Agents visible,
+expands the current space, and shows a persistent Projects section. Collapsed
+mode is remembered in this browser; project pins and recents also use
+browser-local identifiers only. Archived projects are not offered. The phone
+navigation uses the same structure in an Astryx Drawer. Breadcrumbs use
+Astryx Breadcrumbs with real entity names; item routes have Back in the sticky shell header and the chat
+can use the available content width. The task drawer also shows a breadcrumb
+with its real title and originating view. Bots distinguish loading/error/empty.
+
+Native task details are now managed by the validated `task` URL parameter
+with an Astryx Drawer. Selecting a task pushes history; Back closes it;
+direct links and reloads read the task from its own API. Closing a directly
+opened link replaces its URL rather than navigating away. Keyboard sequences
+and help ignore editable targets and dialogs.
+
+Research: [TanStack search parameters](https://tanstack.com/router/latest/docs/guide/search-params)
+for URL state; [Linear search](https://linear.app/docs/search) for the /
+shortcut; [Linear favorites](https://linear.app/docs/favorites) for personal
+sidebar shortcuts; [Astryx](https://github.com/meta/astryx) CLI reference for
+Drawer, Breadcrumbs, Tooltip, Dialog and Stack. The native phone More menu
+and some older navigation row primitives remain documented migration work.
+
+Phase 2 final verification: 68 unit tests, typecheck, build, 12/12 real
+browser matrix cases, and 30 axe audits with zero serious/critical findings.
+New phase-specific screenshots capture every navigation surface in both themes;
+previous phase screenshots remain historical evidence. Bot conversation
+shows the synthetic environment's honest no-source state; no live message
+was sent. Back remains visible in the shell after chat scroll; task breadcrumb
+shows the originating view and actual title, and all three task entry points
+were tested with links/history. Local lab (desktop light/dark LCP 5188/3716 ms,
+Android 7732/4908 ms, CLS approximately zero; longest tasks 778/542/1441/1215
+ms). Initial JS/CSS gzip 370.26/69.93 kB. The local speed targets are not met;
+the final performance work remains open.

@@ -1,3 +1,4 @@
+import { useOpenTask } from '../lib/task-navigation'
 import { Link } from '@tanstack/react-router'
 import { Bot, ChevronLeft, ChevronRight, Clock, Star, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -9,11 +10,11 @@ import { Button, IconButton } from '../components/button'
 import { ItemList } from '../components/item-row'
 import { Loaded } from '../components/loader'
 import { Age } from '../components/moon-phase'
-import { useEgaSync, useNativeToday, type NativeTask } from '../components/native'
+import { useEgaSync, useNativeToday } from '../components/native'
 import { formatHoursShort } from '../components/timer'
 import { PageHeader, Section } from '../components/section'
 import { SkeletonRows } from '../components/states'
-import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow, useNativeTaskCounts } from '../components/work-tasks'
+import { InlineQuickAdd, WorkTaskRow, useNativeTaskCounts } from '../components/work-tasks'
 import { formatInstant, formatPlanDate, formatWeekdayDate, useNow } from '../lib/format'
 import { useOverview, useSettings, useToday } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
@@ -94,7 +95,7 @@ export function TodayView() {
   const moneyQuery = useMoneySummary()
   const overview = useOverview().data
 
-  const [selectedTask, setSelectedTask] = useState<NativeTask | null>(null)
+  const setSelectedTask = useOpenTask()
   const [showDone,setShowDone] = useState(false)
 
   const tasks = nativeQuery.data?.tasks ?? []
@@ -259,13 +260,7 @@ export function TodayView() {
         <Loaded query={egaQuery}>{(data) => <EgaPlan data={data} />}</Loaded>
       ) : null}
 
-      <TaskDetailDialog
-        task={selectedTask}
-        open={selectedTask !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedTask(null)
-        }}
-      />
+
     </div>
   )
 }

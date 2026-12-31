@@ -5,6 +5,7 @@ import { ItemList } from '../components/item-row'
 import { NewDot } from '../components/new-dot'
 import { Button } from '../components/button'
 import { Section } from '../components/section'
+import { SkeletonRows } from '../components/states'
 import { useBotBusy } from '../lib/bot-chat'
 import { formatElapsed, useNow } from '../lib/format'
 import { useItems, useOverview, useUnread } from '../lib/queries'
@@ -108,7 +109,7 @@ export function AgentsView() {
 
   const botsGrid = (
     <Section title="Bots" count={bots.length}>
-      {botsQuery.isError && bots.length === 0 ? (
+      {botsQuery.isPending ? <SkeletonRows rows={2}/> : botsQuery.isError && bots.length === 0 ? (
         <LoadError what="Bots" onRetry={() => void botsQuery.refetch()} />
       ) : bots.length > 0 ? (
         <div className="grid grid-cols-1 gap-2.5 min-[520px]:grid-cols-2">

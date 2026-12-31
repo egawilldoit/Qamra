@@ -113,9 +113,10 @@ const nativeKeys = {
 export const useNativeProjects = () =>
   useQuery({ queryKey: nativeKeys.projects, queryFn: ({ signal }) => api<NativeProjectsDto>('/api/native/projects', { signal }) })
 
-export const useNativeProject = (id: string) =>
+export const useNativeProject = (id: string, enabled = true) =>
   useQuery({
     queryKey: nativeKeys.project(id),
+    enabled,
     queryFn: ({ signal }) => api<NativeProjectDetailDto>('/api/native/projects/' + encodeURIComponent(id), { signal }),
   })
 
