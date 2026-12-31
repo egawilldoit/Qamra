@@ -1,7 +1,7 @@
 import { useOpenTask } from '../lib/task-navigation'
 import { CalendarDays, CircleCheck, Inbox, Layers, Moon, type LucideIcon, OctagonAlert, Search } from 'lucide-react'
 import { useState } from 'react'
-import { formatWeekdayDate } from '../lib/format'
+import { formatWeekdayDate,useNow } from '../lib/format'
 import { localDate } from '../../domain/time'
 import { Button } from '../components/button'
 import { PageHeader } from '../components/section'
@@ -72,10 +72,10 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
   const Icon = meta.icon
   const settings = useSettings().data
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
-  const today = localDate(Date.now(), zone)
+  const today = localDate(useNow(15000), zone)
   const [q, setQ] = useState('')
   const setSelectedTask = useOpenTask()
-  const query = useNativeTaskList({ view, q: q.trim() || undefined, limit: 50 })
+  const query = useNativeTaskList({ view, q: q.trim() || undefined, limit: 50,planningDate:today })
 
   const tasks = query.data?.pages.flatMap((page) => page.data) ?? []
   const total = query.data?.pages[0]?.total ?? 0

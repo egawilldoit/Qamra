@@ -183,9 +183,9 @@ export function localHourStart(date:string,hour:number,zone:string):number{
   for(let i=0;i<2;i++){
     const shown=zonedParts(instant,zone)
     const shownDate=localDate(instant,zone)
-    const delta=daysBetween(date,shownDate)*24+(shown.hour%24)-hour
+    const delta=daysBetween(date,shownDate)*1440+(shown.hour%24)*60+shown.minute-hour*60
     if(delta===0)break
-    instant-=delta*3600_000
+    instant-=delta*60_000
   }
   return instant
 }

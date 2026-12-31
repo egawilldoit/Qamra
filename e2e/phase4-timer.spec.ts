@@ -70,4 +70,27 @@ test('persistent timer and project-only time across navigation',async({page,requ
   expect(scoped.recentTasks.every((r:any)=>r.projectId==='e2e-project-1'&&!['done','blocked','canceled'].includes(r.taskStatus))).toBeTruthy()
   expect(scoped.byTask.length).toBeGreaterThan(0)
   await shot('project-time');await audit('project-time')
+  if(info.project.name==='desktop-light'){
+    // Commit a start, drop the response, then observe/stop it. A later click
+    // must use a new retry key, not replay the already-ended session.
+    await page.goto('/')
+    let lostSession=''
+    await page.route('**/api/native/timer/start',async route=>{
+      const committed=await route.fetch();expect(committed.status()).toBe(201)
+      lostSession=(await committed.json()).session.id;await route.abort()
+    })
+    await page.getByRole('main').getByRole('button',{name:'Start timer for Prepare morning plan',exact:true}).click()
+    await expect(running.getByRole('button',{name:'Stop timer for Prepare morning plan'})).toBeVisible()
+    await page.unroute('**/api/native/timer/start')
+    expect(lostSession).not.toBe('')
+    await running.getByRole('button',{name:'Stop timer for Prepare morning plan'}).click()
+    await page.getByRole('dialog',{name:'Stop timer'}).getByRole('button',{name:'Stop & save'}).click()
+    await expect(running).toHaveCount(0)
+    await page.getByRole('main').getByRole('button',{name:'Start timer for Prepare morning plan',exact:true}).click()
+    await expect(running.getByRole('button',{name:'Stop timer for Prepare morning plan'})).toBeVisible()
+    expect((await overview()).running.id).not.toBe(lostSession)
+    await running.getByRole('button',{name:'Stop timer for Prepare morning plan'}).click()
+    await page.getByRole('dialog',{name:'Stop timer'}).getByRole('button',{name:'Stop & save'}).click()
+    await expect(running).toHaveCount(0)
+  }
 })

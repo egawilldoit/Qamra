@@ -253,3 +253,17 @@ test('timer overview scopes totals, running, sessions, recents and by-task histo
   assert.equal((await call('GET','/api/native/timer?projectId=unknown')).status,404)
   assert.equal((await call('GET','/api/native/timer?projectId=%25')).status,400)
 })
+
+test('blocked, Someday and closed tasks cannot start a timer; existing running timer can still stop',async()=>{
+  const {call}=setup()
+  for(const fields of [{status:'blocked'},{status:'done'},{status:'canceled'},{someday:true}]){
+    const task=(await call('POST','/api/native/tasks',{title:'Unavailable start',...fields})).body
+    assert.equal((await call('POST','/api/native/timer/start',{taskId:task.id})).status,400)
+  }
+  const t=(await call('POST','/api/native/tasks',{title:'Becomes blocked'})).body
+  const started=await call('POST','/api/native/timer/start',{taskId:t.id,startedAt:Date.now()-1000})
+  assert.equal(started.status,201)
+  await call('PATCH','/api/native/tasks/'+t.id,{status:'blocked',blockedReason:'Waiting'})
+  assert.equal((await call('POST','/api/native/timer/stop',{sessionId:started.body.session.id,outcome:'no_change'})).status,200)
+  assert.ok(!(await call('GET','/api/native/timer')).body.recentTasks.some((r:{taskId:string})=>r.taskId===t.id))
+})

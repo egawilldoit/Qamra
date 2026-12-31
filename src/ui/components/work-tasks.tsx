@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Text } from '@astryxdesign/core/Text'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Stack } from '@astryxdesign/core/Stack'
 import { Drawer } from '@astryxdesign/core/Drawer'
 import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs'
 import { useLocation, useNavigate } from '@tanstack/react-router'
@@ -78,11 +79,12 @@ export function useNativeTaskList(params: {
   status?: NativeTaskStatus
   limit?: number
   planEligible?:boolean
+  planningDate?:string
   enabled?:boolean
 }) {
   const limit = params.limit ?? 50
   return useInfiniteQuery({
-    queryKey: ['native', 'tasks', 'list', params.view ?? null, params.q ?? '', params.projectId ?? null, params.status ?? null, limit,params.planEligible??false] as const,
+    queryKey: ['native', 'tasks', 'list', params.view ?? null, params.q ?? '', params.projectId ?? null, params.status ?? null, limit,params.planEligible??false,params.planningDate??null] as const,
     enabled:params.enabled??true,
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => {
@@ -320,7 +322,7 @@ export function WorkTaskRow({
           <TaskTimerButton taskId={task.id} taskTitle={task.title} />
         </div>
       ) : null}
-      {actions?<div className="basis-full pl-8">{actions}</div>:null}
+      {actions?<Stack className="basis-full pl-8">{actions}</Stack>:null}
       {rowErr ? (
         <p role="alert" className="basis-full pl-8 text-xs text-danger">{rowErr}</p>
       ) : null}
@@ -604,10 +606,10 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               .
             </p>
           ) : null}
-          <div className="flex flex-wrap gap-3">
+          <Stack direction="horizontal" wrap="wrap" gap={3}>
             <CheckboxInput label="Someday" value={someday} onChange={value=>setForm(f=>({...f,someday:value,...(value?{evening:false,focusPin:false}: {})}))}/>
             <CheckboxInput label="This evening" value={evening} onChange={value=>setForm(f=>({...f,evening:value,...(value?{someday:false,plannedForDate:today}: {})}))}/>
-          </div>
+          </Stack>
           <div className="flex flex-wrap gap-1.5">
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(today)}>Plan today</Button>
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(tomorrow)}>Tomorrow</Button>

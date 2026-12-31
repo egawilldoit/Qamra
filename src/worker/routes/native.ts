@@ -697,8 +697,8 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
         ' completed_at = ?22, revision = revision + 1, updated_at = ?21,' +
         ' recurrence = CASE WHEN ?25 = 1 THEN ?26 ELSE recurrence END,' +
         ' someday=COALESCE(?27,someday),evening=COALESCE(?28,evening),' +
-        ' today_pick_date=CASE WHEN ?27=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_date END,' +
-        ' today_pick_rank=CASE WHEN ?27=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_rank END' +
+        ' today_pick_date=CASE WHEN ?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_date END,' +
+        ' today_pick_rank=CASE WHEN ?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_rank END' +
         ' WHERE id = ?23 AND revision = ?24 RETURNING *',
     ).bind(
       input.title ?? null, input.projectId ?? null,
@@ -894,11 +894,13 @@ nativeRoutes.post('/native/tasks/bulk',async c=>{
   const input=await readBody(c,taskBulkInput), db=c.env.DB
   const fingerprint=await requestFingerprint(['bulk',input.date,input.changes])
   if(await operationReplay(db,input.operationId,fingerprint))return c.json({applied:false,changed:0})
+  try{
   const {today}=await planningToday(db);checkPlanDate(input.date,today);checkChanges(input.changes,today)
   const rows=await planRows(db,input.changes)
   const now=Date.now()
   const applied=await commitPlanOperation(db,input.operationId,fingerprint,now,[taskRefsGuard(db,input.changes),...changeStatements(db,input.changes,rows,today,now)])
   return c.json({applied,changed:applied?rows.length:0})
+  }catch(error){if(await operationReplay(db,input.operationId,fingerprint))return c.json({applied:false,changed:0});throw error}
 })
 
 const dayRevisionGuard=(db:D1Database,date:string,revision:number)=>projectGuard(db,
@@ -907,6 +909,7 @@ nativeRoutes.post('/native/day-plan',async c=>{
   const input=await readBody(c,dayPlanInput),db=c.env.DB
   const fingerprint=await requestFingerprint(['plan',input.date,input.revision,input.picks])
   if(await operationReplay(db,input.operationId,fingerprint))return c.json(dayPlanDto(await readDayPlan(db,input.date),input.date))
+  try{
   const {today}=await planningToday(db);checkPlanDate(input.date,today)
   const rows=await planRows(db,input.picks)
   if(rows.some(r=>r.someday))throw invalid('Move Someday tasks to Today before picking them.')
@@ -918,12 +921,14 @@ nativeRoutes.post('/native/day-plan',async c=>{
     db.prepare("INSERT INTO day_plans(local_date,planned_at,picks_json) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET planned_at=excluded.planned_at,picks_json=excluded.picks_json,revision=day_plans.revision+1").bind(today,now,JSON.stringify(ids)),
   ])
   return c.json(dayPlanDto(await readDayPlan(db,today),today))
+  }catch(error){if(await operationReplay(db,input.operationId,fingerprint))return c.json(dayPlanDto(await readDayPlan(db,input.date),input.date));throw error}
 })
 
 nativeRoutes.post('/native/day-plan/shutdown',async c=>{
   const input=await readBody(c,shutdownInput),db=c.env.DB
   const fingerprint=await requestFingerprint(['shutdown',input.date,input.revision,input.changes,input.note])
   if(await operationReplay(db,input.operationId,fingerprint))return c.json(dayPlanDto(await readDayPlan(db,input.date),input.date))
+  try{
   const {today}=await planningToday(db);checkPlanDate(input.date,today);checkChanges(input.changes,today)
   if(input.changes.some(x=>!['reschedule','anytime','someday','done'].includes(x.action)))throw invalid('Choose tomorrow, Anytime, Someday or done for every unfinished pick.')
   if(await db.prepare('SELECT id FROM task_sessions WHERE ended_at IS NULL LIMIT 1').first())throw invalid('Stop and log the running timer first.')
@@ -937,6 +942,7 @@ nativeRoutes.post('/native/day-plan/shutdown',async c=>{
     db.prepare("INSERT INTO day_plans(local_date,shutdown_at,note) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET shutdown_at=excluded.shutdown_at,note=excluded.note,revision=day_plans.revision+1").bind(today,now,input.note),
   ])
   return c.json(dayPlanDto(await readDayPlan(db,today),today))
+  }catch(error){if(await operationReplay(db,input.operationId,fingerprint))return c.json(dayPlanDto(await readDayPlan(db,input.date),input.date));throw error}
 })
 
 nativeRoutes.get('/native/today', async (c) => {

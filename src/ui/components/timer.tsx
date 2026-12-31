@@ -290,9 +290,11 @@ export function TaskTimerButton({ taskId, taskTitle,label }: { taskId: string; t
   const [stopOpen, setStopOpen] = useState(false)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const announce = useAnnounce()
+  // A committed start may be observed through refresh even if its response was lost.
+  useEffect(()=>{if(isThisRunning)setPendingKey(null)},[isThisRunning])
 
   const start = useTimerMutation((body: Record<string, unknown>) =>
-    api('/api/native/timer/start', { method: 'POST', body }),
+    api<{session:TimerSessionDto}>('/api/native/timer/start', { method: 'POST', body }),
   )
 
   if (isThisRunning && running) {
@@ -318,9 +320,10 @@ export function TaskTimerButton({ taskId, taskTitle,label }: { taskId: string; t
     start.mutate(
       { taskId, switchIfRunning: Boolean(running), idempotencyKey: key },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           setPendingKey(null)
-          announce(running ? 'Switched timer to ' + taskTitle : 'Timer started for ' + taskTitle)
+          const session=(result as {session?:TimerSessionDto})?.session
+          announce(session?.endedAt!=null?'Previous start already ended. Start again.':running ? 'Switched timer to ' + taskTitle : 'Timer started for ' + taskTitle)
         },
         // Retain the key if the response is lost; the server returns the same session on retry.
         onError: () => {},

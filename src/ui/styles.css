@@ -11,6 +11,7 @@
 :root {
   --content-list-width: 55rem;
   --confirmation-list-height: 32dvh;
+  --plan-dialog-width: 40rem;
   --content-wide-width: 100%;
   --health-panel-width: 20.5rem;
   --health-panel-height: 32.5rem;
@@ -548,6 +549,7 @@ dialog.qamra-stop-dialog {
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
 }
+dialog.qamra-plan-dialog { width: min(var(--plan-dialog-width), calc(100vw - 2rem)); }
 dialog.qamra-palette-dialog {
   position: fixed;
   inset: 0;

@@ -87,7 +87,7 @@ export function TodayView() {
   const isActualToday=selectedDate===today
   const dateReady=Boolean(selectedDate)
   const canRead=Boolean(search.date||settings||counts||(settingsQuery.isError&&countsQuery.isError))
-  const nativeQuery=useNativeToday(selectedDate,canRead)
+  const nativeQuery=useNativeToday(selectedDate,canRead,isActualToday)
   const syncQuery=useEgaSync()
   const egaSyncEnabled=syncQuery.data?.egaSyncEnabled??nativeQuery.data?.egaSyncEnabled??false
   const egaQuery=useToday(selectedDate,egaSyncEnabled&&canRead)
@@ -100,7 +100,7 @@ export function TodayView() {
   const [ritual,setRitual]=useState<'morning'|'shutdown'|null>(null)
   const data=nativeQuery.data
   const sections=data?.sections
-  useEffect(()=>setRitual(null),[selectedDate])
+  useEffect(()=>setRitual(null),[selectedDate,isActualToday])
   const clock=new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now)
   const trackedSeconds = nativeQuery.data?.trackedSeconds ?? 0
   const moneyData = moneyQuery.data

@@ -588,3 +588,35 @@ test('upcoming ordering uses future plan/start/deadline, never a past start date
   assert.equal(list.status,200)
   assert.deepEqual(list.body.data.map((t:{id:string})=>t.id),[b.id,c.id,a.id])
 })
+
+test('half-hour timezone offset transitions keep the exact 08:00 and 18:00 capacity bounds',async()=>{
+  const {localHourStart,zonedParts}=await import('../src/domain/time.ts')
+  for(const date of ['2026-04-05','2026-10-04'])for(const hour of [8,18]){
+    const parts=zonedParts(localHourStart(date,hour,'Australia/Lord_Howe'),'Australia/Lord_Howe')
+    assert.equal(parts.hour,hour);assert.equal(parts.minute,0)
+  }
+})
+
+test('overlapping exact retries acknowledge the winner for bulk, morning plan and shutdown',async()=>{
+  const {call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const a=(await call('POST','/api/native/tasks',{title:'Overlap A'})).body
+  const b=(await call('POST','/api/native/tasks',{title:'Overlap B'})).body
+  const c=(await call('POST','/api/native/tasks',{title:'Overlap C'})).body
+  const bulk={date,operationId:crypto.randomUUID(),changes:[{id:a.id,revision:a.revision,action:'today'}]}
+  const simultaneous=await Promise.all([call('POST','/api/native/tasks/bulk',bulk),call('POST','/api/native/tasks/bulk',bulk)])
+  assert.deepEqual(simultaneous.map(x=>x.status),[200,200])
+  assert.deepEqual(simultaneous.map(x=>x.body.changed).sort(),[0,1])
+  const a2=(await call('GET','/api/native/tasks/'+a.id)).body
+  const plan={date,operationId:crypto.randomUUID(),revision:0,picks:[a2,b,c].map(t=>({id:t.id,revision:t.revision}))}
+  const plans=await Promise.all([call('POST','/api/native/day-plan',plan),call('POST','/api/native/day-plan',plan)])
+  assert.deepEqual(plans.map(x=>x.status),[200,200]);assert.deepEqual(plans.map(x=>x.body.revision),[1,1])
+  const state=(await call('GET','/api/native/today')).body
+  const updated=await call('PATCH','/api/native/tasks/'+c.id,{revision:state.sections.picks.find((x:{id:string})=>x.id===c.id).revision,evening:true,plannedForDate:date})
+  assert.equal(updated.status,200);assert.equal(updated.body.todayPickDate,null);assert.equal(updated.body.todayPickRank,null)
+  const after=(await call('GET','/api/native/today')).body
+  assert.deepEqual(after.sections.evening.map((x:{id:string})=>x.id),[c.id])
+  const shutdown={date,operationId:crypto.randomUUID(),revision:1,changes:after.sections.picks.map((x:{id:string;revision:number})=>({id:x.id,revision:x.revision,action:'done'})),note:'Parallel retry'}
+  const closes=await Promise.all([call('POST','/api/native/day-plan/shutdown',shutdown),call('POST','/api/native/day-plan/shutdown',shutdown)])
+  assert.deepEqual(closes.map(x=>x.status),[200,200]);assert.deepEqual(closes.map(x=>x.body.revision),[2,2])
+})

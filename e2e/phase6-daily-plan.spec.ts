@@ -34,8 +34,8 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   const date=(n:number)=>new Date(Date.parse(today+'T12:00:00Z')+n*86400000).toISOString().slice(0,10)
   const prefix='Phase6 fixture '+info.project.name+' '
   const tasks=[]
-  for(let i=0;i<6;i++)tasks.push(await post('tasks',{title:prefix+String(i),projectId:'e2e-project-0',...(i<5?{dueDate:date(-40)}:{}),estimateMinutes:30}))
-  const f=tasks[5]
+  for(let i=0;i<7;i++)tasks.push(await post('tasks',{title:prefix+String(i),projectId:'e2e-project-0',...(i<5||i===6?{dueDate:date(-40)}:{}),estimateMinutes:30}))
+  const f=tasks[5],extra=tasks[6]
   const recur=await request.patch('/api/native/tasks/'+f.id,{headers,data:{revision:f.revision,recurrence:{rule:'daily',anchorDate:today,timezone:'Africa/Casablanca'}}})
   expect(recur.ok()).toBeTruthy()
   await page.goto('/')
@@ -74,24 +74,32 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   await page.getByRole('button',{name:'Morning plan',exact:true}).click()
   const morning=page.getByRole('dialog',{name:'Morning plan'})
   await morning.getByRole('button',{name:'Next',exact:true}).click()
-  for(const task of [tasks[0],tasks[1],f]){
+  for(const task of [tasks[0],extra,f]){
     await morning.getByRole('textbox',{name:'Find a task to pick'}).fill(task.title)
     await morning.getByRole('checkbox',{name:task.title,exact:true}).check()
   }
+  // Return to the review after choosing an overdue task, then triage it.
+  // Its task revision changes, but the pick stays valid without reselecting it.
+  await morning.getByRole('button',{name:'Back',exact:true}).click()
+  await morning.getByRole('button',{name:'Decide '+extra.title,exact:true}).click()
+  await page.getByRole('dialog',{name:/Decide · 1 task/}).getByRole('button',{name:'Do today',exact:true}).click()
+  await page.getByRole('dialog',{name:/Do today · 1 task/}).getByRole('button',{name:'Confirm Do today'}).click()
+  await expect(morning.getByRole('button',{name:'Decide '+extra.title,exact:true})).toHaveCount(0)
+  await morning.getByRole('button',{name:'Next',exact:true}).click()
   await shot('morning');await audit('morning-plan')
   await morning.getByRole('button',{name:'Next',exact:true}).click()
   await expect(morning.getByText(/Calendar-free estimate/)).toBeVisible()
   await morning.getByRole('button',{name:'Confirm plan',exact:true}).click()
   await expect(morning).toHaveCount(0)
   await expect(page.getByText('Plan saved',{exact:true})).toBeVisible()
-  expect((await get('today')).sections.picks.map((t:{id:string})=>t.id)).toEqual([tasks[0].id,tasks[1].id,f.id])
+  expect((await get('today')).sections.picks.map((t:{id:string})=>t.id)).toEqual([tasks[0].id,extra.id,f.id])
   // Confirm the plan survives a full navigation/reload, and lists stay disjoint.
   await page.reload()
   await expect(page.getByText('Plan saved',{exact:true})).toBeVisible()
   expect((await get('tasks?view=anytime&q='+encodeURIComponent(f.title))).data).toEqual([])
   await page.getByRole('button',{name:'Shutdown',exact:true}).click()
   const shutdown=page.getByRole('dialog',{name:'Shutdown review'})
-  for(const [task,label] of [[tasks[0],'Tomorrow'],[tasks[1],'Someday'],[f,'Done']] as const){
+  for(const [task,label] of [[tasks[0],'Tomorrow'],[extra,'Someday'],[f,'Done']] as const){
     await shutdown.getByRole('button',{name:label+' for '+task.title,exact:true}).click()
   }
   await shot('shutdown');await audit('shutdown')
@@ -101,7 +109,20 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   await expect(shutdown.getByRole('link',{name:/Glance at Needs me/})).toBeVisible()
   await shutdown.getByRole('button',{name:'Next',exact:true}).click()
   await shutdown.getByLabel('Shutdown note').fill('Finished synthetic picks')
-  await shutdown.getByRole('button',{name:'Finish shutdown',exact:true}).click()
+  if(info.project.name==='desktop-light'){
+    let submitted:Record<string,unknown>|undefined
+    await page.route('**/api/native/day-plan/shutdown',async route=>{
+      submitted=route.request().postDataJSON()
+      const committed=await route.fetch();expect(committed.ok()).toBeTruthy();await route.abort()
+    })
+    await shutdown.getByRole('button',{name:'Finish shutdown',exact:true}).click()
+    await expect(shutdown.getByRole('alert')).toBeVisible()
+    expect((await get('today')).plan.shutdownAt).not.toBeNull()
+    await page.unroute('**/api/native/day-plan/shutdown')
+    const retry=page.waitForRequest(r=>r.url().endsWith('/api/native/day-plan/shutdown')&&r.method()==='POST')
+    await shutdown.getByRole('button',{name:'Finish shutdown',exact:true}).click()
+    expect((await retry).postDataJSON()).toEqual(submitted)
+  }else await shutdown.getByRole('button',{name:'Finish shutdown',exact:true}).click()
   await expect(shutdown).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('button',{name:'Day shut down',exact:true})).toBeDisabled()

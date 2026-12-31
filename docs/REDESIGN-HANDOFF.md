@@ -392,3 +392,28 @@ Local LCP desktop light/dark 928/860 ms, Android 3004/2660 ms; CLS near
 zero; longest tasks 93/89/594/585 ms. Constrained Android timing remains
 above the Phase 9 gate. Initial JS/CSS gzip 392.85/69.93 kB, lazy
 DateInput 48.77 kB only requested for custom reschedule. No live writes.
+
+Phase 6 CodeRabbit review: eleven minor findings addressed. Half-hour
+timezone transitions retain exact wall-clock boundaries; Work-list dates
+are reactive and the Today query distinguishes preview from actual day.
+Moving a pick to evening clears both rank and date. Morning re-reviews
+refresh retained picks after their own triage and remove deferred picks.
+Shutdown preserves its exact submitted request across lost responses.
+Concurrent exact bulk/plan/shutdown retries recheck the durable receipt
+before rejecting a stale preflight. Timer start retry retires its key once
+the running session is observed, and unavailable tasks cannot restart
+while an existing running timer can still be stopped. Shared plan-dialog
+width token and Astryx Stack wrappers; compact accessible pick-removal
+icon avoids mobile label clipping. No production state touched.
+
+Review-fix verification: 88/88 unit tests, all 28 browser journeys and
+74 clean axe audits. The real local D1 smoke loses a timer-start HTTP
+response, stops the observed session, then starts a fresh session; the
+morning journey goes Back, triages a selected task, then confirms; the
+shutdown journey loses a committed response and retries the identical
+payload/operation ID. Local LCP desktop 1436/1680 ms, Android 3632/4160 ms;
+CLS near zero; longest tasks 207/276/606/764 ms; constrained local machine.
+Initial review-fix build JS/CSS gzip 393.18/69.96 kB, lazy DateInput 48.78 kB.
+Final small pick-removal icon polish: typecheck and four daily-plan
+browser variants passed again, 24 axe audits clean; all new ritual
+screenshots regenerated. Final JS/CSS gzip 393.19/69.96 kB.

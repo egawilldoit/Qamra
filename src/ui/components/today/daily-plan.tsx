@@ -1,5 +1,6 @@
-import { type ComponentProps,lazy,Suspense,useMemo,useState } from 'react'
+import { type ComponentProps,lazy,Suspense,useMemo,useRef,useState } from 'react'
 import { Link } from '@tanstack/react-router'
+import { X } from 'lucide-react'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Dialog,DialogHeader } from '@astryxdesign/core/Dialog'
 import { Stepper,Step } from '@astryxdesign/core/Stepper'
@@ -15,7 +16,7 @@ import { api } from '../../lib/api'
 import { useIdempotencyKey } from '../../lib/idempotency'
 import { useOpenTask } from '../../lib/task-navigation'
 import { useNow,formatDuration } from '../../lib/format'
-import { Button } from '../button'
+import { Button,IconButton } from '../button'
 import { ErrorState } from '../states'
 import { Section } from '../section'
 import { useNativeTaskList,useWorkTaskMutation,WorkTaskRow } from '../work-tasks'
@@ -65,7 +66,7 @@ export function NowCard({picks,also}:{picks:NativeTask[];also:NativeTask[]}){
   </section>
 }
 
-export function OverdueTriage({tasks,date}:{tasks:NativeTask[];date:string}){
+export function OverdueTriage({tasks,date,onApplied}:{tasks:NativeTask[];date:string;onApplied?:(changes:Change[])=>void}){
   const [selected,setSelected]=useState<string[]>([])
   const [limit,setLimit]=useState(8)
   const [confirm,setConfirm]=useState<{action:Action|null;rows:NativeTask[]}|null>(null)
@@ -125,7 +126,7 @@ export function OverdueTriage({tasks,date}:{tasks:NativeTask[];date:string}){
         </Stack>:null}
         {bulk.isError?<ErrorState error={bulk.error}/>:null}
         <Stack direction="horizontal" justify="end" gap={2} wrap="wrap"><Button variant="quiet" onClick={()=>setConfirm(null)} disabled={bulk.isPending}>Cancel</Button>
-          <Button pending={bulk.isPending} disabled={!confirm.action||confirm.action==='reschedule'&&(!newDate||newDate<=date||dateError)} onClick={()=>{if(!confirm.action)return;const action=confirm.action;bulk.mutate(confirm.rows.map(t=>({...ref(t),action,...(confirm.action==='reschedule'?{date:newDate}:{})})),{onSuccess:()=>{setSelected([]);setConfirm(null)}})}}>Confirm {confirm.action?labels[confirm.action]:'decision'}</Button>
+          <Button pending={bulk.isPending} disabled={!confirm.action||confirm.action==='reschedule'&&(!newDate||newDate<=date||dateError)} onClick={()=>{if(!confirm.action)return;const action=confirm.action;const changes=confirm.rows.map(t=>({...ref(t),action,...(action==='reschedule'?{date:newDate}:{})}));bulk.mutate(changes,{onSuccess:()=>{onApplied?.(changes);setSelected([]);setConfirm(null)}})}}>Confirm {confirm.action?labels[confirm.action]:'decision'}</Button>
         </Stack>
       </Stack>:null}
     </Dialog>
@@ -136,36 +137,49 @@ export function MorningPlan({data,close}:{data:NativeTodayDto;close:()=>void}){
   const [step,setStep]=useState(0),[query,setQuery]=useState('')
   const [expectedRevision]=useState(data.plan.revision)
   const [picks,setPicks]=useState<NativeTask[]>(data.sections.picks)
-  const candidates=useNativeTaskList({view:'all_open',planEligible:true,q:query,limit:30,enabled:step===1})
+  const candidates=useNativeTaskList({view:'all_open',planEligible:true,q:query,limit:30,enabled:step===1,planningDate:data.date})
+  const [refreshingPicks,setRefreshingPicks]=useState(false)
+  const reconcile=async(changes:Change[])=>{
+    const changed=new Map(changes.map(x=>[x.id,x.action]))
+    const affected=picks.filter(p=>changed.has(p.id))
+    if(!affected.length)return
+    setRefreshingPicks(true)
+    try{
+      const fresh=await Promise.all(affected.filter(p=>changed.get(p.id)==='today').map(async p=>{try{return await api<NativeTask>('/api/native/tasks/'+encodeURIComponent(p.id))}catch{return null}}))
+      const byId=new Map(fresh.filter((t):t is NativeTask=>!!t&&['todo','review','in_progress'].includes(t.status)&&!t.someday).map(t=>[t.id,t]))
+      setPicks(old=>old.flatMap(p=>changed.has(p.id)?(byId.has(p.id)?[byId.get(p.id)!]:[]):[p]))
+    }finally{setRefreshingPicks(false)}
+  }
   const ids=useIdempotencyKey()
   const mutation=useWorkTaskMutation((payload:{date:string;revision:number;picks:{id:string;revision:number}[]})=>api('/api/native/day-plan',{method:'POST',body:{...payload,operationId:ids.keyFor(payload).slice(3)}}))
   const rows=candidates.data?.pages.flatMap(p=>p.data)??[]
   const estimate=picks.reduce((sum,t)=>sum+(t.estimateMinutes??0),0)
   const noEstimate=picks.filter(t=>t.estimateMinutes===null).length
-  return <Dialog isOpen onOpenChange={open=>{if(!open&&!mutation.isPending)close()}} purpose="form" className="qamra-stop-dialog" width="640px">
+  return <Dialog isOpen onOpenChange={open=>{if(!open&&!mutation.isPending)close()}} purpose="form" className="qamra-stop-dialog qamra-plan-dialog">
     <Stack gap={3} className="p-4">
       <DialogHeader title="Morning plan"/>
       <Stepper activeStep={step} label="Daily planning progress"><Step step={0} label="Review"/><Step step={1} label="Pick"/><Step step={2} label="Capacity"/></Stepper>
       {step===0?<Stack gap={2}>
         <Heading level={2}>Review overdue</Heading>
         <Text color="secondary">{data.sections.overdue.length} tasks need a decision. Decide now or leave them in triage; they will not crowd your picks.</Text>
-        {data.sections.overdue.length?<OverdueTriage tasks={data.sections.overdue} date={data.date}/>:null}
+        {data.sections.overdue.length?<OverdueTriage tasks={data.sections.overdue} date={data.date} onApplied={changes=>void reconcile(changes)}/>:null}
       </Stack>:step===1?<Stack gap={2}>
         <Heading level={2}>Choose 3–5 tasks in order</Heading>
         <Text color="secondary">{picks.length} of 5 selected. First pick is your starting point.</Text>
         {picks.length?<ol className="divide-y divide-line">{picks.map((t,i)=><li key={t.id} className="flex gap-2 items-center py-1">
-          <Text hasTabularNumbers>{i+1}.</Text><div className="flex-1 min-w-0"><Text wordBreak="break-word">{t.title}</Text></div>
-          <Button size="sm" variant="quiet" aria-label={'Remove pick '+t.title} onClick={()=>setPicks(old=>old.filter(x=>x.id!==t.id))}>Remove</Button>
+          <Text hasTabularNumbers>{i+1}.</Text><StackItem size="fill" className="min-w-0"><Text wordBreak="break-word">{t.title}</Text></StackItem>
+          <IconButton label={'Remove pick '+t.title} className="shrink-0" onClick={()=>setPicks(old=>old.filter(x=>x.id!==t.id))}><X aria-hidden="true" className="size-4"/></IconButton>
         </li>)}</ol>:null}
         <AstryxTextInput label="Find a task to pick" value={query} onChange={setQuery} width="100%" />
-        <div className="max-h-(--confirmation-list-height) overflow-y-auto">
-          {rows.map(t=><div key={t.id} className="py-1"><CheckboxInput label={t.title} description={t.projectName??'Inbox'} value={picks.some(p=>p.id===t.id)} isDisabled={picks.length>=5&&!picks.some(p=>p.id===t.id)}
-            onChange={value=>setPicks(old=>value?[...old,t]:old.filter(x=>x.id!==t.id))}/></div>)}
+        <Stack className="max-h-(--confirmation-list-height) overflow-y-auto"><Stack as="ul">
+          {rows.map(t=><Stack as="li" key={t.id} paddingBlock={1}><CheckboxInput label={t.title} description={t.projectName??'Inbox'} value={picks.some(p=>p.id===t.id)} isDisabled={picks.length>=5&&!picks.some(p=>p.id===t.id)}
+            onChange={value=>setPicks(old=>value?[...old,t]:old.filter(x=>x.id!==t.id))}/></Stack>)}
+          </Stack>
           {candidates.isLoading?<Text color="secondary">Loading tasks…</Text>:null}
           {candidates.isError?<ErrorState error={candidates.error}/>:null}
           {!candidates.isLoading&&!rows.length?<Text color="secondary">No matching available tasks.</Text>:null}
           {candidates.hasNextPage?<Button size="sm" variant="quiet" disabled={candidates.isFetchingNextPage} onClick={()=>void candidates.fetchNextPage()}>Load more</Button>:null}
-        </div>
+        </Stack>
       </Stack>:<Stack gap={2}>
         <Heading level={2}>Check your capacity</Heading>
         <Text>Estimated picks: {estimate} minutes{noEstimate?' · '+noEstimate+' without an estimate':''}.</Text>
@@ -177,7 +191,7 @@ export function MorningPlan({data,close}:{data:NativeTodayDto;close:()=>void}){
       {mutation.isError?<ErrorState error={mutation.error}/>:null}
       <Stack direction="horizontal" justify="end" wrap="wrap" gap={2}>
         <Button variant="quiet" disabled={mutation.isPending} onClick={()=>step?setStep(step-1):close()}>{step?'Back':'Cancel'}</Button>
-        {step<2?<Button disabled={step===1&&picks.length<3} onClick={()=>setStep(step+1)}>Next</Button>:<Button pending={mutation.isPending} onClick={()=>mutation.mutate({date:data.date,revision:expectedRevision,picks:picks.map(ref)},{onSuccess:close})}>Confirm plan</Button>}
+        {step<2?<Button disabled={refreshingPicks||(step===1&&picks.length<3)} onClick={()=>setStep(step+1)}>Next</Button>:<Button pending={mutation.isPending} onClick={()=>mutation.mutate({date:data.date,revision:expectedRevision,picks:picks.map(ref)},{onSuccess:close})}>Confirm plan</Button>}
       </Stack>
     </Stack>
   </Dialog>
@@ -192,7 +206,13 @@ export function ShutdownPlan({data,close}:{data:NativeTodayDto;close:()=>void}){
   const mutation=useWorkTaskMutation((payload:{date:string;revision:number;changes:Change[];note:string})=>api('/api/native/day-plan/shutdown',{method:'POST',body:{...payload,operationId:ids.keyFor(payload).slice(3)}}))
   const picks=data.sections.picks
   const valid=picks.every(t=>actions[t.id])
-  return <Dialog isOpen onOpenChange={open=>{if(!open&&!mutation.isPending)close()}} purpose="form" className="qamra-stop-dialog" width="640px">
+  type ShutdownPayload={date:string;revision:number;changes:Change[];note:string}
+  const submitted=useRef<ShutdownPayload|null>(null)
+  const finish=()=>{
+    if(!submitted.current)submitted.current={date:data.date,revision:expectedRevision,note,changes:picks.map(t=>({...ref(t),action:actions[t.id]!,...(actions[t.id]==='reschedule'?{date:addDays(data.date,1)}:{})}))}
+    mutation.mutate(submitted.current,{onSuccess:close})
+  }
+  return <Dialog isOpen onOpenChange={open=>{if(!open&&!mutation.isPending)close()}} purpose="form" className="qamra-stop-dialog qamra-plan-dialog">
     <Stack gap={3} className="p-4">
       <DialogHeader title="Shutdown review"/>
       <Stepper activeStep={step} label="Shutdown progress"><Step step={0} label="Unfinished"/><Step step={1} label="Check"/><Step step={2} label="Reflect"/></Stepper>
@@ -212,13 +232,13 @@ export function ShutdownPlan({data,close}:{data:NativeTodayDto;close:()=>void}){
         <Text color="secondary">These links open their review screens; nothing is closed or sent automatically.</Text>
       </Stack>:<Stack gap={2}>
         <Heading level={2}>One-line reflection</Heading>
-        <TextArea label="Shutdown note" value={note} onChange={setNote} htmlMaxLength={500} rows={2} width="100%"/>
+        <TextArea label="Shutdown note" value={note} isReadOnly={submitted.current!==null} onChange={setNote} htmlMaxLength={500} rows={2} width="100%"/>
         <Text color="secondary">Finishing this review records the shutdown for {data.date}. Unfinished pick decisions are applied together.</Text>
       </Stack>}
       {mutation.isError?<ErrorState error={mutation.error}/>:null}
       <Stack direction="horizontal" justify="end" wrap="wrap" gap={2}>
-        <Button variant="quiet" onClick={()=>step?setStep(step-1):close()} disabled={mutation.isPending}>{step?'Back':'Cancel'}</Button>
-        {step<2?<Button disabled={(step===0&&!valid)||(step===1&&(!!running||timer.isLoading||timer.isError))} onClick={()=>setStep(step+1)}>Next</Button>:<Button pending={mutation.isPending} disabled={!valid||!!running||timer.isError||timer.isLoading} onClick={()=>mutation.mutate({date:data.date,revision:expectedRevision,note,changes:picks.map(t=>({...ref(t),action:actions[t.id]!,...(actions[t.id]==='reschedule'?{date:addDays(data.date,1)}:{})}))},{onSuccess:close})}>Finish shutdown</Button>}
+        <Button variant="quiet" onClick={()=>submitted.current?close():step?setStep(step-1):close()} disabled={mutation.isPending}>{submitted.current?'Close review':step?'Back':'Cancel'}</Button>
+        {step<2?<Button disabled={(step===0&&!valid)||(step===1&&(!!running||timer.isLoading||timer.isError))} onClick={()=>setStep(step+1)}>Next</Button>:<Button pending={mutation.isPending} disabled={!submitted.current&&(!valid||!!running||timer.isError||timer.isLoading)} onClick={finish}>Finish shutdown</Button>}
       </Stack>
     </Stack>
   </Dialog>
