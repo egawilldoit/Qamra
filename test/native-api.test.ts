@@ -524,7 +524,7 @@ test('morning plan persists ordered picks, shutdown applies decisions atomically
   const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
   const a=await make('First'),b=await make('Second'),c=await make('Third')
   const input={date,operationId:crypto.randomUUID(),revision:0,picks:[a,b,c].map(t=>({id:t.id,revision:t.revision}))}
-  assert.equal((await call('POST','/api/native/day-plan',{...input,picks:input.picks.slice(0,2)})).status,400)
+  assert.equal((await call('POST','/api/native/day-plan',{...input,picks:[]})).status,400)
   const result=await call('POST','/api/native/day-plan',input)
   assert.equal(result.status,200);assert.deepEqual(result.body.pickIds,[a.id,b.id,c.id])
   assert.ok(result.body.plannedAt)
@@ -546,6 +546,58 @@ test('morning plan persists ordered picks, shutdown applies decisions atomically
   assert.equal((await call('GET','/api/native/tasks/'+a.id)).body.status,'done')
   assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.someday,true)
   assert.equal((await call('POST','/api/native/day-plan',{...input,operationId:crypto.randomUUID()})).status,409)
+})
+
+test('one pick is a plan, and changing the plan keeps the picks already finished',async()=>{
+  const {call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
+  const a=await make('Only one'),b=await make('Added later'),c=await make('Never picked')
+  const first=await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision:0,picks:[{id:a.id,revision:a.revision}]})
+  assert.equal(first.status,200);assert.deepEqual(first.body.pickIds,[a.id])
+  const picked=(await call('GET','/api/native/tasks/'+a.id)).body
+  assert.equal((await call('PATCH','/api/native/tasks/'+a.id,{status:'done',revision:picked.revision})).status,200)
+  const second=await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision:1,picks:[{id:b.id,revision:b.revision}]})
+  assert.equal(second.status,200)
+  const {sections}=(await call('GET','/api/native/today')).body
+  assert.deepEqual(sections.picks.map((t:{id:string})=>t.id),[b.id])
+  assert.deepEqual(sections.done.map((t:{id:string;todayPickDate:string})=>[t.id,t.todayPickDate]),[[a.id,date]])
+  // An unfinished pick that is left out does leave the plan.
+  const third=await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision:2,picks:[{id:c.id,revision:c.revision}]})
+  assert.equal(third.status,200)
+  assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.todayPickDate,null)
+})
+
+test('undo restores a pick in one write, and never past five or over a newer pick',async()=>{
+  const {call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
+  const get=async(id:string)=>(await call('GET','/api/native/tasks/'+id)).body
+  const picks=async()=>(await call('GET','/api/native/today')).body.sections.picks.map((t:{title:string})=>t.title)
+  const plan=async(ids:string[])=>{
+    const refs=[];for(const id of ids)refs.push({id,revision:(await get(id)).revision})
+    const revision=(await call('GET','/api/native/today')).body.plan.revision
+    assert.equal((await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision,picks:refs})).status,200)
+  }
+  const [a,b,c,d,e,f]=await Promise.all(['A','B','C','D','E','F'].map(make))
+  await plan([a.id,b.id])
+  const before=await get(a.id)
+  assert.equal((await call('POST','/api/native/tasks/bulk',{date,operationId:crypto.randomUUID(),changes:[{id:a.id,revision:before.revision,action:'someday'}]})).status,200)
+  await plan([b.id,f.id])
+  const undo=async(task:{id:string;revision:number;todayPickDate:string;todayPickRank:number})=>call('PATCH','/api/native/tasks/'+task.id,{revision:task.revision+1,status:'todo',someday:false,evening:false,plannedForDate:date,todayPick:{date:task.todayPickDate,rank:task.todayPickRank}})
+  const restored=await undo(before)
+  assert.equal(restored.status,200);assert.equal(restored.body.todayPickDate,date)
+  assert.deepEqual((await picks()).sort(),['A','B','F'])
+  assert.equal((await undo(before)).status,409)
+  // With five open picks, a finished one that is reopened comes back as an ordinary task for today.
+  assert.equal((await call('PATCH','/api/native/tasks/'+a.id,{status:'done'})).status,200)
+  await plan([b.id,c.id,d.id,e.id,f.id])
+  const reopened=await call('PATCH','/api/native/tasks/'+a.id,{status:'todo'})
+  assert.equal(reopened.body.todayPickDate,null);assert.equal(reopened.body.plannedForDate,date)
+  assert.deepEqual(await picks(),['B','C','D','E','F'])
+  // A stale day is ignored rather than planned.
+  const other=await call('PATCH','/api/native/tasks/'+a.id,{todayPick:{date:'2020-01-01',rank:1}})
+  assert.equal(other.status,200);assert.equal(other.body.todayPickDate,null)
 })
 
 test('task creation exact retry retains identity after editing the task',async()=>{

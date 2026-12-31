@@ -4,11 +4,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const headers={Origin:'http://127.0.0.1:8787','X-Qamra-Request':'1'}
+const origin='http://127.0.0.1:'+(process.env.QAMRA_E2E_PORT||8787)
+
+const headers={Origin:origin,'X-Qamra-Request':'1'}
 // The four browser variants share one disposable DB. Remove only our synthetic
 // ritual receipt between variants; no test endpoint or production binding.
 function resetSyntheticPlan(){
-  const root=resolve('.wrangler/e2e/state/v3/d1/miniflare-D1DatabaseObject')
+  const root=resolve('.wrangler/e2e',process.env.QAMRA_E2E_PORT??'','state/v3/d1/miniflare-D1DatabaseObject')
   const file=readdirSync(root).find(x=>/^[0-9a-f]{64}\.sqlite$/.test(x))
   if(!file)throw Error('Local synthetic D1 not found')
   const db=new DatabaseSync(resolve(root,file))
@@ -40,8 +42,11 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   expect(recur.ok()).toBeTruthy()
   await page.goto('/')
   await expect(page.getByRole('region',{name:'Now',exact:true})).toBeVisible()
-  await expect(page.getByRole('heading',{name:/Overdue: decide/})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'What will you work on today?',exact:true})).toBeVisible()
+  const overdue=page.getByRole('region',{name:'Overdue',exact:true})
+  await expect(overdue.getByRole('heading',{name:'Overdue',exact:true})).toBeVisible()
   await shot('today');await audit('today-plan')
+  await overdue.getByRole('button',{name:'Show list',exact:true}).click()
   // Real bulk operation: both selected move out of triage into Also today.
   await page.getByRole('checkbox',{name:'Select '+tasks[0].title,exact:true}).check()
   await page.getByRole('checkbox',{name:'Select '+tasks[1].title,exact:true}).check()
@@ -49,13 +54,19 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   await page.getByRole('button',{name:'Do today selected',exact:true}).click()
   await page.getByRole('dialog').getByRole('button',{name:'Confirm Do today'}).click()
   await expect(page.getByRole('checkbox',{name:'Select '+tasks[0].title,exact:true})).toHaveCount(0)
-  const decide=async(i:number,action:string,label:string)=>{
-    await page.getByRole('button',{name:'Decide '+tasks[i].title,exact:true}).click()
-    await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click()
-    await page.getByRole('dialog').getByRole('button',{name:'Confirm '+label,exact:true}).click()
-    await expect(page.getByLabel('Decide '+tasks[i].title,{exact:true})).toHaveCount(0)
+  // Single decisions live in the row menu: no confirmation, but an Undo.
+  const menu=async(i:number,label:string)=>{
+    await overdue.getByRole('button',{name:'Actions for '+tasks[i].title,exact:true}).click()
+    // A menu under a mouse, a bottom sheet of buttons under a finger.
+    const sheet=page.getByRole('dialog',{name:'Actions for '+tasks[i].title})
+    await page.getByRole('menuitem',{name:label,exact:true}).or(sheet.getByRole('button',{name:label,exact:true})).click()
+    await expect(overdue.getByRole('checkbox',{name:'Select '+tasks[i].title,exact:true})).toHaveCount(0)
   }
-  await decide(2,'reschedule','Reschedule');await decide(3,'someday','Someday');await decide(4,'drop','Drop')
+  await menu(2,'Tomorrow')
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(overdue.getByRole('checkbox',{name:'Select '+tasks[2].title,exact:true})).toBeVisible()
+  expect((await get('tasks/'+tasks[2].id)).plannedForDate).toBeNull()
+  await menu(2,'Tomorrow');await menu(3,'Someday');await menu(4,'Drop')
   expect((await get('tasks/'+tasks[2].id)).plannedForDate).toBe(date(1))
   expect((await get('tasks/'+tasks[2].id)).dueDate).toBe(date(-40))
   expect((await get('tasks/'+tasks[4].id)).status).toBe('canceled')
@@ -71,33 +82,38 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   await expect(page.getByRole('button',{name:new RegExp('^'+f.title)})).toBeVisible()
   await shot('anytime');await audit('anytime')
   await page.goto('/')
-  await page.getByRole('button',{name:'Morning plan',exact:true}).click()
-  const morning=page.getByRole('dialog',{name:'Morning plan'})
-  await morning.getByRole('button',{name:'Next',exact:true}).click()
-  for(const task of [tasks[0],extra,f]){
-    await morning.getByRole('textbox',{name:'Find a task to pick'}).fill(task.title)
-    await morning.getByRole('checkbox',{name:task.title,exact:true}).check()
+  // Plan in place: search, pick in order, reorder, save.
+  const now=page.getByRole('region',{name:'Now',exact:true})
+  for(const task of [extra,tasks[0],f]){
+    await now.getByRole('searchbox',{name:'Find a task to pick'}).fill(task.title)
+    await now.getByRole('button',{name:new RegExp('^Pick '+task.title)}).click()
+    await expect(now.getByRole('button',{name:'Remove '+task.title,exact:true})).toBeVisible()
   }
-  // Return to the review after choosing an overdue task, then triage it.
-  // Its task revision changes, but the pick stays valid without reselecting it.
-  await morning.getByRole('button',{name:'Back',exact:true}).click()
-  await morning.getByRole('button',{name:'Decide '+extra.title,exact:true}).click()
-  await page.getByRole('dialog',{name:/Decide · 1 task/}).getByRole('button',{name:'Do today',exact:true}).click()
-  await page.getByRole('dialog',{name:/Do today · 1 task/}).getByRole('button',{name:'Confirm Do today'}).click()
-  await expect(morning.getByRole('button',{name:'Decide '+extra.title,exact:true})).toHaveCount(0)
-  await morning.getByRole('button',{name:'Next',exact:true}).click()
-  await shot('morning');await audit('morning-plan')
-  await morning.getByRole('button',{name:'Next',exact:true}).click()
-  await expect(morning.getByText(/Calendar-free estimate/)).toBeVisible()
-  await morning.getByRole('button',{name:'Confirm plan',exact:true}).click()
-  await expect(morning).toHaveCount(0)
-  await expect(page.getByText('Plan saved',{exact:true})).toBeVisible()
+  await now.getByRole('button',{name:'Move '+tasks[0].title+' up',exact:true}).click()
+  await shot('planning');await audit('planning')
+  await now.getByRole('button',{name:'Save plan',exact:true}).click()
+  await expect(now.getByText('Next up',{exact:true})).toBeVisible()
+  await expect(now.getByRole('heading',{name:tasks[0].title,exact:true})).toBeVisible()
+  await expect(now.getByText('0 of 3 done',{exact:true})).toBeVisible()
   expect((await get('today')).sections.picks.map((t:{id:string})=>t.id)).toEqual([tasks[0].id,extra.id,f.id])
   // Confirm the plan survives a full navigation/reload, and lists stay disjoint.
   await page.reload()
-  await expect(page.getByText('Plan saved',{exact:true})).toBeVisible()
+  await expect(now.getByText('Next up',{exact:true})).toBeVisible()
+  await expect(page.getByRole('list',{name:'Picks in order'}).getByRole('listitem')).toHaveCount(2)
+  await shot('planned');await audit('planned')
   expect((await get('tasks?view=anytime&q='+encodeURIComponent(f.title))).data).toEqual([])
-  await page.getByRole('button',{name:'Shutdown',exact:true}).click()
+  // Rows stay live while the plan is being changed. The draft follows them, and Undo restores the same order.
+  await now.getByRole('button',{name:'Change plan',exact:true}).click()
+  const inDraft=now.getByRole('button',{name:'Remove '+extra.title,exact:true})
+  await expect(inDraft).toBeVisible()
+  await page.getByRole('list',{name:'Picks in order'}).getByRole('button',{name:'Actions for '+extra.title,exact:true}).click()
+  await page.getByRole('menuitem',{name:'Take out of the plan',exact:true}).or(page.getByRole('dialog',{name:'Actions for '+extra.title}).getByRole('button',{name:'Take out of the plan',exact:true})).click()
+  await expect(inDraft).toHaveCount(0)
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(inDraft).toBeVisible()
+  expect((await get('today')).sections.picks.map((t:{id:string})=>t.id)).toEqual([tasks[0].id,extra.id,f.id])
+  await now.getByRole('button',{name:'Cancel',exact:true}).click()
+  await page.getByRole('button',{name:'Shut down the day',exact:true}).click()
   const shutdown=page.getByRole('dialog',{name:'Shutdown review'})
   for(const [task,label] of [[tasks[0],'Tomorrow'],[extra,'Someday'],[f,'Done']] as const){
     await shutdown.getByRole('button',{name:label+' for '+task.title,exact:true}).click()
@@ -125,7 +141,9 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   }else await shutdown.getByRole('button',{name:'Finish shutdown',exact:true}).click()
   await expect(shutdown).toHaveCount(0)
   await page.reload()
-  await expect(page.getByRole('button',{name:'Day shut down',exact:true})).toBeDisabled()
+  await expect(now.getByRole('heading',{name:'The day is closed',exact:true})).toBeVisible()
+  await expect(now.getByText('Finished synthetic picks',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Shut down the day',exact:true})).toHaveCount(0)
   const done=await get('today')
   expect(done.plan.note).toBe('Finished synthetic picks')
   expect(done.plan.shutdownAt).not.toBeNull()

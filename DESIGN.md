@@ -1,9 +1,15 @@
 # Design
 
-**World.** Qamra (قمرة) is a cabin with one small opening to the sky. The interface is a quiet, organized workspace split into three clear spaces — **Work**, **Money**, and **Agents** — linked by a deep obsidian-teal icon rail on the far left.
+**World.** Qamra (قمرة) is a cabin with one small opening to the sky. The interface is a quiet, organized workspace split into three clear spaces — **Work**, **Money**, and **Agents** — switched from the top of the sidebar.
 
 **Three spaces.**
-- **Work** takes inspiration from Things 3 and Roost: calm single-line task rows (round checkbox, title, subtle project & schedule metadata, and a timer action that appears on hover/focus and stays reachable on touch), a focused **Today** home screen with a compact daily summary strip (hours tracked, money left today, agents needing you), inline quick-add, smart lists (Inbox, Today, Upcoming, Anytime, Blocked, Done), searchable active projects, and Work analytics.
+- **Work** answers one question on opening: *what do I do now?* It borrows from Things 3 (Today holds only what you will work on) and Sunsama (choosing the day is a short, guided act).
+  - **The window** is the one strong surface on Today, dark in both themes. It shows the running task with its clock, or the next pick, or the question "What will you work on today?" with ranked suggestions and the reason for each. Everything else on the page stays quiet.
+  - **Rows are one line**: circle, title, a few facts, start, and a single "…" menu for the rest. The menu is a bottom sheet on a phone. No row carries a strip of buttons.
+  - **Reversible actions do not ask first.** They happen and offer Undo. Only bulk changes and shutdown ask for confirmation.
+  - **Each task appears once.** The panel, the picks, Also today, This evening and Overdue never repeat a task. Old unfinished work and finished work wait in folded sections.
+  - **The day rail** holds the facts around the work: time tracked, money left, agents, what is coming up, and the way to shut down the day.
+  - Longer lists are grouped by project. The sidebar shows only projects with open work; the rest are one search away.
 - **Agents** takes inspiration from Bench: a compact bots grid at the top of the sidebar using each bot's face, followed by collapsible Needs me, Pinned, and Working lists with live elapsed times.
 - **Money** keeps Overview, Spending, Bills, Budget, Close month, and Money analytics one click apart in its own sidebar.
 

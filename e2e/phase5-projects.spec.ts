@@ -1,6 +1,8 @@
 import {expect,test} from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
+const origin='http://127.0.0.1:'+(process.env.QAMRA_E2E_PORT||8787)
+
 test.afterEach(async({request})=>{
   const projects=[]
   for(const id of ['e2e-project-78','e2e-project-79']){
@@ -9,14 +11,14 @@ test.afterEach(async({request})=>{
     if(p.archived)projects.push({id,revision:p.revision})
   }
   if(projects.length){
-    const r=await request.post('/api/native/projects/bulk',{headers:{Origin:'http://127.0.0.1:8787','X-Qamra-Request':'1'},data:{action:'restore',projects}})
+    const r=await request.post('/api/native/projects/bulk',{headers:{Origin:origin,'X-Qamra-Request':'1'},data:{action:'restore',projects}})
     expect(r.ok()).toBeTruthy()
   }
 })
 test('project cleanup previews, archives, restores and merges without losing tasks',async({page,request},info)=>{
   test.setTimeout(150_000)
   const phone=info.project.name.startsWith('android')
-  const headers={Origin:'http://127.0.0.1:8787','X-Qamra-Request':'1'}
+  const headers={Origin:origin,'X-Qamra-Request':'1'}
   const shot=(name:string)=>page.screenshot({path:'e2e/__screenshots__/'+info.project.name+'/phase5-'+name+'.png',animations:'disabled'})
   const audit=async(name:string)=>{
     const severe=(await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.filter(v=>v.impact==='serious'||v.impact==='critical')
@@ -27,8 +29,9 @@ test('project cleanup previews, archives, restores and merges without losing tas
   const get=async(path:string)=>{const r=await request.get('/api/native/'+path);expect(r.ok()).toBeTruthy();return r.json()}
   const name='Phase5 cleanup task '+info.project.name
   const task=await post('tasks',{title:name,projectId:'e2e-project-78',focusPin:true})
-  await page.goto('/')
-  await expect(page.getByRole('button',{name:new RegExp('^'+name)})).toBeVisible()
+  // Today folds its list while it asks for a plan.
+  const onToday=async()=>{await page.goto('/');await page.getByRole('button',{name:/^On today’s list/}).click();return page.getByRole('main').getByRole('button',{name:new RegExp('^'+name)})}
+  await expect(await onToday()).toBeVisible()
   await page.goto('/settings/projects')
   await page.getByRole('checkbox',{name:'Only likely test projects'}).check()
   const qa=page.getByRole('checkbox',{name:'Select QA-project alpha',exact:true})
@@ -48,12 +51,13 @@ test('project cleanup previews, archives, restores and merges without losing tas
   expect((await get('projects/e2e-project-79')).project.archived).toBeTruthy()
   expect((await (await request.get('/api/revision')).json()).revision).toBeGreaterThan(revisionBefore)
   expect((await get('tasks/'+task.id)).projectId).toBe('e2e-project-78')
-  await page.goto('/')
+  const hidden=await onToday()
   await expect(page.getByRole('button',{name:/^Prepare morning plan/}).first()).toBeVisible()
-  await expect(page.getByRole('button',{name:new RegExp('^'+name)})).toHaveCount(0)
+  await expect(hidden).toHaveCount(0)
   if(phone)await page.getByRole('button',{name:/open Work navigation/}).click()
   const nav=page.getByRole('navigation',{name:'Workspace navigation'})
-  await expect(nav.getByRole('link',{name:/^Projects \(\d+\)/})).toBeVisible()
+  await expect(nav.getByRole('link',{name:/^All projects \(\d+\)/})).toBeVisible()
+  await nav.getByRole('button',{name:'Find a project'}).click()
   await nav.getByRole('searchbox',{name:'Filter projects'}).fill('QA-project alpha')
   await expect(nav.getByRole('link',{name:/QA-project alpha/})).toHaveCount(0)
   await shot('sidebar')
@@ -78,8 +82,7 @@ test('project cleanup previews, archives, restores and merges without losing tas
   await expect(restore).toHaveCount(0)
   expect((await get('projects/e2e-project-78')).project.archived).toBeFalsy()
   expect((await get('projects/e2e-project-79')).project.archived).toBeFalsy()
-  await page.goto('/')
-  await expect(page.getByRole('button',{name:new RegExp('^'+name)})).toBeVisible()
+  await expect(await onToday()).toBeVisible()
 
   if(info.project.name==='desktop-light'){
     // A real local D1 commit whose HTTP response is lost must not create a
@@ -104,6 +107,8 @@ test('project cleanup previews, archives, restores and merges without losing tas
     await expect(field).toHaveCount(0)
     const rows=(await get('projects?includeArchived=1')).data.filter((p:{name:string})=>p.name===retryName)
     expect(rows.map((p:{id:string})=>p.id)).toEqual([lostId])
+    // It has no open work yet, so the app opens it instead of leaving it out of the list.
+    await expect(page).toHaveURL(new RegExp('/projects/'+lostId+'$'))
   }
   const source=await post('projects',{name:'Phase5 merge source '+info.project.name})
   const target=await post('projects',{name:'Phase5 merge target '+info.project.name})

@@ -3,10 +3,12 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 
-const root = resolve('.wrangler/e2e')
+// QAMRA_E2E_PORT moves the run off a busy 8787 and gives it its own database, so two runs can share a machine.
+// Both serve dist/client. Build once first and set QAMRA_E2E_SKIP_BUILD=1, or one build empties the other's files.
+const port = Number(process.env.QAMRA_E2E_PORT || 8787)
+const root = resolve('.wrangler/e2e', process.env.QAMRA_E2E_PORT ?? '')
 const state = resolve(root, 'state')
 const config = resolve(root, 'wrangler.json')
-const port = 8787
 const origin = 'http://127.0.0.1:' + port
 const bin = resolve('node_modules/.bin/wrangler')
 const env = { ...process.env, WRANGLER_SEND_METRICS:'false', XDG_CONFIG_HOME:resolve(root,'config'), XDG_CACHE_HOME:resolve(root,'cache') }
@@ -26,7 +28,7 @@ function run(cmd,args) {
   const result = spawnSync(cmd,args,{stdio:'inherit',env})
   if (result.status!==0) process.exit(result.status??1)
 }
-run('pnpm',['build'])
+if (!process.env.QAMRA_E2E_SKIP_BUILD) run('pnpm',['build'])
 run(bin,['d1','migrations','apply','qamra-e2e','--local','--config',config,'--persist-to',state])
 run(process.execPath,['scripts/seed-e2e.mjs',resolve(root,'seed.sql')])
 run(bin,['d1','execute','qamra-e2e','--local','--config',config,'--persist-to',state,'--file',resolve(root,'seed.sql'),'-y'])

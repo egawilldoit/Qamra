@@ -162,6 +162,8 @@ const taskUpdate = taskCreate.omit({idempotencyKey:true}).partial().extend({
   startDate: dateOrNull.optional(),
   archived: z.boolean().optional(),
   revision: revision.optional(),
+  // Undo: put the task back among today's picks, in the same write as its other fields.
+  todayPick: z.strictObject({ date: planDate, rank: z.number().int().min(1).max(5) }).optional(),
   // null removes the recurrence; { rule } sets or changes it.
   recurrence: z
     .union([
@@ -681,6 +683,11 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
     recurrenceJson = JSON.stringify(built)
   }
   const completing = status === 'done' && current.status !== 'done'
+  const restorePick = input.todayPick && input.todayPick.date === (await planningToday(db)).today ? input.todayPick : null
+  // A plan holds five open picks. A finished pick that comes back only keeps its place while there is room.
+  const room = (date: string) => "(SELECT COUNT(*) FROM tasks o WHERE o.today_pick_date=" + date + " AND o.status NOT IN ('done','canceled') AND o.id<>tasks.id)<5"
+  const restoring = "?29 IS NOT NULL AND ?5 NOT IN ('done','canceled') AND " + room('?29') + ' AND NOT EXISTS(SELECT 1 FROM day_plans WHERE local_date=?29 AND shutdown_at IS NOT NULL)'
+  const leaving = "?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) OR (status IN ('done','canceled') AND ?5 NOT IN ('done','canceled') AND NOT " + room('tasks.today_pick_date') + ')'
   const moveGuard=input.projectId&&input.projectId!==current.project_id?[projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[input.projectId])]:[]
   let result:D1Result<TaskRow>[]
   try{result=await db.batch<TaskRow>([
@@ -697,8 +704,8 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
         ' completed_at = ?22, revision = revision + 1, updated_at = ?21,' +
         ' recurrence = CASE WHEN ?25 = 1 THEN ?26 ELSE recurrence END,' +
         ' someday=COALESCE(?27,someday),evening=COALESCE(?28,evening),' +
-        ' today_pick_date=CASE WHEN ?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_date END,' +
-        ' today_pick_rank=CASE WHEN ?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_rank END' +
+        ' today_pick_date=CASE WHEN ' + restoring + ' THEN ?29 WHEN ' + leaving + ' THEN NULL ELSE today_pick_date END,' +
+        ' today_pick_rank=CASE WHEN ' + restoring + ' THEN ?30 WHEN ' + leaving + ' THEN NULL ELSE today_pick_rank END' +
         ' WHERE id = ?23 AND revision = ?24 RETURNING *',
     ).bind(
       input.title ?? null, input.projectId ?? null,
@@ -714,6 +721,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
       input.archived === undefined ? -1 : Number(input.archived), now,
       completedAt, id, input.revision ?? current.revision,
       input.recurrence !== undefined ? 1 : 0, recurrenceJson,input.someday===undefined?null:Number(input.someday),input.evening===undefined?null:Number(input.evening),
+      restorePick?.date ?? null, restorePick?.rank ?? null,
     ),
     // Same batch as the completion: the next occurrence is created only if this update applied.
     ...(completing ? recurrenceStatements(db, id, recurrenceJson, now, newId('t')) : []),
@@ -826,7 +834,7 @@ const planAction=z.enum(['today','reschedule','someday','drop','anytime','done',
 const planChange=taskRevisionRef.extend({action:planAction,date:planDate.optional()})
 const operationKey=z.string().uuid()
 const taskBulkInput=z.strictObject({date:planDate,operationId:operationKey,changes:z.array(planChange).min(1).max(50)})
-const dayPlanInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),picks:z.array(taskRevisionRef).min(3).max(5)})
+const dayPlanInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),picks:z.array(taskRevisionRef).min(1).max(5)})
 const shutdownInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),changes:z.array(planChange).max(5),note:z.string().trim().max(500)})
 type PlanChange=z.infer<typeof planChange>
 type DayPlanRow={local_date:string;planned_at:number|null;shutdown_at:number|null;note:string|null;picks_json:string;revision:number}
@@ -916,7 +924,8 @@ nativeRoutes.post('/native/day-plan',async c=>{
   const now=Date.now(), ids=input.picks.map(p=>p.id)
   await commitPlanOperation(db,input.operationId,fingerprint,now,[
     dayRevisionGuard(db,today,input.revision),taskRefsGuard(db,input.picks,'t.someday=0'),
-    db.prepare("UPDATE tasks SET today_pick_date=NULL,today_pick_rank=NULL,revision=revision+1,updated_at=? WHERE today_pick_date=? AND id NOT IN (SELECT value FROM json_each(?))").bind(now,today,JSON.stringify(ids)),
+    // Finished picks keep their place, so the day still shows what the plan achieved.
+    db.prepare("UPDATE tasks SET today_pick_date=NULL,today_pick_rank=NULL,revision=revision+1,updated_at=? WHERE today_pick_date=? AND status<>'done' AND id NOT IN (SELECT value FROM json_each(?))").bind(now,today,JSON.stringify(ids)),
     db.prepare("UPDATE tasks SET today_pick_date=?1,today_pick_rank=(SELECT CAST(key AS INTEGER)+1 FROM json_each(?2) WHERE value=tasks.id),planned_for_date=?1,evening=0,someday=0,revision=revision+1,updated_at=?3 WHERE id IN (SELECT value FROM json_each(?2))").bind(today,JSON.stringify(ids),now),
     db.prepare("INSERT INTO day_plans(local_date,planned_at,picks_json) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET planned_at=excluded.planned_at,picks_json=excluded.picks_json,revision=day_plans.revision+1").bind(today,now,JSON.stringify(ids)),
   ])

@@ -1,18 +1,10 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Calendar,
-  Check,
-  CircleAlert,
-  Minus,
-  Flag,
-  ListChecks,
   Pin,
   Plus,
-  Repeat,
   Trash2,
   X,
 } from 'lucide-react'
-import { Text } from '@astryxdesign/core/Text'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Stack } from '@astryxdesign/core/Stack'
 import { Drawer } from '@astryxdesign/core/Drawer'
@@ -23,7 +15,7 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { ErrorState, SkeletonRows } from './states'
 import { useCloseTask } from '../lib/task-navigation'
 import { useAppSearch } from '../lib/search'
-import { type ReactNode, type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
 import { useIdempotencyKey } from '../lib/idempotency'
@@ -34,7 +26,6 @@ import { useAnnounce } from './live-region'
 import {
   RECURRENCE_RULES,
   STATUS_LABEL,
-  recurrenceLabel,
   useNativeProjects,
   useNativeProject,
   type NativeSubtask,
@@ -119,7 +110,7 @@ export function useWorkTaskMutation<TInput>(fn: (input: TInput) => Promise<unkno
 const enc = encodeURIComponent
 
 export function InlineQuickAdd({
-  placeholder = 'Add a task…',
+  placeholder = 'Add a task',
   projectId,
   plannedForDate,
 }: {
@@ -160,7 +151,7 @@ export function InlineQuickAdd({
 
   return (
     <form onSubmit={submit} className="space-y-1">
-      <div className="group flex items-center gap-2.5 rounded-panel border border-line bg-surface/80 px-3 py-1.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface">
+      <div className="group flex items-center gap-2.5 rounded-control border border-line px-2.5 transition-colors duration-150 hover:border-line-strong focus-within:border-accent focus-within:bg-surface">
         <Plus aria-hidden="true" className="size-4 shrink-0 text-ink-soft transition-colors group-focus-within:text-accent" strokeWidth={2} />
         <input
           ref={inputRef}
@@ -170,7 +161,7 @@ export function InlineQuickAdd({
           placeholder={placeholder}
           aria-label={placeholder}
           disabled={create.isPending}
-          className="min-h-9 min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-soft/75 focus:outline-none"
+          className="min-h-10 min-w-0 flex-1 bg-transparent text-base text-ink placeholder:text-ink-soft focus:outline-none"
         />
         {title.trim() ? (
           <Button type="submit" size="sm" disabled={create.isPending}>
@@ -180,153 +171,6 @@ export function InlineQuickAdd({
       </div>
       {err ? <p role="alert" className="text-xs text-danger">{err}</p> : null}
     </form>
-  )
-}
-
-export function WorkTaskRow({
-  task,
-  today,
-  showProject = true,
-  onSelect,actions,
-}: {
-  task: NativeTask
-  today: string
-  showProject?: boolean
-  onSelect: (task: NativeTask) => void
-  actions?:ReactNode
-}) {
-  const announce = useAnnounce()
-  const update = useWorkTaskMutation((body: Record<string, unknown>) =>
-    api('/api/native/tasks/' + enc(task.id), { method: 'PATCH', body: { ...body, revision: task.revision } }),
-  )
-
-  const done = task.status === 'done'
-  const blocked = task.status === 'blocked'
-  const inProgress = task.status === 'in_progress'
-  const overdue = !done && task.dueDate !== null && task.dueDate < today
-  const dueToday = !done && task.dueDate === today
-  const subtasks = task.subtasks ?? []
-  const subtasksDone = subtasks.filter((s) => s.completed).length
-
-  const [rowErr, setRowErr] = useState<string | null>(null)
-
-  const toggleDone = () => {
-    const next: NativeTaskStatus = done ? 'todo' : 'done'
-    setRowErr(null)
-    update.mutate(
-      { status: next },
-      {
-        onSuccess: () => announce(done ? 'Task reopened' : 'Task completed'),
-        onError: (error) => setRowErr(messageOf(error, done ? 'The task was not reopened.' : 'The task was not completed.')),
-      },
-    )
-  }
-
-  return (
-    <li className="group flex flex-wrap items-start gap-3 rounded-control px-2.5 py-2 transition-colors duration-150 hover:bg-surface/90 focus-within:bg-surface/90 min-[760px]:items-center">
-      <button
-        type="button"
-        onClick={toggleDone}
-        disabled={update.isPending}
-        aria-label={done ? 'Mark ' + task.title + ' not done' : 'Complete ' + task.title}
-        aria-pressed={done}
-        className={
-          'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border transition-all duration-150 active:scale-90 min-[760px]:mt-0 ' +
-          (done
-            ? 'border-ok bg-ok text-accent-ink'
-            : blocked
-              ? 'border-danger/80 text-danger hover:bg-danger-soft'
-              : inProgress
-                ? 'border-accent bg-accent-soft/60 text-accent hover:bg-accent-soft'
-                : 'border-line-strong text-transparent hover:border-accent hover:text-accent/50')
-        }
-      >
-        {done ? (
-          <Check aria-hidden="true" className="size-3" strokeWidth={2.5} />
-        ) : blocked ? (
-          <Minus aria-hidden="true" className="size-3" strokeWidth={2.5} />
-        ) : inProgress ? (
-          <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
-        ) : (
-          <Check aria-hidden="true" className="size-3 opacity-0 group-hover:opacity-40" strokeWidth={2.5} />
-        )}
-      </button>
-
-      <button
-        type="button"
-        onClick={() => onSelect(task)}
-        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left focus-visible:rounded-chip"
-      >
-        <span
-          className={
-            'w-full text-[14.5px] leading-snug break-words line-clamp-2 min-[760px]:truncate ' +
-            (done ? 'text-ink-soft line-through' : 'font-medium text-ink')
-          }
-        >
-          {task.title}
-        </span>
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-sm text-ink-muted">
-          {showProject && task.projectName ? (
-            <span className="truncate max-w-[14rem]">{task.projectName}</span>
-          ) : null}
-          {blocked ? (
-            <span className="inline-flex items-center gap-1 font-medium text-danger">
-              <CircleAlert aria-hidden="true" className="size-3" />
-              Blocked
-            </span>
-          ) : null}
-          {inProgress ? (
-            <span className="font-medium text-accent">In progress</span>
-          ) : null}
-          {task.priority === 'urgent' || task.priority === 'high' ? (
-            <span className={task.priority === 'urgent' ? 'font-medium text-danger' : 'font-medium text-warn'}>
-              {task.priority === 'urgent' ? 'Urgent' : 'High'}
-            </span>
-          ) : null}
-          {subtasks.length > 0 ? (
-            <span className="inline-flex items-center gap-1 tabular-nums">
-              <ListChecks aria-hidden="true" className="size-3" />
-              {subtasksDone}/{subtasks.length}
-            </span>
-          ) : null}
-          {task.dueDate ? (
-            <span
-              className={
-                'inline-flex items-center gap-1 tabular-nums ' +
-                (overdue ? 'font-medium text-danger' : dueToday ? 'font-medium text-warn' : '')
-              }
-            >
-              <Flag aria-hidden="true" className="size-3" />
-              {dueToday ? 'today' : formatShortDate(task.dueDate, today)}
-            </span>
-          ) : task.plannedForDate && task.plannedForDate > today ? (
-            <span className="inline-flex items-center gap-1 tabular-nums">
-              <Calendar aria-hidden="true" className="size-3" />
-              {formatShortDate(task.plannedForDate, today)}
-            </span>
-          ) : null}
-          {task.recurrence?.rule ? (
-            <span className="inline-flex items-center gap-1" title={recurrenceLabel(task.recurrence.rule)}>
-              <Repeat aria-hidden="true" className="size-3" />
-              <span className="sr-only">Repeats: </span>
-              {recurrenceLabel(task.recurrence.rule)}
-            </span>
-          ) : null}
-        </span>
-        {blocked&&task.blockedReason?<Text color="secondary" type="supporting" wordBreak="break-word">{task.blockedReason}</Text>:null}
-      </button>
-
-      {blocked?<Button variant="quiet" size="sm" pending={update.isPending} onClick={()=>update.mutate({status:'todo',blockedReason:null},{onError:e=>setRowErr(messageOf(e,'Could not unblock task.'))})}>Unblock</Button>:null}
-      {!done&&!blocked&&!task.someday&&task.status!=='canceled' ? (
-        <div className="shrink-0">
-          <TaskTimerButton taskId={task.id} taskTitle={task.title} />
-        </div>
-      ) : null}
-      {actions?<Stack className="basis-full pl-8">{actions}</Stack>:null}
-      {rowErr ? (
-        <p role="alert" className="basis-full pl-8 text-xs text-danger">{rowErr}</p>
-      ) : null}
-    </li>
   )
 }
 
@@ -524,19 +368,108 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-1">
+        <div className="flex items-center gap-3">
           <Heading level={2}>Task details</Heading>
           {['todo','in_progress','review'].includes(task.status)&&!task.someday ? <TaskTimerButton taskId={task.id} taskTitle={task.title} /> : null}
         </div>
         <IconButton label="Close task details" onClick={onClose}>
-            <X aria-hidden="true" className="size-4" />
-          </IconButton>
+          <X aria-hidden="true" className="size-4" />
+        </IconButton>
       </div>
 
-      <form onSubmit={save} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-3 pb-6">
         <Field label="Title" htmlFor={ids.title}>
-          <TextInput id={ids.title} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <TextArea id={ids.title} rows={2} value={title} maxLength={256} className="font-medium"
+            onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
+            onKeyDown={(e) => {
+              // Enter also confirms a word while composing (IME). Safari reports that late, as key code 229.
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }} />
+        </Field>
+
+        <Field label="Notes" htmlFor={ids.desc}>
+          <TextArea id={ids.desc} rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Links, context, the next concrete step" />
+        </Field>
+
+        {/* Subtasks */}
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-ink">Checklist{(task.subtasks ?? []).length ? <span className="ps-2 font-normal text-ink-soft tabular-nums">{(task.subtasks ?? []).filter((s) => s.completed).length} of {(task.subtasks ?? []).length}</span> : null}</p>
+          {(task.subtasks ?? []).length > 0 ? (
+            <ul className="space-y-1">
+              {(task.subtasks ?? []).map((s) => (
+                <li key={s.id} className="flex items-center gap-2 text-sm">
+                  <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 pointer-coarse:min-h-11">
+                    <input
+                      type="checkbox"
+                      checked={s.completed}
+                      disabled={toggleSub.isPending}
+                      onChange={() => {
+                        setChecklistErr(null)
+                        toggleSub.mutate(s, { onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not updated.')) })
+                      }}
+                      className="size-4 accent-accent"
+                    />
+                    <span className={'min-w-0 flex-1 break-words ' + (s.completed ? 'text-ink-soft' : 'text-ink')}>
+                      {s.title}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={'Remove subtask ' + s.title}
+                    disabled={delSub.isPending}
+                    onClick={() => {
+                      setChecklistErr(null)
+                      delSub.mutate(s, { onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not removed.')) })
+                    }}
+                    className="inline-flex size-8 items-center justify-center rounded-chip text-ink-soft pointer-coarse:size-11 hover:bg-bubble hover:text-danger"
+                  >
+                    <X aria-hidden="true" className="size-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="flex items-center gap-2">
+            <TextInput
+              id={ids.sub}
+              value={subtaskTitle}
+              onChange={(e) => setSubtaskTitle(e.target.value)}
+              placeholder="Add a step"
+              aria-label="Add a step"
+              disabled={addSub.isPending}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addChecklistItem()
+                }
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="quiet"
+              className="shrink-0"
+              disabled={!subtaskTitle.trim() || addSub.isPending}
+              onClick={addChecklistItem}
+            >
+              Add
+            </Button>
+          </div>
+          {checklistErr ? <p role="alert" className="text-sm text-danger">{checklistErr}</p> : null}
+        </div>
+
+        <div className="space-y-4 border-t border-line pt-4">
+        <Field label="Project" htmlFor={ids.project}>
+          <Select id={ids.project} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            {projectId&&!projects.some(p=>p.id===projectId)?<option value={projectId} disabled>{(projectId===task.projectId?task.projectName:null)??'Unavailable project'} (archived or unavailable)</option>:null}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </Select>
         </Field>
 
         <div className="grid grid-cols-2 gap-3">
@@ -567,15 +500,6 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
             />
           </Field>
         ) : null}
-
-        <Field label="Project" htmlFor={ids.project}>
-          <Select id={ids.project} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            {projectId&&!projects.some(p=>p.id===projectId)?<option value={projectId} disabled>{(projectId===task.projectId?task.projectName:null)??'Unavailable project'} (archived or unavailable)</option>:null}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </Select>
-        </Field>
 
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-3">
@@ -631,79 +555,13 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
         <Field label="Estimate (minutes)" htmlFor={ids.est}>
           <TextInput id={ids.est} type="number" min={0} value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="e.g. 45" />
         </Field>
-
-        <Field label="Notes" htmlFor={ids.desc}>
-          <TextArea id={ids.desc} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional details…" />
-        </Field>
-
-        {/* Subtasks */}
-        <div className="space-y-2 border-t border-line pt-3">
-          <p className="text-xs font-semibold text-ink-soft">Checklist</p>
-          {(task.subtasks ?? []).length > 0 ? (
-            <ul className="space-y-1">
-              {(task.subtasks ?? []).map((s) => (
-                <li key={s.id} className="flex items-center gap-2 text-sm">
-                  <label className="flex min-w-0 flex-1 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={s.completed}
-                      disabled={toggleSub.isPending}
-                      onChange={() => {
-                        setChecklistErr(null)
-                        toggleSub.mutate(s, { onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not updated.')) })
-                      }}
-                      className="size-4 accent-accent"
-                    />
-                    <span className={'min-w-0 flex-1 truncate ' + (s.completed ? 'text-ink-soft line-through' : 'text-ink')}>
-                      {s.title}
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    aria-label={'Remove subtask ' + s.title}
-                    disabled={delSub.isPending}
-                    onClick={() => {
-                      setChecklistErr(null)
-                      delSub.mutate(s, { onError: (error) => setChecklistErr(messageOf(error, 'The checklist item was not removed.')) })
-                    }}
-                    className="rounded-chip p-1 text-ink-soft hover:bg-bubble hover:text-danger"
-                  >
-                    <X aria-hidden="true" className="size-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="flex gap-2">
-            <TextInput
-              id={ids.sub}
-              value={subtaskTitle}
-              onChange={(e) => setSubtaskTitle(e.target.value)}
-              placeholder="Add checklist item…"
-              disabled={addSub.isPending}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  addChecklistItem()
-                }
-              }}
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="quiet"
-              disabled={!subtaskTitle.trim() || addSub.isPending}
-              onClick={addChecklistItem}
-            >
-              Add
-            </Button>
-          </div>
-          {checklistErr ? <p role="alert" className="text-sm text-danger">{checklistErr}</p> : null}
+        </div>
         </div>
 
+        <div className="sticky bottom-0 space-y-2 border-t border-line bg-surface px-4 py-3">
         {err ? <p role="alert" className="text-sm text-danger">{err}</p> : null}
 
-        <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
+        <div className="flex items-center justify-between gap-2">
           {confirmDelete ? (
             <div className="flex items-center gap-2">
               <Button
@@ -739,6 +597,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               {update.isPending ? 'Saving…' : 'Save'}
             </Button>
           </div>
+        </div>
         </div>
       </form>
     </>

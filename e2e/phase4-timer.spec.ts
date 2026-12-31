@@ -1,10 +1,12 @@
 import {expect,test} from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
+const origin='http://127.0.0.1:'+(process.env.QAMRA_E2E_PORT||8787)
+
 test.afterEach(async({request})=>{
   const state=await (await request.get('/api/native/timer')).json()
   if(state.running&&['e2e-task-0','e2e-task-1'].includes(state.running.taskId)){
-    const stopped=await request.post('/api/native/timer/stop',{headers:{Origin:'http://127.0.0.1:8787','X-Qamra-Request':'1'},data:{sessionId:state.running.id,revision:state.running.revision,outcome:'no_change'}})
+    const stopped=await request.post('/api/native/timer/stop',{headers:{Origin:origin,'X-Qamra-Request':'1'},data:{sessionId:state.running.id,revision:state.running.revision,outcome:'no_change'}})
     expect(stopped.ok()).toBeTruthy()
   }
 })

@@ -12,6 +12,8 @@
   --content-list-width: 55rem;
   --confirmation-list-height: 32dvh;
   --plan-dialog-width: 40rem;
+  --day-rail-width: 16rem;
+  --window: oklch(0.215 0.026 200);
   --content-wide-width: 100%;
   --health-panel-width: 20.5rem;
   --health-panel-height: 32.5rem;
@@ -45,6 +47,8 @@
   --selection: oklch(0.86 0.055 185);
   --selection-ink: oklch(0.2 0.02 200);
 }
+
+html[data-theme="dark"] { --window: oklch(0.145 0.018 202); }
 
 [data-theme="dark"] {
   color-scheme: dark;
@@ -112,10 +116,14 @@
   --text-lg--line-height: 1.35;
   --text-xl: 22px;
   --text-xl--line-height: 1.25;
+  /* Only the running clock is this large. */
+  --text-clock: 40px;
+  --text-clock--line-height: 1.05;
 
   --radius-control: 8px;
   --radius-panel: 10px;
   --radius-chip: 6px;
+  --radius-window: 16px;
 
   --shadow-overlay: 0 20px 48px -16px oklch(0.1 0.02 205 / 0.5), 0 4px 14px -2px oklch(0.1 0.02 205 / 0.24);
   --shadow-float: 0 8px 24px -6px oklch(0.1 0.02 205 / 0.36), 0 2px 6px oklch(0.1 0.02 205 / 0.16);
@@ -239,6 +247,19 @@ body[data-scroll-locked] {
     /* Clears the bottom tabs and the floating + so the last row can scroll above it. */
     padding-bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + var(--phone-fab-size) + var(--phone-content-clearance) + env(safe-area-inset-bottom));
   }
+}
+
+/* The Now panel: a dark window in both themes, with a faint horizon of light. */
+.qamra-window {
+  border: 1px solid oklch(1 0 0 / 0.08);
+  background-color: var(--window);
+  background-image: radial-gradient(120% 90% at 100% 0%, oklch(0.42 0.07 190 / 0.38), transparent 62%);
+}
+
+/* The day and its surroundings: side by side when there is room, else the work comes first. */
+.qamra-day-grid { display: grid; gap: 2.5rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1080px) {
+  .qamra-day-grid { grid-template-columns: minmax(0, 1fr) var(--day-rail-width); }
 }
 
 [data-timer-running="true"] { --phone-running-height: var(--phone-timer-height); }

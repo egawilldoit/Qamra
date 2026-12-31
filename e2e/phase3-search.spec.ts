@@ -1,5 +1,7 @@
 import { expect,test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+
+const origin='http://127.0.0.1:'+(process.env.QAMRA_E2E_PORT||8787)
 test('server-backed global search, actions and recent results',async({page,request},testInfo)=>{
   test.setTimeout(120_000)
   const requests:string[]=[]
@@ -7,7 +9,7 @@ test('server-backed global search, actions and recent results',async({page,reque
   const shot=(name:string)=>page.screenshot({path:'e2e/__screenshots__/'+testInfo.project.name+'/phase3-'+name+'.png',animations:'disabled'})
   const palette=page.getByRole('dialog',{name:'Command palette'})
   const input=palette.getByRole('combobox',{name:'Search tasks, projects, expenses, bots and sessions'})
-  const open=async()=>{await page.getByRole('button',{name:/^Search…/}).click();await expect(input).toBeFocused()}
+  const open=async()=>{await page.getByRole('button',{name:/^Search( |$)/}).click();await expect(input).toBeFocused()}
   const find=async(query:string,name:RegExp)=>{await input.fill(query);const option=palette.getByRole('option',{name}).first();await expect(option).toBeVisible();return option}
   const audit=async()=>{
     const severe=(await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.filter(v=>v.impact==='serious'||v.impact==='critical')
@@ -15,7 +17,7 @@ test('server-backed global search, actions and recent results',async({page,reque
     expect(severe.map(v=>v.id)).toEqual([])
   }
   await page.goto('/')
-  await expect(page.getByRole('button',{name:/^Prepare morning plan/}).first()).toBeVisible()
+  await expect(page.getByRole('button',{name:/^Pick Prepare morning plan/})).toBeVisible()
   requests.length=0
   await open()
   await expect(palette.getByRole('option',{name:/^New task/})).toBeVisible()
@@ -114,7 +116,7 @@ test('server-backed global search, actions and recent results',async({page,reque
 
   // Disposable synthetic project; confirmation is required before its archive.
   const name='Phase3 disposable '+testInfo.project.name
-  const created=await request.post('/api/native/projects',{data:{name},headers:{Origin:'http://127.0.0.1:8787','X-Qamra-Request':'1'}})
+  const created=await request.post('/api/native/projects',{data:{name},headers:{Origin:origin,'X-Qamra-Request':'1'}})
   expect(created.ok()).toBeTruthy()
   await open()
   await (await find('>archive '+name,new RegExp('Archive '+name))).click()

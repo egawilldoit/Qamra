@@ -6,6 +6,7 @@ import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput'
 import { Stack, StackItem } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { Heading } from '@astryxdesign/core/Heading'
+import { useToast } from '@astryxdesign/core/Toast'
 import { Clock, Play, Plus, Square, Timer, Trash2, X } from 'lucide-react'
 import { startOfLocalDay } from '../../domain/time'
 import { useSettings } from '../lib/queries'
@@ -254,7 +255,7 @@ export function NativeTimerMark({ session,onStop }: { session: TimerSessionDto;o
       <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={2}/>
       <StackItem size="fill" className="min-w-0 min-[760px]:max-w-[9rem] min-[960px]:max-w-[14rem]"><Text size="xsm" weight="medium" maxLines={1}>{session.taskTitle}</Text></StackItem>
       <Text size="xsm" weight="medium" hasTabularNumbers textWrap="nowrap">{formatDuration(elapsed)}</Text>
-      <Button variant="quiet" size="sm" aria-label={'Stop timer for '+session.taskTitle} onClick={onStop}>Stop</Button>
+      <Button variant="quiet" size="sm" className="shrink-0" aria-label={'Stop timer for '+session.taskTitle} onClick={onStop}>Stop</Button>
     </Stack>
   )
 }
@@ -282,14 +283,20 @@ function mutationMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
-/** Inline Start / Switch / Stop button placed on each NativeTaskRow. */
-export function TaskTimerButton({ taskId, taskTitle,label }: { taskId: string; taskTitle: string;label?:string }) {
+/**
+ * Start, switch or stop the timer for one task. `icon` is the quiet form used in
+ * dense rows, `primary` the one main action of the focus panel.
+ */
+export function TaskTimerButton({ taskId, taskTitle, label, appearance = 'button' }: {
+  taskId: string; taskTitle: string; label?: string; appearance?: 'button' | 'icon' | 'primary'
+}) {
   const timer = useNativeTimer()
   const running = timer.data?.running ?? null
   const isThisRunning = running?.taskId === taskId
   const [stopOpen, setStopOpen] = useState(false)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const announce = useAnnounce()
+  const toast = useToast()
   // A committed start may be observed through refresh even if its response was lost.
   useEffect(()=>{if(isThisRunning)setPendingKey(null)},[isThisRunning])
 
@@ -298,17 +305,15 @@ export function TaskTimerButton({ taskId, taskTitle,label }: { taskId: string; t
   )
 
   if (isThisRunning && running) {
+    const name = label ?? 'Stop timer for ' + taskTitle
+    const open = () => setStopOpen(true)
     return (
       <>
-        <Button
-          variant="quiet"
-          size="sm"
-          onClick={() => setStopOpen(true)}
-          aria-label={label??('Stop timer for ' + taskTitle)}
-          className="max-[759px]:size-11 max-[759px]:min-h-11 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:bg-bubble/70 max-[759px]:px-0"
-        >
-          <span className="inline-flex items-center gap-1.5"><Square aria-hidden="true" className="size-3.5 fill-current" /><span className="hidden min-[760px]:inline">Stop</span></span>
-        </Button>
+        {appearance === 'icon'
+          ? <IconButton size="sm" label={name} hint="Stop timer" onClick={open} className="text-accent"><Square aria-hidden="true" className="size-3.5 fill-current" /></IconButton>
+          : <Button variant="quiet" size={appearance === 'primary' ? 'md' : 'sm'} onClick={open} aria-label={name}>
+              <Stack as="span" direction="horizontal" align="center" gap={1.5}><Square aria-hidden="true" className="size-3.5 fill-current" />Stop</Stack>
+            </Button>}
         <StopTimerDialog session={running} open={stopOpen} onOpenChange={setStopOpen} />
       </>
     )
@@ -326,29 +331,34 @@ export function TaskTimerButton({ taskId, taskTitle,label }: { taskId: string; t
           announce(session?.endedAt!=null?'Previous start already ended. Start again.':running ? 'Switched timer to ' + taskTitle : 'Timer started for ' + taskTitle)
         },
         // Retain the key if the response is lost; the server returns the same session on retry.
-        onError: () => {},
+        onError: (error) => { toast({ type: 'error', body: mutationMessage(error, 'The timer was not started.') + ' Try again.', uniqueID: 'timer-start' }) },
       },
     )
   }
 
+  const name = label ?? (running ? 'Switch timer to ' : 'Start timer for ') + taskTitle
+  if (appearance === 'icon') {
+    return <IconButton size="sm" label={name} hint={running ? 'Switch timer to this' : 'Start timer'} pending={start.isPending} onClick={handleStart} className="text-ink-soft">
+      <Play aria-hidden="true" className="size-3.5" />
+    </IconButton>
+  }
   return (
-    <span className="inline-flex flex-col items-end gap-1">
-      <Button
-        variant="quiet"
-        size="sm"
-        pending={start.isPending}
-        onClick={handleStart}
-        aria-label={label??((running ? 'Switch timer to ' : 'Start timer for ') + taskTitle)}
-        className="max-[759px]:size-11 max-[759px]:min-h-11 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:px-0 max-[759px]:text-ink-soft"
-      >
-        <span className="inline-flex items-center gap-1.5"><Play aria-hidden="true" className="size-3.5" /><span className="hidden min-[760px]:inline">{running ? 'Switch' : 'Start'}</span></span>
-      </Button>
-      {start.isError ? (
-        <span role="alert" className="max-w-48 text-xs text-warn">
-          {mutationMessage(start.error, 'The timer was not started.')} Try again.
-        </span>
-      ) : null}
-    </span>
+    <Button variant={appearance === 'primary' ? 'primary' : 'quiet'} size={appearance === 'primary' ? 'md' : 'sm'} pending={start.isPending} onClick={handleStart} aria-label={name}>
+      <Stack as="span" direction="horizontal" align="center" gap={1.5}><Play aria-hidden="true" className="size-3.5" />{running ? 'Switch' : 'Start'}</Stack>
+    </Button>
+  )
+}
+
+/** The note left when this task was last stopped, if it is among the recent sessions. */
+export function useLastNote(taskId: string | undefined): string | null {
+  const sessions = useNativeTimer().data?.recentSessions ?? []
+  return sessions.find((s) => s.taskId === taskId && s.handoffNote)?.handoffNote ?? null
+}
+
+/** One click for "this is finished": logs the running time and completes the task. */
+export function useFinishRunning() {
+  return useTimerMutation((session: TimerSessionDto) =>
+    api('/api/native/timer/stop', { method: 'POST', body: { sessionId: session.id, outcome: 'done', handoffNote: null, blockedReason: null, revision: session.revision } }),
   )
 }
 

@@ -1,5 +1,9 @@
-import { useOpenTask } from '../lib/task-navigation'
-import { Link, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Heading } from '@astryxdesign/core/Heading'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Stack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 import { FolderKanban, Plus, Search } from 'lucide-react'
 import { type FormEvent, useId, useMemo, useState } from 'react'
 import { localDate } from '../../domain/time'
@@ -16,12 +20,14 @@ import {
   useNativeProjectCreate,
   type NativeProject,
   type NativeProjectStatus,
+  type NativeTask,
 } from '../components/native'
 import { PageHeader, Section } from '../components/section'
 import { EmptyState, resolveEmpty } from '../components/states'
 import { ScopedHealthNote } from '../components/data-health'
 import { NativeTimerPanel } from '../components/timer'
-import { InlineQuickAdd, WorkTaskRow } from '../components/work-tasks'
+import { InlineQuickAdd } from '../components/work-tasks'
+import { TaskRow } from '../components/work/task-row'
 import { formatUnits } from '../lib/format'
 import { useConnections, useProject, useProjects, useSettings } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
@@ -40,7 +46,7 @@ type UnifiedProject = {
   cached: ProjectDto | null
 }
 
-type StatusFilter = 'active' | 'planned' | 'paused' | 'done' | 'all'
+type StatusFilter = 'work' | 'active' | 'planned' | 'paused' | 'done' | 'all'
 const PAGE_SIZE = 30
 
 function UnifiedProjectRow({ item, exact }: { item: UnifiedProject; exact: boolean }) {
@@ -48,38 +54,32 @@ function UnifiedProjectRow({ item, exact }: { item: UnifiedProject; exact: boole
   const work = cached ? formatUnits(cached.units) : ''
   const attention = cached?.attention ?? 0
   const running = cached?.running ?? 0
+  const open = native?.tasks.open ?? 0
+  const done = native?.tasks.done ?? 0
   return (
     <li>
       <Link
         to="/projects/$id"
         params={{ id }}
-        className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-control px-3 py-2.5 text-ink no-underline transition-colors duration-150 hover:bg-surface/90"
+        className="flex min-h-12 min-w-0 items-center gap-4 rounded-control px-2 py-2 text-ink no-underline transition-colors duration-150 hover:bg-bubble/60"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <FolderKanban aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.8} />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2">
-              <span className="truncate font-medium text-ink">{name}</span>
-              {native && native.status !== 'active' ? (
-                <span className="rounded-chip bg-bubble px-1.5 py-0.5 text-[11px] font-medium text-ink-soft">
-                  {PROJECT_STATUS_LABEL[native.status]}
-                </span>
-              ) : null}
-              {native?.area ? <span className="text-xs text-ink-soft">· {native.area.name}</span> : null}
-            </div>
-            <div className="flex flex-wrap gap-x-3 text-xs text-ink-soft tabular-nums">
-              {native && (native.tasks.open > 0 || native.tasks.done > 0) ? (
-                <span>
-                  {native.tasks.open} open{native.tasks.done > 0 ? ', ' + native.tasks.done + ' done' : ''}
-                </span>
-              ) : null}
-              {native && native.trackedSeconds > 0 ? <span>{formatTracked(native.trackedSeconds)}</span> : null}
-              {attention > 0 ? <span className="font-medium text-warn">{attention} need you</span> : null}
-              {running > 0 ? <span className="text-accent">{running} running</span> : null}
-              {work ? <span>{exact ? work : 'At least ' + work}</span> : null}
-            </div>
-          </div>
-        </div>
+        <Stack as="span" className="min-w-0 flex-1">
+          <Stack as="span" direction="horizontal" align="center" gap={3} className="min-w-0">
+            <Text as="span" weight="medium" maxLines={1} className="text-base">{name}</Text>
+            {native && native.status !== 'active' ? <Text as="span" size="xsm" color="secondary" className="shrink-0">{PROJECT_STATUS_LABEL[native.status]}</Text> : null}
+            {native?.area ? <Text as="span" size="xsm" color="secondary" maxLines={1}>{native.area.name}</Text> : null}
+          </Stack>
+          <Stack as="span" direction="horizontal" wrap="wrap" className="gap-x-3">
+            {attention > 0 ? <Text as="span" size="xsm" weight="medium" className="text-warn">{attention} need you</Text> : null}
+            {running > 0 ? <Text as="span" size="xsm" className="text-accent">{running} running</Text> : null}
+            {native && native.trackedSeconds > 0 ? <Text as="span" size="xsm" color="secondary" hasTabularNumbers>{formatTracked(native.trackedSeconds)}</Text> : null}
+            {work ? <Text as="span" size="xsm" color="secondary" hasTabularNumbers>{exact ? work : 'At least ' + work}</Text> : null}
+          </Stack>
+        </Stack>
+        {done + open > 0 ? <Stack as="span" className="hidden w-32 shrink-0 min-[760px]:block">
+          <ProgressBar label={done + ' of ' + (done + open) + ' tasks done in ' + name} isLabelHidden value={done} max={done + open} variant="neutral" />
+        </Stack> : null}
+        <Text as="span" hasTabularNumbers weight={open ? 'medium' : 'normal'} color={open ? 'primary' : 'secondary'} className="w-16 shrink-0 text-end">{open ? open + ' open' : done ? 'Done' : ''}</Text>
       </Link>
     </li>
   )
@@ -92,20 +92,23 @@ export function ProjectsView() {
   const [name, setName] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [searchText, setSearchText] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('work')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const inputId = useId()
 
   const create=useNativeProjectCreate()
+  const navigate = useNavigate()
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!name.trim()) return
     setErr(null)
     create.mutate(name.trim(), {
-      onSuccess: () => {
+      // An empty project is not in the default list. Open it, ready for its first task.
+      onSuccess: (project) => {
         setName('')
         setAdding(false)
+        void navigate({ to: '/projects/$id', params: { id: project.id } })
       },
       onError: (e) => setErr(e instanceof Error ? e.message : 'Could not create project.'),
     })
@@ -130,7 +133,9 @@ export function ProjectsView() {
     const matchesStatus = (u: UnifiedProject) => {
       if (u.native?.isInbox) return false
       const st: NativeProjectStatus | 'archived' = u.native?.status ?? (u.cached?.archived ? 'archived' : 'active')
-      if (statusFilter === 'all') return st !== 'archived'
+      if (statusFilter === 'all' || (statusFilter === 'work' && q)) return st !== 'archived'
+      // What is worth opening: anything with open tasks, whatever its status says.
+      if (statusFilter === 'work') return st !== 'archived' && ((u.native?.tasks.open ?? 0) > 0 || (u.cached?.attention ?? 0) > 0 || (u.cached?.running ?? 0) > 0)
       return st === statusFilter
     }
     const list = unifiedAll.filter(
@@ -155,7 +160,7 @@ export function ProjectsView() {
   const hasMore = filtered.length > visibleCount
 
   return (
-    <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
+    <div className="max-w-[var(--content-list-width)] space-y-5">
       <PageHeader title="Projects">
         <div className="flex items-center gap-2">
           <Button size="sm" disabled={create.isPending} onClick={() => {if(adding){create.resetCreateKey();setName('');setErr(null)}setAdding(v=>!v)}}>
@@ -197,7 +202,7 @@ export function ProjectsView() {
               setSearchText(e.target.value)
               setVisibleCount(PAGE_SIZE)
             }}
-            placeholder="Search projects…"
+            placeholder="Search projects"
             aria-label="Search projects"
             className="h-9 w-full rounded-control border border-line bg-surface/80 pr-3 pl-8 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:bg-surface focus:outline-none"
           />
@@ -205,6 +210,7 @@ export function ProjectsView() {
         <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
           {(
             [
+              ['work', 'With open work'],
               ['active', 'Active'],
               ['planned', 'Planned'],
               ['paused', 'Paused'],
@@ -241,12 +247,12 @@ export function ProjectsView() {
       ) : filtered.length === 0 ? (
         <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">
-            {searchText.trim() ? 'No projects match “' + searchText.trim() + '”.' : 'No projects in this filter.'}
+            {searchText.trim() ? 'No projects match “' + searchText.trim() + '”.' : statusFilter === 'work' ? 'No project has open work right now.' : 'No projects in this filter.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          <ul className="divide-y divide-line/60">
+          <ul aria-label="Projects">
             {shown.map((item) => (
               <UnifiedProjectRow key={item.id} item={item} exact={query.data?.exact ?? true} />
             ))}
@@ -283,7 +289,7 @@ function UnmappedRow({ unmapped }: { unmapped: { units: Partial<Record<string, n
           <FolderKanban aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.8} />
           <span className="min-w-0">
             <span className="block truncate font-medium text-ink">Unmapped</span>
-            <span className="block text-xs text-ink-soft">Activity that is not linked to a project{work ? ' · ' + work : ''}</span>
+            <span className="block text-xs text-ink-soft">Activity that is not linked to a project{work ? ': ' + work : ''}</span>
           </span>
         </span>
       </Link>
@@ -303,6 +309,12 @@ const allWork = (project: string) => (
   />
 )
 
+type Stage = 'started' | 'next' | 'blocked' | 'someday'
+const stageOf = (t: NativeTask): Stage => t.status === 'blocked' ? 'blocked' : t.someday ? 'someday' : t.status === 'in_progress' || t.status === 'review' ? 'started' : 'next'
+const STAGES: { title: string; match: Stage }[] = [
+  { title: 'In progress', match: 'started' }, { title: 'To do', match: 'next' }, { title: 'Blocked', match: 'blocked' }, { title: 'Someday', match: 'someday' },
+]
+
 type ProjectTab = 'tasks' | 'agents' | 'time'
 
 function MappedProject({ id }: { id: string }) {
@@ -317,8 +329,6 @@ function MappedProject({ id }: { id: string }) {
   const zone = settings?.ownerZone ?? 'UTC'
   const planningZone = settings?.planningZone ?? 'Africa/Casablanca'
   const today = localDate(Date.now(), planningZone)
-  const setSelectedTask = useOpenTask()
-  const [showDone, setShowDone] = useState(false)
 
   const projectName = nativeQuery.data?.project.name ?? cachedQuery.data?.project.name ?? 'Project'
   const nativeProject = nativeQuery.data?.project ?? null
@@ -327,14 +337,14 @@ function MappedProject({ id }: { id: string }) {
   const doneTasks = tasks.filter((t) => t.status === 'done')
 
   return (
-    <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
+    <div className="max-w-[var(--content-list-width)] space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Link to="/projects" className="text-xs font-medium text-ink-soft no-underline hover:text-ink">
-            ← Projects
+          <Link to="/projects" className="inline-flex min-h-11 items-center text-sm text-ink-soft no-underline hover:text-ink min-[760px]:hidden">
+            Projects
           </Link>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-ink">{projectName}</h1>
+            <Heading level={1} weight="semibold" wordBreak="break-word">{projectName}</Heading>
             {nativeProject && nativeProject.status !== 'active' ? (
               <span className="rounded-chip bg-bubble px-2 py-0.5 text-xs font-medium text-ink-soft">
                 {PROJECT_STATUS_LABEL[nativeProject.status]}
@@ -342,9 +352,9 @@ function MappedProject({ id }: { id: string }) {
             ) : null}
           </div>
           {nativeProject ? (
-            <p className="mt-0.5 text-xs text-ink-soft tabular-nums">
-              {nativeProject.tasks.open} open · {nativeProject.tasks.done} done
-              {nativeProject.trackedSeconds > 0 ? ' · ' + formatTracked(nativeProject.trackedSeconds) : ''}
+            <p className="text-sm text-ink-soft tabular-nums">
+              {nativeProject.tasks.open} open, {nativeProject.tasks.done} done
+              {nativeProject.trackedSeconds > 0 ? ', ' + formatTracked(nativeProject.trackedSeconds).toLowerCase() : ''}
             </p>
           ) : null}
         </div>
@@ -379,7 +389,7 @@ function MappedProject({ id }: { id: string }) {
 
       {tab === 'tasks' ? (
         <div className="space-y-4">
-          <InlineQuickAdd placeholder={'Add a task to ' + projectName + '…'} projectId={id} />
+          <InlineQuickAdd placeholder={'Add a task to ' + projectName} projectId={id} />
           {nativeQuery.isError ? (
             <div role="alert" className="flex items-center justify-between rounded-panel border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
               <span>Could not load tasks for this project.</span>
@@ -394,34 +404,17 @@ function MappedProject({ id }: { id: string }) {
               No tasks in this project yet. Add one above or press N.
             </div>
           ) : (
-            <div className="space-y-4">
-              {openTasks.length > 0 ? (
-                <ul aria-label="Open project tasks" className="divide-y divide-line/60">
-                  {openTasks.map((task) => (
-                    <WorkTaskRow key={task.id} task={task} today={today} showProject={false} onSelect={setSelectedTask} />
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-ink-soft">All tasks in this project are complete.</p>
-              )}
-              {doneTasks.length > 0 ? (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowDone((v) => !v)}
-                    className="text-xs font-medium text-ink-soft hover:text-ink"
-                  >
-                    {showDone ? 'Hide' : 'Show'} completed ({doneTasks.length})
-                  </button>
-                  {showDone ? (
-                    <ul className="mt-2 divide-y divide-line/50 opacity-80">
-                      {doneTasks.map((task) => (
-                        <WorkTaskRow key={task.id} task={task} today={today} showProject={false} onSelect={setSelectedTask} />
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ) : null}
+            <div className="space-y-6">
+              {openTasks.length === 0 ? <p className="text-sm text-ink-soft">All tasks in this project are complete.</p> : null}
+              {STAGES.map(({ title, match }) => {
+                const rows = openTasks.filter((t) => stageOf(t) === match)
+                return rows.length ? <Section key={match} title={title} count={rows.length}>
+                  <ul aria-label={title + ' in ' + projectName}>{rows.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={false} />)}</ul>
+                </Section> : null
+              })}
+              {doneTasks.length > 0 ? <Collapsible defaultIsOpen={false} chevronPosition="start" trigger={'Completed (' + doneTasks.length + ')'}>
+                <ul aria-label="Completed tasks">{doneTasks.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={false} />)}</ul>
+              </Collapsible> : null}
             </div>
           )}
         </div>
@@ -472,7 +465,7 @@ function MappedProject({ id }: { id: string }) {
               search={{ tab: 'work' }}
               className="text-xs font-medium text-accent no-underline hover:underline"
             >
-              Open full Work analytics →
+              Open full Work analytics
             </Link>
           </div>
         </div>
@@ -487,7 +480,7 @@ export function ProjectView() {
   const { id = '' } = useParams({ strict: false }) as { id?: string }
   if (id !== 'unmapped') return <MappedProject key={id} id={id} />
   return (
-    <div className="mx-auto max-w-[var(--content-list-width)] space-y-4">
+    <div className="space-y-4">
       <PageHeader title="Unmapped">{settingsLink}</PageHeader>
       <p className="max-w-[65ch] text-sm text-ink-soft">
         Work whose source project or bot has no Qamra project yet.
