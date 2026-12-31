@@ -6,6 +6,8 @@ import { Dialog as AstryxDialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Drawer } from '@astryxdesign/core/Drawer'
 import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs'
 import { Heading } from '@astryxdesign/core/Heading'
+import { Stack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 import { breadcrumbs, shortcutAction, JUMP_ROUTES } from './lib/navigation'
 import {
   Activity,
@@ -264,7 +266,7 @@ export function Shell({ children }: { children: ReactNode }) {
   ]
 
   return (
-    <div className="flex min-h-[100dvh] w-full bg-ground text-ink">
+    <div className="flex min-h-[100dvh] w-full bg-ground text-ink" data-timer-running={nativeTimer?'true':'false'}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-accent focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-ink"
@@ -317,8 +319,8 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 min-[760px]:gap-2">
-              {nativeTimer ? <div role="region" aria-label="Running timer" className="hidden min-[760px]:block"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></div> :
-              <Button variant="quiet" size="sm" disabled={!nativeTimerQuery.data} onClick={()=>setTimerPickerOpen(true)} aria-label="Start timer" title={nativeTimerQuery.isError?'Timer status unavailable':'Start timer'}><span className="inline-flex items-center gap-1.5"><Play aria-hidden="true" className="size-3.5 shrink-0"/><span>Start<span className="hidden min-[960px]:inline"> timer</span></span></span></Button>}
+              {nativeTimer ? <section aria-label="Running timer" className="hidden min-[760px]:block"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></section> :
+              <Button variant="quiet" size="sm" disabled={!nativeTimerQuery.data} onClick={()=>setTimerPickerOpen(true)} aria-label="Start timer" title={nativeTimerQuery.isError?'Timer status unavailable':'Start timer'}><Stack as="span" direction="horizontal" gap={1.5} align="center"><Play aria-hidden="true" className="size-3.5 shrink-0"/><Text size="xsm" textWrap="nowrap">Start timer</Text></Stack></Button>}
             {!nativeTimer&&egaTimer?<TimerMark timer={egaTimer}/>:null}
 
             <button
@@ -368,19 +370,19 @@ export function Shell({ children }: { children: ReactNode }) {
           id="main"
           ref={mainRef}
           tabIndex={-1}
-          className={cx("mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 pb-nav min-[760px]:px-7 min-[760px]:py-6",nativeTimer&&"pb-nav-running")}
+          className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 pb-nav min-[760px]:px-7 min-[760px]:py-6"
         >
           {children}
         </main>
       </div>
 
-      {nativeTimer?<div role="region" aria-label="Running timer" className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-surface shadow-float min-[760px]:hidden"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></div>:null}
+      {nativeTimer?<section aria-label="Running timer" className="qamra-phone-now-playing fixed inset-x-0 z-30 border-t border-line bg-surface shadow-float min-[760px]:hidden"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></section>:null}
       {/* Phone Floating Action Button (+ for current space) */}
       <button
         type="button"
         onClick={() => setCreateOpen(true)}
         aria-label={SPACE_CREATE_LABEL[space]}
-        className={cx("fixed right-4 z-30 flex size-13 items-center justify-center rounded-full bg-accent text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden",nativeTimer?"bottom-[calc(7.5rem+env(safe-area-inset-bottom))]":"bottom-[calc(4.5rem+env(safe-area-inset-bottom))]")}
+        className="qamra-phone-fab fixed right-4 z-30 flex size-[var(--phone-fab-size)] items-center justify-center rounded-full bg-accent text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden"
       >
         <Plus aria-hidden="true" className="size-6" strokeWidth={2.3} />
       </button>
@@ -399,7 +401,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setPhoneMoreOpen(true)}
                 className={cx(
-                  'flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium',
+                  'flex min-h-[var(--phone-nav-height)] flex-col items-center justify-center gap-0.5 text-[11px] font-medium',
                   active ? 'text-accent' : 'text-ink-soft',
                 )}
               >
@@ -415,7 +417,7 @@ export function Shell({ children }: { children: ReactNode }) {
               to={to!}
               aria-current={active ? 'page' : undefined}
               className={cx(
-                'relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium no-underline',
+                'relative flex min-h-[var(--phone-nav-height)] flex-col items-center justify-center gap-0.5 text-[11px] font-medium no-underline',
                 active ? 'text-accent' : 'text-ink-soft',
               )}
             >

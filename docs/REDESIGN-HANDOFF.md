@@ -216,3 +216,15 @@ palette remains 13.00 kB. Local LCP desktop 2016/1476 ms, Android
 Android 1814/1155 ms. Local cloud Android remains above the final
 performance gate; measure CI and optimize in Phase 9. All writes were on
 disposable local D1. Reviewed 12 screenshots across four viewport/themes.
+
+Phase 4 review follow-up: all three CodeRabbit findings addressed. Regression
+now measures effective ancestor opacity with pointer away, and tests an
+eligible non-running task from a different project; real scoped response
+confirmed empty. New timer display and task-breakdown layout use Astryx
+Stack, StackItem, Text and Heading; labelled semantic regions preserve the
+responsive placement. Phone nav, running bar, FAB and content clearances
+derive from shared CSS dimensions and safe-area. Final local 74/74 units,
+20/20 browser journeys and 46 clean axe audits; four theme/viewport screenshot
+sets reviewed. JS/CSS gzip 371.30/70.25 kB, palette 12.14 kB. LCP desktop
+1300/1900 ms, Android 6984/3972 ms; CLS near zero. Longest tasks
+147/196/1016/632 ms. Performance gate remains Phase 9.

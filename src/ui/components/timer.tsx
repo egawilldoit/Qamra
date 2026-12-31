@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Dialog } from 'radix-ui'
 import { Dialog as AstryxDialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput'
+import { Stack, StackItem } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
+import { Heading } from '@astryxdesign/core/Heading'
 import { Clock, Play, Plus, Square, Timer, Trash2, X } from 'lucide-react'
 import { startOfLocalDay } from '../../domain/time'
 import { useSettings } from '../lib/queries'
@@ -247,12 +250,12 @@ export function NativeTimerMark({ session,onStop }: { session: TimerSessionDto;o
   const now = useNow(1000)
   const elapsed = Math.max(0, Math.floor((now - session.startedAt) / 1000))
   return (
-    <div className="flex min-h-12 w-full min-w-0 items-center gap-2 px-3 text-xs text-ink min-[760px]:min-h-11 min-[760px]:w-auto min-[760px]:px-1">
+    <Stack direction="horizontal" align="center" gap={2} className="qamra-timer-mark w-full min-w-0 px-3 text-xs min-[760px]:w-auto min-[760px]:px-1">
       <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={2}/>
-      <span title={session.taskTitle} className="min-w-0 flex-1 truncate text-left font-medium min-[760px]:max-w-[9rem] min-[960px]:max-w-[14rem]">{session.taskTitle}</span>
-      <span className="tabular-nums whitespace-nowrap font-medium text-ink">{formatDuration(elapsed)}</span>
+      <StackItem size="fill" className="min-w-0 min-[760px]:max-w-[9rem] min-[960px]:max-w-[14rem]"><Text size="xsm" weight="medium" maxLines={1}>{session.taskTitle}</Text></StackItem>
+      <Text size="xsm" weight="medium" hasTabularNumbers textWrap="nowrap">{formatDuration(elapsed)}</Text>
       <Button variant="quiet" size="sm" aria-label={'Stop timer for '+session.taskTitle} onClick={onStop}>Stop</Button>
-    </div>
+    </Stack>
   )
 }
 
@@ -600,7 +603,7 @@ export function NativeTimerPanel({
 
       {showHistory ? (
         <div className="mt-4 space-y-4 border-t border-line pt-4">
-          {projectId&&byTask.length>0?<div><h3 className="mb-1.5 text-xs font-semibold text-ink-soft">All-time by task (top 50)</h3><ul className="divide-y divide-line text-sm">{byTask.map(t=><li key={t.taskId} className="flex items-start justify-between gap-3 py-2"><span className="min-w-0 break-words">{t.taskTitle}</span><span className="shrink-0 tabular-nums text-ink-soft">{formatHoursShort(t.totalSeconds)}</span></li>)}</ul></div>:null}
+          {projectId&&byTask.length>0?<Stack gap={1.5}><Heading level={3} weight="semibold" color="secondary">All-time by task (top 50)</Heading><ul className="divide-y divide-line">{byTask.map(t=><Stack as="li" key={t.taskId} direction="horizontal" justify="between" align="start" gap={3} paddingBlock={2}><StackItem size="fill" className="min-w-0"><Text wordBreak="break-word">{t.taskTitle}</Text></StackItem><Text color="secondary" hasTabularNumbers textWrap="nowrap">{formatHoursShort(t.totalSeconds)}</Text></Stack>)}</ul></Stack>:null}
           {!projectId&&byProject.length > 0 ? (
             <div>
               <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-soft">
