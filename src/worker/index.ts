@@ -8,6 +8,7 @@ import { type AppEnv, readProvider } from './routes/input'
 import { analyticsRoutes } from './routes/analytics'
 import { moneyRoutes } from './routes/money'
 import { nativeRoutes } from './routes/native'
+import { searchRoutes } from './routes/search'
 import { timerRoutes } from './routes/timer'
 import { readRoutes } from './routes/read'
 import { writeRoutes } from './routes/write'
@@ -101,6 +102,7 @@ app.get('/api/oauth/:provider/callback', async (c) => {
 app.route('/api', readRoutes)
 app.route('/api', writeRoutes)
 app.route('/api', nativeRoutes)
+app.route('/api', searchRoutes)
 app.route('/api', timerRoutes)
 app.route('/api', moneyRoutes)
 app.route('/api', analyticsRoutes)

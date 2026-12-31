@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Hono } from 'hono'
+import { searchRoutes } from '../src/worker/routes/search.ts'
 import { nativeRoutes } from '../src/worker/routes/native.ts'
 import { ApiError } from '../src/worker/errors.ts'
 
@@ -51,6 +52,7 @@ function setup() {
     throw error
   })
   app.route('/api', nativeRoutes)
+  app.route('/api', searchRoutes)
   const env = { DB: d1(db) }
   const call = async (method: string, path: string, body?: unknown) => {
     const response = await app.request('http://qamra.test' + path, {
@@ -271,4 +273,47 @@ test('native view totals and shared counts agree, excluding archived tasks and p
   assert.equal(counts.body.planningZone,today.body.planningZone)
   assert.equal(counts.body.date,today.body.date)
   assert.equal(today.body.tasks.filter((task:{status:string})=>task.status!=='done').length,counts.body.today)
+})
+
+test('global search is bounded, case-insensitive, escaped, and excludes archives',async()=>{
+  const {db,call}=setup()
+  const p=(await call('POST','/api/native/projects',{name:'Search demo'})).body
+  const match=(await call('POST','/api/native/tasks',{title:'Exact Needle 100%_ literal',projectId:p.id})).body
+  const gone=(await call('POST','/api/native/tasks',{title:'Archived Needle',projectId:p.id})).body
+  db.prepare('UPDATE tasks SET archived_at=? WHERE id=?').run(Date.now(),gone.id)
+  for(let i=0;i<14;i++)await call('POST','/api/native/tasks',{title:'Needle '+i,projectId:p.id})
+  const archived=(await call('POST','/api/native/projects',{name:'Needle archive'})).body
+  await call('POST','/api/native/tasks',{title:'Needle hidden',projectId:archived.id})
+  await call('POST','/api/native/projects/'+archived.id+'/archive')
+  const exact=await call('GET','/api/search?q='+encodeURIComponent('exact needle 100%_ literal'))
+  assert.equal(exact.status,200);assert.equal(exact.body.groups.tasks[0].id,match.id)
+  const wildcard=await call('GET','/api/search?q='+encodeURIComponent('%_'))
+  assert.deepEqual(wildcard.body.groups.tasks.map((x:any)=>x.id),[match.id])
+  const broad=await call('GET','/api/search?q=needle')
+  assert.equal(broad.body.groups.tasks.length,8)
+  assert.ok(!broad.body.groups.tasks.some((x:any)=>x.id===gone.id||x.projectId===archived.id))
+  assert.ok(!broad.body.groups.projects.some((x:any)=>x.id===archived.id))
+  assert.equal((await call('GET','/api/search?q=x')).body.groups.tasks.length,0)
+  const recent=(await call('GET','/api/search?recent='+encodeURIComponent('tasks:'+match.id+',tasks:'+gone.id+',projects:'+archived.id))).body.groups
+  assert.deepEqual(recent.tasks.map((x:any)=>x.id),[match.id]);assert.deepEqual(recent.projects,[])
+})
+
+test('global search returns expense values and bot/session names only under titles policy',async()=>{
+  const {db,call}=setup()
+  db.prepare("INSERT INTO personal_expenses(id,kind,direction,booking_date,amount_minor,currency,category,item_label,merchant,counts_in_daily,idempotency_key,create_fingerprint,created_at,updated_at) VALUES ('search-exp','expense','out','2026-12-31',1100,'MAD','coffee','Search coffee','Cafe search',1,'search-key','fixture',1,1)").run()
+  db.prepare("INSERT INTO items(id,connection_id,kind,native_key,title,native_state,state,observed_at,digest) VALUES ('search-bot','hermes','bot','search-bot','Search private bot','online','online',1,'fixture')").run()
+  db.prepare("INSERT INTO items(id,connection_id,kind,native_key,title,native_state,state,observed_at,digest) VALUES ('search-thread','t3','thread','search-thread','Search private session','running','running',1,'fixture')").run()
+  db.prepare("UPDATE settings SET title_policy='titles' WHERE id=1").run()
+  const results=(await call('GET','/api/search?q=search')).body.groups
+  assert.equal(results.expenses[0].amountMinor,1100)
+  assert.equal(results.bots[0].label,'Search private bot')
+  assert.equal(results.sessions[0].label,'Search private session')
+  db.prepare("UPDATE settings SET title_policy='alias' WHERE id=1").run()
+  const privateResult=(await call('GET','/api/search?q=private')).body.groups
+  assert.deepEqual(privateResult.bots,[])
+  assert.deepEqual(privateResult.sessions,[])
+  assert.ok(!JSON.stringify(privateResult).includes('Search private'))
+  const fresh=(await call('GET','/api/search?recent=bots:search-bot,sessions:search-thread')).body.groups
+  assert.equal(fresh.bots.length,1);assert.equal(fresh.sessions.length,1)
+  assert.ok(!JSON.stringify(fresh).includes('Search private'))
 })

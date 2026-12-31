@@ -135,7 +135,7 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
     await expect(page.getByRole('heading',{name:'Keyboard shortcuts'})).toBeVisible()
     await page.getByRole('button',{name:'Close',exact:true}).click()
     await page.keyboard.press('/')
-    await expect(page.getByRole('searchbox',{name:'Search pages, projects, and sessions'})).toBeFocused()
+    await expect(page.getByRole('combobox',{name:'Search tasks, projects, expenses, bots and sessions'})).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog',{name:'Command palette'})).toHaveCount(0)
     await page.keyboard.press('g');await page.keyboard.press('u')

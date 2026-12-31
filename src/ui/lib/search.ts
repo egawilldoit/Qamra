@@ -23,6 +23,8 @@ export type Search = {
   item?: string
   /** Open native task in the task detail panel. */
   task?: string
+  movement?: string
+  period?: string
   /** The chat key of a bot's chat that is open next to its main one. */
   chat?: string
   project?: string
@@ -49,6 +51,8 @@ export function parseSearch(raw: Record<string, unknown>): Search {
   const parsed = {
     item: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.item),
     task: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.task),
+    movement: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.movement),
+    period: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.period),
     chat: matching(/^[A-Za-z0-9_.-]{1,80}~[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, raw.chat),
     project: matching(/^[A-Za-z0-9_.-]{1,80}$/, raw.project),
     source: oneOf(PROVIDERS, raw.source),

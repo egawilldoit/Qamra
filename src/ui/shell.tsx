@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
@@ -48,10 +48,10 @@ import { DataHealth } from './components/data-health'
 import { clientPlatform, shortcutHint } from './lib/platform'
 import { Announcer, useAnnounce } from './components/live-region'
 import { useEgaSync, useNativeProject } from './components/native'
-import { Palette } from './components/palette'
+const Palette=lazy(()=>import('./components/palette').then(module=>({default:module.Palette})))
 import { QuickCreateDialog } from './components/quick-create'
 import { WorkspaceSidebar } from './components/sidebar'
-import { NativeTimerMark, useNativeTimer } from './components/timer'
+import { NativeTimerMark, StopTimerDialog, TimerPickerDialog, useNativeTimer } from './components/timer'
 
 function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
@@ -133,7 +133,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const [phoneSpaceDrawer, setPhoneSpaceDrawer] = useState(false)
   const [phoneMoreOpen, setPhoneMoreOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteVisited,setPaletteVisited]=useState(false)
+  useEffect(()=>{if(paletteOpen)setPaletteVisited(true)},[paletteOpen])
   const [createOpen, setCreateOpen] = useState(false)
+  const [quickSpace,setQuickSpace]=useState<Space|undefined>(undefined)
+  const [timerPickerOpen,setTimerPickerOpen]=useState(false)
+  const [timerStopOpen,setTimerStopOpen]=useState(false)
   const [helpOpen,setHelpOpen]=useState(false)
   const chord=useRef(0)
 
@@ -219,7 +224,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(()=>{
     const handler=(event:KeyboardEvent)=>{
       if(event.defaultPrevented||event.repeat)return
-      const dialog=paletteOpen||createOpen||helpOpen||phoneSpaceDrawer||phoneMoreOpen||
+      const dialog=paletteOpen||createOpen||helpOpen||phoneSpaceDrawer||phoneMoreOpen||timerPickerOpen||timerStopOpen||
         Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]')) ||
         Boolean(event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]'))
       const action=shortcutAction(event.key,event.metaKey||event.ctrlKey,event.altKey,isTypingTarget(event.target),dialog,Date.now()<chord.current)
@@ -234,7 +239,7 @@ export function Shell({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown',handler)
     return()=>window.removeEventListener('keydown',handler)
-  },[paletteOpen,createOpen,helpOpen,phoneSpaceDrawer,phoneMoreOpen,navigate])
+  },[paletteOpen,createOpen,helpOpen,phoneSpaceDrawer,phoneMoreOpen,timerPickerOpen,timerStopOpen,navigate])
 
   const mainRef = useRef<HTMLElement>(null)
   const allConnections = connectionsQuery.data?.data ?? []
@@ -485,14 +490,16 @@ export function Shell({ children }: { children: ReactNode }) {
       </AstryxDialog>
 
       {/* Command Palette */}
-      <Palette open={paletteOpen} onOpenChange={setPaletteOpen} onQuickCreate={() => setCreateOpen(true)} />
+      {paletteOpen||paletteVisited?<Suspense fallback={paletteOpen?<div role="status" className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 rounded-panel bg-surface p-3 shadow-overlay">Opening search…</div>:null}><Palette open={paletteOpen} onOpenChange={setPaletteOpen} running={Boolean(nativeTimer)} onQuickCreate={target=>{setQuickSpace(target);setCreateOpen(true)}} onTimerAction={kind=>kind==='start'?setTimerPickerOpen(true):setTimerStopOpen(true)}/></Suspense>:null}
+      <TimerPickerDialog open={timerPickerOpen} onOpenChange={setTimerPickerOpen}/>
+      {nativeTimer?<StopTimerDialog session={nativeTimer} open={timerStopOpen} onOpenChange={setTimerStopOpen}/>:null}
 
       {/* Space-aware Quick Create */}
       <QuickCreateDialog
         open={createOpen}
-        onOpenChange={setCreateOpen}
-        space={space}
-        defaultProjectId={currentProjectId}
+        onOpenChange={open=>{setCreateOpen(open);if(!open)setQuickSpace(undefined)}}
+        space={quickSpace??space}
+        defaultProjectId={(quickSpace??space)==='work'?currentProjectId:undefined}
         defaultPlannedForToday={onToday}
       />
 

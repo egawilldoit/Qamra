@@ -863,6 +863,14 @@ const updateMovementBody = z.object({
   version: z.number().int().positive().optional(),
 })
 
+moneyRoutes.get('/native/money/movements/:id', async c => {
+  const id=c.req.param('id')
+  if(!/^[A-Za-z0-9_.-]{1,80}$/.test(id))throw invalid('Invalid movement ID.')
+  const row=await c.env.DB.prepare('SELECT * FROM personal_expenses WHERE id=? AND deleted_at IS NULL').bind(id).first<MovementRow>()
+  if(!row)throw notFound()
+  return c.json(movementDto(row))
+})
+
 moneyRoutes.patch('/native/money/movements/:id', async (c) => {
   const id = readId(c)
   const input = await readBody(c, updateMovementBody)
