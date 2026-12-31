@@ -1,7 +1,7 @@
 export type Space = 'work' | 'money' | 'agents'
 
 export type MoneySection = 'overview' | 'movements' | 'obligations' | 'budget' | 'close'
-export type WorkListKind = 'inbox' | 'today' | 'upcoming' | 'anytime' | 'blocked' | 'done'
+export type WorkListKind = 'inbox' | 'today' | 'upcoming' | 'anytime' | 'someday' | 'blocked' | 'done'
 
 export const SPACE_LABEL: Record<Space, string> = {
   work: 'Work',
@@ -41,6 +41,7 @@ export function spaceForRoute(pathname: string, tab?: string): Space | null {
     pathname === '/inbox' ||
     pathname === '/upcoming' ||
     pathname === '/anytime' ||
+    pathname === '/someday' ||
     pathname === '/blocked' ||
     pathname === '/done' ||
     pathname === '/projects' ||
@@ -57,6 +58,7 @@ const TITLES: Record<string, string> = {
   '/inbox': 'Inbox',
   '/upcoming': 'Upcoming',
   '/anytime': 'Anytime',
+  '/someday': 'Someday',
   '/blocked': 'Blocked',
   '/done': 'Done',
   '/completed': 'Completed',

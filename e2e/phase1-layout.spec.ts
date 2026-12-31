@@ -40,7 +40,7 @@ test('layout, consistent native counts and honest data health', async ({page,req
   const heading=await page.getByRole('heading',{name:'Upcoming',exact:true}).boundingBox()
   const subtitle=await page.getByText('Tasks scheduled or due in the days ahead.',{exact:true}).boundingBox()
   expect(heading&&subtitle&&heading.y+heading.height<=subtitle.y+1).toBeTruthy()
-  await expect(page.getByRole('list',{name:'Upcoming tasks'})).toBeVisible()
+  await expect(page.getByRole('list',{name:/^Upcoming tasks/}).first()).toBeVisible()
   await screenshot('upcoming')
   await audit('upcoming')
   await page.goto('/blocked')

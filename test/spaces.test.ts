@@ -133,7 +133,7 @@ test('native task views, search, pagination, and counts work cleanly', async (t)
   assert.equal(counts.body.inbox, 1)
   assert.equal(counts.body.today, 1)
   assert.equal(counts.body.upcoming, 1)
-  assert.equal(counts.body.anytime, 2) // Ship redesign + Clean up old notes
+  assert.equal(counts.body.anytime, 1) // only unscheduled Clean up old notes; Today is disjoint
   assert.equal(counts.body.blocked, 1)
   assert.equal(counts.body.done, 1)
   assert.equal(counts.body.todayTrackedSeconds, 5400)

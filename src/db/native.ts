@@ -33,6 +33,10 @@ export const tasks = sqliteTable(
     priority: text().$type<'low' | 'medium' | 'high' | 'urgent'>().notNull().default('medium'),
     estimate_minutes: integer(),
     focus_pin: integer().notNull().default(0),
+    someday: integer().notNull().default(0),
+    evening: integer().notNull().default(0),
+    today_pick_date: text(),
+    today_pick_rank: integer(),
     focus_rank: integer(),
     board_rank: text(),
     start_date: text(),
@@ -50,6 +54,8 @@ export const tasks = sqliteTable(
     index('tasks_project_status').on(t.project_id, t.status),
     index('tasks_planned_for_date').on(t.planned_for_date),
     index('tasks_status').on(t.status),
+    index('tasks_pick_date').on(t.today_pick_date,t.today_pick_rank),
+    index('tasks_start_date').on(t.start_date),
   ],
 )
 
@@ -449,4 +455,19 @@ export const project_operation_receipts = sqliteTable('project_operation_receipt
   fingerprint: text().notNull(),
   result_json: text().notNull(),
   created_at: integer().notNull(),
+})
+
+export const day_plans = sqliteTable('day_plans', {
+  local_date:text().primaryKey().notNull(),
+  planned_at:integer(),
+  shutdown_at:integer(),
+  note:text(),
+  picks_json:text().notNull().default('[]'),
+  revision:integer().notNull().default(1),
+})
+
+export const task_plan_operations = sqliteTable('task_plan_operations',{
+  operation_id:text().primaryKey().notNull(),
+  fingerprint:text().notNull(),
+  created_at:integer().notNull(),
 })

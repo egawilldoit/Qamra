@@ -1,4 +1,3 @@
-import { useOpenTask } from '../lib/task-navigation'
 import { Link } from '@tanstack/react-router'
 import { Bot, ChevronLeft, ChevronRight, Clock, Star, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -14,11 +13,14 @@ import { useEgaSync, useNativeToday } from '../components/native'
 import { formatHoursShort } from '../components/timer'
 import { PageHeader, Section } from '../components/section'
 import { SkeletonRows } from '../components/states'
-import { InlineQuickAdd, WorkTaskRow, useNativeTaskCounts } from '../components/work-tasks'
+import { InlineQuickAdd, useNativeTaskCounts } from '../components/work-tasks'
 import { formatInstant, formatPlanDate, formatWeekdayDate, useNow } from '../lib/format'
 import { useOverview, useSettings, useToday } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
 import { useMoneySummary } from '../lib/money-summary'
+import { MorningPlan,NowCard,OverdueTriage,ShutdownPlan,TodayTaskSection } from '../components/today/daily-plan'
+import { Stack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 
 const BLOCKS: { block: PlanBlock; title: string }[] = [
   { block: 'in_progress', title: 'In progress' },
@@ -85,7 +87,7 @@ export function TodayView() {
   const isActualToday=selectedDate===today
   const dateReady=Boolean(selectedDate)
   const canRead=Boolean(search.date||settings||counts||(settingsQuery.isError&&countsQuery.isError))
-  const nativeQuery=useNativeToday(selectedDate,canRead)
+  const nativeQuery=useNativeToday(selectedDate,canRead,isActualToday)
   const syncQuery=useEgaSync()
   const egaSyncEnabled=syncQuery.data?.egaSyncEnabled??nativeQuery.data?.egaSyncEnabled??false
   const egaQuery=useToday(selectedDate,egaSyncEnabled&&canRead)
@@ -95,14 +97,11 @@ export function TodayView() {
   const moneyQuery = useMoneySummary()
   const overview = useOverview().data
 
-  const setSelectedTask = useOpenTask()
-  const [showDone,setShowDone] = useState(false)
-
-  const tasks = nativeQuery.data?.tasks ?? []
-  const openTasks = tasks.filter((t) => t.status !== 'done' && t.status !== 'canceled' && t.status !== 'blocked')
-  const blockedTasks = tasks.filter((t) => t.status === 'blocked')
-  const doneTasks = tasks.filter((t) => t.status === 'done')
-
+  const [ritual,setRitual]=useState<'morning'|'shutdown'|null>(null)
+  const data=nativeQuery.data
+  const sections=data?.sections
+  useEffect(()=>setRitual(null),[selectedDate,isActualToday])
+  const clock=new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now)
   const trackedSeconds = nativeQuery.data?.trackedSeconds ?? 0
   const moneyData = moneyQuery.data
   const dailyLeft =
@@ -203,57 +202,36 @@ export function TodayView() {
         <p className="px-2.5 py-2 text-sm text-ink-soft">Loading today’s date…</p>
       )}
 
-      {/* Native Tasks List */}
       {nativeQuery.isError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-panel border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
           <span>Could not load today’s tasks.</span>
           <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
         </div>
-      ) : !canRead || nativeQuery.isLoading ? (
+      ) : !canRead || nativeQuery.isLoading || !data || !sections ? (
         <SkeletonRows rows={5} />
       ) : (
-        <div className="space-y-6">
-          {openTasks.length === 0 && blockedTasks.length === 0 && doneTasks.length === 0 ? (
-            <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center">
-              <p className="text-sm font-medium text-ink">Nothing planned for {isActualToday ? 'today' : formatWeekdayDate(selectedDate)}.</p>
-              <p className="mt-1 text-xs text-ink-soft">Type above or press N to add a task, or pick one from Inbox or Anytime.</p>
-            </div>
-          ) : null}
-
-          {openTasks.length > 0 ? (
-            <ul aria-label="Today's tasks" className="divide-y divide-line/60">
-              {openTasks.map((task) => (
-                <WorkTaskRow key={task.id} task={task} today={today} showProject onSelect={setSelectedTask} />
-              ))}
-            </ul>
-          ) : null}
-
-          {blockedTasks.length > 0 ? (
-            <section aria-label="Blocked tasks" className="space-y-1.5">
-              <h2 className="px-2.5 text-xs font-semibold tracking-wide text-danger uppercase">
-                Blocked ({blockedTasks.length})
-              </h2>
-              <ul className="divide-y divide-line/60">
-                {blockedTasks.map((task) => (
-                  <WorkTaskRow key={task.id} task={task} today={today} showProject onSelect={setSelectedTask} />
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          {doneTasks.length > 0 ? (
-            <section aria-label="Completed today" className="space-y-1.5">
-              <Button variant="quiet" size="sm" aria-expanded={showDone} onClick={()=>setShowDone(open=>!open)}>
-                Done today ({doneTasks.length})
-              </Button>
-              {showDone ? <ul className="divide-y divide-line/50">
-                {doneTasks.map((task) => (
-                  <WorkTaskRow key={task.id} task={task} today={today} showProject onSelect={setSelectedTask} />
-                ))}
-              </ul> : null}
-            </section>
-          ) : null}
-        </div>
+        <Stack gap={4}>
+          {isActualToday?<Stack gap={2}>
+            <Stack direction="horizontal" align="center" wrap="wrap" gap={2}>
+              <Button variant={!data.plan.plannedAt?'primary':'quiet'} disabled={!!data.plan.shutdownAt} onClick={()=>setRitual('morning')}>{data.plan.plannedAt?'Edit morning plan':'Morning plan'}</Button>
+              <Button variant={clock>='17:30'&&!data.plan.shutdownAt?'primary':'quiet'} disabled={!!data.plan.shutdownAt} onClick={()=>setRitual('shutdown')}>{data.plan.shutdownAt?'Day shut down':'Shutdown'}</Button>
+              {data.plan.plannedAt?<Text color="secondary">Plan saved</Text>:null}
+              {data.plan.shutdownAt?<Text color="secondary">{data.plan.note||'Shutdown recorded'}</Text>:null}
+            </Stack>
+            <NowCard picks={sections.picks} also={sections.also}/>
+          </Stack>:<Text color="secondary">Tasks currently associated with this date, not a historical snapshot.</Text>}
+          <Section title={isActualToday?"Today's picks":"Picks for this date"} count={sections.picks.length}>
+            {!sections.picks.length?<Text color="secondary">Choose 3–5 priorities for the day.</Text>:<TodayTaskSection title="Picks in order" rows={sections.picks} date={selectedDate}/>}
+            {isActualToday&&!data.plan.shutdownAt?<Button size="sm" variant="quiet" onClick={()=>setRitual('morning')}>Add pick</Button>:null}
+          </Section>
+          <TodayTaskSection title="Also today" rows={sections.also} date={selectedDate}/>
+          {isActualToday?<Section title={'Overdue: decide ('+sections.overdue.length+')'}><OverdueTriage tasks={sections.overdue} date={selectedDate}/></Section>:null}
+          <TodayTaskSection title="This Evening" rows={sections.evening} date={selectedDate}/>
+          <TodayTaskSection title="Done today" rows={sections.done} date={selectedDate} collapsed/>
+          {data.truncated?<Text color="secondary">Showing the first 300 tasks. Use Work lists to see the rest.</Text>:null}
+          {ritual==='morning'&&isActualToday?<MorningPlan data={data} close={()=>setRitual(null)}/>:null}
+          {ritual==='shutdown'&&isActualToday?<ShutdownPlan data={data} close={()=>setRitual(null)}/>:null}
+        </Stack>
       )}
 
       {egaSyncEnabled ? (

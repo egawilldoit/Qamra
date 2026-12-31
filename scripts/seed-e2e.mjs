@@ -25,7 +25,7 @@ const tasks = Array.from({length:500},(_,i)=>{
   const name = ['Prepare morning plan','Review design notes','Write receipt tests','Recurring demo review','Overdue demo task'][i] ?? 'Synthetic task '+i
   const recurrence = i===3?JSON.stringify({rule:'daily',anchorDate:today,timezone:zone,nextOccurrenceDate:day(1)}):null
   return ['e2e-task-'+i,i%20===19?'p_inbox':'e2e-project-'+(i%80),name,status,status==='blocked'?'Waiting for synthetic review':null,
-    i%5===0?'high':'medium',30,i%13===0?day(-3):i%7===0?day(2):null,i<7?today:i%17===0?day(-7):null,recurrence,status==='done'?now-3600000:null,now,now]
+    i%5===0?'high':'medium',30,i%13===0?day(-3):i%9===0?day(2):null,i<7?today:i%17===0?day(-7):null,recurrence,status==='done'?now-3600000:null,now,now]
 })
 insert('tasks',['id','project_id','title','status','blocked_reason','priority','estimate_minutes','due_date','planned_for_date','recurrence','completed_at','created_at','updated_at'],tasks)
 insert('task_sessions',['id','task_id','started_at','ended_at','duration_seconds','outcome','handoff_note','actor_kind','local_date','created_at','updated_at'],

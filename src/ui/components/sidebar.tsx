@@ -267,6 +267,15 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
           onNavigate={onNavigate}
         />
         <SpaceNavRow
+          to="/someday"
+          label="Someday"
+          icon={Moon}
+          iconClass="text-ink-soft"
+          count={counts?.someday}
+          active={pathname === '/someday'}
+          onNavigate={onNavigate}
+        />
+        <SpaceNavRow
           to="/blocked"
           label="Blocked"
           icon={OctagonAlert}

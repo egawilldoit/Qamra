@@ -315,3 +315,105 @@ Desktop LCP light/dark 1508/1116 ms, Android 4512/3400 ms; near-zero CLS;
 longest tasks 205/193/999/586 ms. These are constrained local timings.
 Initial JS/CSS gzip 371.88/70.29 kB, lazy settings 7.58 kB.
 Migration 0011 was applied only in local synthetic D1. Phase 6 uses 0012.
+
+## Phase 6 — Daily plan, exclusive work lists
+
+The current-day Work lists share one SQL CASE: Blocked, Someday, Today,
+Upcoming, Inbox, Anytime. A task in progress or picked belongs to Today;
+a deliberate future plan date preserves an older deadline but removes it
+from the overdue decision queue. Undated focus pins remain Today;
+Someday and Blocked outrank a plan. Completed tasks are separate.
+Upcoming and Done group by local date; start and due dates are distinct.
+Counts and analytics use the same classifier. Historical Today is
+explicitly a view of currently associated tasks rather than a past
+snapshot; saved day-plan receipt retains the selected task IDs.
+
+Today has the Now card (true timer or first pick), 3–5 ordered picks,
+Also today, overdue age groups with bounded single/bulk decisions,
+This Evening, and collapsible Done. Captured tasks can be moved to Today,
+Evening or Someday from Work lists or edited in the drawer. Blocked rows
+show reason and Unblock, without Start. The timer refuses new blocked,
+closed, archived or Someday tasks. Running timers remain stoppable.
+Morning review guides overdue decisions, picks, and capacity. Capacity
+is an estimate using saved meeting/break blocks in the 08:00–18:00
+Casablanca window, not live calendar availability; unavailable is
+explicit. Daily target is from settings. Shutdown is highlighted from
+17:30 and can be manually completed earlier with decisions on every
+unfinished pick, running timer stopped/logged, links to Money and Needs
+me and a note. Anytime clears dates; an Inbox task returns to Inbox if
+it has no project assignment. No automatic money writes or bot actions.
+
+Migration 0012_daily_plan.sql adds task flags/ranks, day_plans, and
+immutable task_plan_operations retry receipts. It must follow
+0011_project_operation_receipts.sql. Existing migrations unchanged.
+Bulk actions (maximum 50) and plan/shutdown saves use per-task revisions,
+a date/revision guard and receipt in an atomic D1 batch. Done generates
+the next recurrence within the batch; repeated operations do not repeat
+completion. Exact task-create retry returns the same ID after later edits,
+including the inline capture and quick-create forms. No deployment or
+remote migration.
+
+Research and decisions:
+- [Things lists](https://culturedcode.com/things/support/articles/4001304/)
+  distinguish date-driven work from available and deferred ideas.
+- [Things scheduling](https://culturedcode.com/things/support/articles/2803579/)
+  separates start/planning date from an actual deadline.
+- [Sunsama morning flow](https://help.sunsama.com/docs/getting-started/basics/daily-planning-the-basics/)
+  checks workload before confirming a plan.
+- [Sunsama shutdown](https://help.sunsama.com/docs/usage-guides/daily-highlights/)
+  records reflection and unfinished-work decisions, not automatic work.
+- [D1 batch limits](https://developers.cloudflare.com/d1/platform/limits/)
+  permit an atomic bounded batch as one invocation query; no N+1 calls.
+- [Astryx](https://astryx.atmeta.com/docs/styling) precompiled component
+  layers must follow Tailwind reset/preflight. The earlier order allowed
+  preflight to remove native button backgrounds and padding. Corrected
+  the layer order without loosening CSP. Stepper, Dialog, Button, Text,
+  Heading, Stack, CheckboxInput, TextInput, TextArea and lazy DateInput
+  power the rituals. Selector's mobile popover became hidden after a
+  reschedule, so the tested direct choice buttons are used instead.
+
+Three review passes:
+1. Correctness: disjoint lists, future plan versus overdue deadline,
+   revision conflict and forced transaction rollback, recurring next
+   occurrence exactly once, operation replay, timer exclusion and local
+   midnight. Corrected seed fixture: future due dates must belong to
+   available tasks, not only terminal/blocked tasks.
+2. UX: mobile selector was unreliable, direct choice buttons fixed it;
+   grouped lists have meaningful date names, compact confirmation and
+   real button treatment, Done collapsed by default. All test data synthetic.
+3. Code/performance/security: bound SQL, modest operation limit, no
+   unapproved writes, DateInput dynamically loaded, static Astryx layer
+   fix instead of weakened CSP. Worker production CPU not measured.
+
+Phase 6 final local evidence: 85/85 unit tests, typecheck/build green,
+28/28 real browser journeys (7 specs × four viewport/theme variants),
+74 axe audits with zero serious/critical, all 24 new screenshots reviewed.
+Local LCP desktop light/dark 928/860 ms, Android 3004/2660 ms; CLS near
+zero; longest tasks 93/89/594/585 ms. Constrained Android timing remains
+above the Phase 9 gate. Initial JS/CSS gzip 392.85/69.93 kB, lazy
+DateInput 48.77 kB only requested for custom reschedule. No live writes.
+
+Phase 6 CodeRabbit review: eleven minor findings addressed. Half-hour
+timezone transitions retain exact wall-clock boundaries; Work-list dates
+are reactive and the Today query distinguishes preview from actual day.
+Moving a pick to evening clears both rank and date. Morning re-reviews
+refresh retained picks after their own triage and remove deferred picks.
+Shutdown preserves its exact submitted request across lost responses.
+Concurrent exact bulk/plan/shutdown retries recheck the durable receipt
+before rejecting a stale preflight. Timer start retry retires its key once
+the running session is observed, and unavailable tasks cannot restart
+while an existing running timer can still be stopped. Shared plan-dialog
+width token and Astryx Stack wrappers; compact accessible pick-removal
+icon avoids mobile label clipping. No production state touched.
+
+Review-fix verification: 88/88 unit tests, all 28 browser journeys and
+74 clean axe audits. The real local D1 smoke loses a timer-start HTTP
+response, stops the observed session, then starts a fresh session; the
+morning journey goes Back, triages a selected task, then confirms; the
+shutdown journey loses a committed response and retries the identical
+payload/operation ID. Local LCP desktop 1436/1680 ms, Android 3632/4160 ms;
+CLS near zero; longest tasks 207/276/606/764 ms; constrained local machine.
+Initial review-fix build JS/CSS gzip 393.18/69.96 kB, lazy DateInput 48.78 kB.
+Final small pick-removal icon polish: typecheck and four daily-plan
+browser variants passed again, 24 axe audits clean; all new ritual
+screenshots regenerated. Final JS/CSS gzip 393.19/69.96 kB.

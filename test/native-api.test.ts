@@ -448,3 +448,175 @@ test('bulk no-op receipt conflicts after intervening rename even when archive st
   assert.equal(renamed.status,200)
   assert.equal((await call('POST','/api/native/projects/bulk',payload)).status,409)
 })
+
+test('work lists are mutually exclusive with explicit plan precedence and local-day triage',async()=>{
+  const {db,call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const {addDays}=await import('../src/domain/time.ts')
+  const yesterday=addDays(date,-1),tomorrow=addDays(date,1)
+  const project=(await call('POST','/api/native/projects',{name:'Plan fixture'})).body
+  const create=async(title:string,fields:Record<string,unknown>={})=>(await call('POST','/api/native/tasks',{title,projectId:project.id,...fields})).body
+  const a=await create('Past deadline',{dueDate:yesterday})
+  const b=await create('Decided today',{plannedForDate:date,dueDate:yesterday})
+  const c=await create('Decided later',{plannedForDate:tomorrow,dueDate:yesterday})
+  const d=await create('Someday priority',{someday:true,plannedForDate:date})
+  const e=await create('Blocked priority',{status:'blocked',someday:true,plannedForDate:date})
+  const f=await create('Available')
+  const g=await create('Inbox now',{projectId:'p_inbox',status:'in_progress',plannedForDate:tomorrow})
+  const h=await create('Inbox capture',{projectId:'p_inbox'})
+  const i=await create('Future start')
+  db.prepare('UPDATE tasks SET start_date=? WHERE id=?').run(tomorrow,i.id)
+  const j=await create('Evening',{evening:true,plannedForDate:date})
+  const counts=(await call('GET','/api/native/tasks/counts')).body
+  const ids=new Set<string>()
+  const expected={inbox:[h.id],today:[a.id,b.id,g.id,j.id],upcoming:[c.id,i.id],anytime:[f.id],someday:[d.id],blocked:[e.id]}
+  for(const [view,want] of Object.entries(expected)){
+    const list=(await call('GET','/api/native/tasks?view='+view)).body
+    assert.equal(list.total,counts[view])
+    assert.deepEqual(list.data.map((t:{id:string})=>t.id).sort(),want.sort())
+    for(const t of list.data){assert.ok(!ids.has(t.id));ids.add(t.id)}
+  }
+  assert.equal(ids.size,10)
+  const result=(await call('GET','/api/native/today')).body
+  assert.deepEqual(result.sections.overdue.map((t:{id:string})=>t.id),[a.id])
+  assert.deepEqual(result.sections.also.map((t:{id:string})=>t.id).sort(),[b.id,g.id].sort())
+  assert.deepEqual(result.sections.evening.map((t:{id:string})=>t.id),[j.id])
+  const old=(await call('GET','/api/native/today?date='+yesterday)).body
+  assert.ok(!old.tasks.some((t:{id:string})=>t.id===g.id))
+})
+
+test('bulk task triage is atomic, immutable, replay safe, and completion generates recurrence once',async()=>{
+  const {db,call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const {addDays}=await import('../src/domain/time.ts')
+  const yesterday=addDays(date,-1),tomorrow=addDays(date,1)
+  const create=async(title:string)=>(await call('POST','/api/native/tasks',{title,dueDate:yesterday})).body
+  const a=await create('Triage A'),b=await create('Triage B'),c=await create('Triage C'),d=await create('Triage D')
+  const e=await create('Recurring triage')
+  const recurring=(await call('PATCH','/api/native/tasks/'+e.id,{recurrence:{rule:'daily',anchorDate:date,timezone:'Africa/Casablanca'},revision:e.revision})).body
+  const changes=[{id:a.id,revision:a.revision,action:'today'},{id:b.id,revision:b.revision,action:'reschedule',date:tomorrow},{id:c.id,revision:c.revision,action:'someday'},{id:d.id,revision:d.revision,action:'drop'},{id:e.id,revision:recurring.revision,action:'done'}]
+  const payload={date,operationId:crypto.randomUUID(),changes}
+  const invalid=await call('POST','/api/native/tasks/bulk',{...payload,changes:[...changes.slice(0,4),{...changes[4],revision:999}]})
+  assert.equal(invalid.status,409)
+  assert.equal((await call('GET','/api/native/tasks/'+a.id)).body.plannedForDate,null)
+  db.exec("CREATE TRIGGER failing_triage BEFORE UPDATE ON tasks WHEN OLD.title='Triage D' BEGIN SELECT RAISE(ABORT,'fixture triage failure'); END")
+  await assert.rejects(()=>call('POST','/api/native/tasks/bulk',payload),/fixture triage failure/)
+  assert.equal((await call('GET','/api/native/tasks/'+a.id)).body.plannedForDate,null)
+  db.exec('DROP TRIGGER failing_triage')
+  const result=await call('POST','/api/native/tasks/bulk',payload)
+  assert.equal(result.status,200);assert.equal(result.body.changed,5)
+  assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.dueDate,yesterday)
+  assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.plannedForDate,tomorrow)
+  assert.equal((await call('GET','/api/native/tasks/'+c.id)).body.someday,true)
+  assert.equal((await call('GET','/api/native/tasks/'+d.id)).body.status,'canceled')
+  assert.equal((await call('GET','/api/native/tasks/'+e.id)).body.status,'done')
+  const count=()=>Number((db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE title='Recurring triage'").get() as {n:number}).n)
+  assert.equal(count(),2)
+  assert.equal((await call('POST','/api/native/tasks/bulk',payload)).body.changed,0)
+  assert.equal(count(),2)
+  assert.equal((await call('POST','/api/native/tasks/bulk',{...payload,changes:changes.slice(0,1)})).status,409)
+  assert.equal((await call('POST','/api/native/tasks/bulk',{...payload,date:yesterday,operationId:crypto.randomUUID()})).status,400)
+})
+
+test('morning plan persists ordered picks, shutdown applies decisions atomically only after timer stops',async()=>{
+  const {db,call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
+  const a=await make('First'),b=await make('Second'),c=await make('Third')
+  const input={date,operationId:crypto.randomUUID(),revision:0,picks:[a,b,c].map(t=>({id:t.id,revision:t.revision}))}
+  assert.equal((await call('POST','/api/native/day-plan',{...input,picks:input.picks.slice(0,2)})).status,400)
+  const result=await call('POST','/api/native/day-plan',input)
+  assert.equal(result.status,200);assert.deepEqual(result.body.pickIds,[a.id,b.id,c.id])
+  assert.ok(result.body.plannedAt)
+  assert.equal((await call('POST','/api/native/day-plan',input)).body.revision,1)
+  const today=(await call('GET','/api/native/today')).body
+  assert.deepEqual(today.sections.picks.map((t:{id:string})=>t.id),[a.id,b.id,c.id])
+  const changes=today.sections.picks.map((t:{id:string;revision:number},n:number)=>({id:t.id,revision:t.revision,action:['done','someday','anytime'][n]}))
+  const shutdown={date,operationId:crypto.randomUUID(),revision:1,changes,note:'Finished focused work'}
+  assert.equal((await call('POST','/api/native/day-plan/shutdown',{...shutdown,changes:changes.slice(0,2)})).status,409)
+  const now=Date.now()
+  db.prepare("INSERT INTO task_sessions(id,task_id,started_at,created_at,updated_at) VALUES('plan-running',?,?,?,?)").run(a.id,now-1000,now,now)
+  assert.equal((await call('POST','/api/native/day-plan/shutdown',shutdown)).status,400)
+  db.prepare("UPDATE task_sessions SET ended_at=?,duration_seconds=1 WHERE id='plan-running'").run(now)
+  const closed=await call('POST','/api/native/day-plan/shutdown',shutdown)
+  assert.equal(closed.status,200);assert.ok(closed.body.shutdownAt);assert.equal(closed.body.note,'Finished focused work')
+  assert.equal((await call('POST','/api/native/day-plan/shutdown',shutdown)).body.revision,2)
+  const final=(await call('GET','/api/native/today')).body
+  assert.equal(final.sections.picks.length,0);assert.equal(final.plan.shutdownAt,closed.body.shutdownAt)
+  assert.equal((await call('GET','/api/native/tasks/'+a.id)).body.status,'done')
+  assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.someday,true)
+  assert.equal((await call('POST','/api/native/day-plan',{...input,operationId:crypto.randomUUID()})).status,409)
+})
+
+test('task creation exact retry retains identity after editing the task',async()=>{
+  const {call}=setup()
+  const payload={title:'Lost task response',idempotencyKey:'ui:12345678-1234-4321-a123-123456789abc'}
+  const a=await call('POST','/api/native/tasks',payload)
+  assert.equal(a.status,201)
+  const changed=await call('PATCH','/api/native/tasks/'+a.body.id,{title:'New title',revision:a.body.revision})
+  assert.equal(changed.status,200)
+  const retry=await call('POST','/api/native/tasks',payload)
+  assert.equal(retry.status,200);assert.equal(retry.body.id,a.body.id);assert.equal(retry.body.title,'New title')
+  assert.equal((await call('POST','/api/native/tasks',{...payload,title:'Different'})).status,409)
+})
+
+test('planning uses Casablanca local midnight, not the UTC calendar date',async(t)=>{
+  const {localDate,localHourStart}=await import('../src/domain/time.ts')
+  const instant=Date.parse('2026-09-15T23:30:00Z')
+  t.mock.method(Date,'now',()=>instant)
+  const {db,call}=setup()
+  db.exec("UPDATE settings SET planning_zone='Africa/Casablanca' WHERE id=1")
+  const date=localDate(instant,'Africa/Casablanca')
+  assert.equal(date,'2026-09-16')
+  assert.equal(localDate(localHourStart(date,18,'Africa/Casablanca'),'Africa/Casablanca'),date)
+  const task=(await call('POST','/api/native/tasks',{title:'Local plan',plannedForDate:date})).body
+  assert.ok((await call('GET','/api/native/today')).body.sections.also.some((x:{id:string})=>x.id===task.id))
+  const bad=await call('POST','/api/native/tasks/bulk',{date:'2026-09-15',operationId:crypto.randomUUID(),changes:[{id:task.id,revision:task.revision,action:'today'}]})
+  assert.equal(bad.status,400)
+})
+
+test('upcoming ordering uses future plan/start/deadline, never a past start date',async()=>{
+  const {db,call}=setup()
+  const {addDays}=await import('../src/domain/time.ts')
+  const today=(await call('GET','/api/native/today')).body.date
+  const a=(await call('POST','/api/native/tasks',{title:'Later deadline',dueDate:addDays(today,8)})).body
+  db.prepare('UPDATE tasks SET start_date=? WHERE id=?').run(addDays(today,-3),a.id)
+  const b=(await call('POST','/api/native/tasks',{title:'Earlier start',dueDate:addDays(today,10)})).body
+  db.prepare('UPDATE tasks SET start_date=? WHERE id=?').run(addDays(today,2),b.id)
+  const c=(await call('POST','/api/native/tasks',{title:'Middle plan',dueDate:addDays(today,-1),plannedForDate:addDays(today,4)})).body
+  const list=await call('GET','/api/native/tasks?view=upcoming')
+  assert.equal(list.status,200)
+  assert.deepEqual(list.body.data.map((t:{id:string})=>t.id),[b.id,c.id,a.id])
+})
+
+test('half-hour timezone offset transitions keep the exact 08:00 and 18:00 capacity bounds',async()=>{
+  const {localHourStart,zonedParts}=await import('../src/domain/time.ts')
+  for(const date of ['2026-04-05','2026-10-04'])for(const hour of [8,18]){
+    const parts=zonedParts(localHourStart(date,hour,'Australia/Lord_Howe'),'Australia/Lord_Howe')
+    assert.equal(parts.hour,hour);assert.equal(parts.minute,0)
+  }
+})
+
+test('overlapping exact retries acknowledge the winner for bulk, morning plan and shutdown',async()=>{
+  const {call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const a=(await call('POST','/api/native/tasks',{title:'Overlap A'})).body
+  const b=(await call('POST','/api/native/tasks',{title:'Overlap B'})).body
+  const c=(await call('POST','/api/native/tasks',{title:'Overlap C'})).body
+  const bulk={date,operationId:crypto.randomUUID(),changes:[{id:a.id,revision:a.revision,action:'today'}]}
+  const simultaneous=await Promise.all([call('POST','/api/native/tasks/bulk',bulk),call('POST','/api/native/tasks/bulk',bulk)])
+  assert.deepEqual(simultaneous.map(x=>x.status),[200,200])
+  assert.deepEqual(simultaneous.map(x=>x.body.changed).sort(),[0,1])
+  const a2=(await call('GET','/api/native/tasks/'+a.id)).body
+  const plan={date,operationId:crypto.randomUUID(),revision:0,picks:[a2,b,c].map(t=>({id:t.id,revision:t.revision}))}
+  const plans=await Promise.all([call('POST','/api/native/day-plan',plan),call('POST','/api/native/day-plan',plan)])
+  assert.deepEqual(plans.map(x=>x.status),[200,200]);assert.deepEqual(plans.map(x=>x.body.revision),[1,1])
+  const state=(await call('GET','/api/native/today')).body
+  const updated=await call('PATCH','/api/native/tasks/'+c.id,{revision:state.sections.picks.find((x:{id:string})=>x.id===c.id).revision,evening:true,plannedForDate:date})
+  assert.equal(updated.status,200);assert.equal(updated.body.todayPickDate,null);assert.equal(updated.body.todayPickRank,null)
+  const after=(await call('GET','/api/native/today')).body
+  assert.deepEqual(after.sections.evening.map((x:{id:string})=>x.id),[c.id])
+  const shutdown={date,operationId:crypto.randomUUID(),revision:1,changes:after.sections.picks.map((x:{id:string;revision:number})=>({id:x.id,revision:x.revision,action:'done'})),note:'Parallel retry'}
+  const closes=await Promise.all([call('POST','/api/native/day-plan/shutdown',shutdown),call('POST','/api/native/day-plan/shutdown',shutdown)])
+  assert.deepEqual(closes.map(x=>x.status),[200,200]);assert.deepEqual(closes.map(x=>x.body.revision),[2,2])
+})

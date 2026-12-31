@@ -15,7 +15,7 @@ export type SearchHit={
 export type SearchResults={groups:Record<SearchGroup,SearchHit[]>}
 export const GROUP_LIMIT=8
 export const SEARCH_PAGES:SearchHit[]=[
-  ['Today','/','Work'],['Inbox','/inbox','Work'],['Upcoming','/upcoming','Work'],['Anytime','/anytime','Work'],['Blocked','/blocked','Work'],['Done','/done','Work'],['Projects','/projects','Work'],
+  ['Today','/','Work'],['Inbox','/inbox','Work'],['Upcoming','/upcoming','Work'],['Anytime','/anytime','Work'],['Someday','/someday','Work'],['Blocked','/blocked','Work'],['Done','/done','Work'],['Projects','/projects','Work'],
   ['Money overview','/money','Money'],['Spending','/money','Money','movements'],['Bills','/money','Money','obligations'],['Budget','/money','Money','budget'],['Close month','/money','Money','close'],
   ['Agents','/agents','Agents'],['Needs me','/needs-me','Agents'],['Working','/running','Agents'],['Pinned','/pinned','Agents'],['Bots and jobs','/bots','Agents'],['Completed runs','/completed','Agents'],['Activity','/activity','System'],['Settings','/settings','System'],['Connections','/settings/connections','System'],['Manage projects','/settings/projects','System']
 ].map(([label,to,detail,section])=>({id:'page:'+to+(section?':'+section:''),group:'pages',label:label!,to,detail:detail!,...(section?{search:{section}}:{})}))
