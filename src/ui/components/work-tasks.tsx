@@ -12,7 +12,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { Dialog } from 'radix-ui'
+import { Drawer } from '@astryxdesign/core/Drawer'
+import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs'
+import { useLocation, useNavigate } from '@tanstack/react-router'
+import { routeTitle } from '../lib/spaces'
+import { Heading } from '@astryxdesign/core/Heading'
+import { ErrorState, SkeletonRows } from './states'
+import { useCloseTask } from '../lib/task-navigation'
+import { useAppSearch } from '../lib/search'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
@@ -25,6 +32,7 @@ import {
   STATUS_LABEL,
   recurrenceLabel,
   useNativeProjects,
+  useNativeProject,
   type NativeSubtask,
   type NativeTask,
   type NativeTaskStatus,
@@ -316,49 +324,38 @@ export function WorkTaskRow({
   )
 }
 
-export function TaskDetailDialog({
-  task,
-  open,
-  onOpenChange,
-}: {
-  task: NativeTask | null
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  return (
-    <Dialog.Root open={open && task !== null} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]" />
-        <Dialog.Content className="dialog-in fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-line bg-surface text-ink shadow-overlay focus:outline-none">
-          {task ? <LiveTaskDetail key={task.id} initial={task} onClose={() => onOpenChange(false)} /> : null}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  )
-}
-
-/**
- * Reads the task by id so the drawer follows checklist, timer and other changes
- * made while it is open. The snapshot the list passed in is only the first paint.
- */
-function LiveTaskDetail({ initial, onClose }: { initial: NativeTask; onClose: () => void }) {
-  const live = useQuery({
-    queryKey: ['native', 'tasks', 'detail', initial.id] as const,
-    queryFn: ({ signal }) => api<NativeTask>('/api/native/tasks/' + enc(initial.id), { signal }),
-  })
-  const task = live.data ?? initial
-  // Keep the form mounted when loading fails, so edits made from the list snapshot are not lost.
-  return (
-    <>
-      {live.isError ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 text-sm text-warn">
-          The latest task details could not be loaded. Your edits are kept.
-          <Button variant="quiet" size="sm" onClick={() => void live.refetch()}>Try again</Button>
-        </p>
-      ) : null}
-      <TaskDetailBody task={task} onClose={onClose} />
-    </>
-  )
+export function TaskUrlDrawer(){
+  const search=useAppSearch(),id=search.task
+  const {pathname}=useLocation()
+  const navigate=useNavigate()
+  const close=useCloseTask()
+  const parentSearch=new URLSearchParams(Object.entries(search).filter((entry):entry is [string,string]=>entry[0]!=='task'&&typeof entry[1]==='string')).toString()
+  const parentHref=pathname+(parentSearch?'?'+parentSearch:'')
+  const parentProjectId=pathname.startsWith('/projects/')?pathname.slice('/projects/'.length):undefined
+  const parentProject=useNativeProject(parentProjectId??'',Boolean(id&&parentProjectId&&parentProjectId!=='unmapped')).data?.project
+  const parentLabel=parentProjectId==='unmapped'?'Unmapped':parentProjectId?parentProject?.name??'Project':routeTitle(pathname,search)
+  const live=useQuery({queryKey:['native','tasks','detail',id??''] as const,
+    queryFn:({signal})=>api<NativeTask>('/api/native/tasks/'+enc(id??''),{signal}),
+    enabled:Boolean(id),staleTime:0})
+  return <Drawer isOpen={Boolean(id)} onOpenChange={open=>{if(!open)close()}} label="Task details" width={440}
+    experimental={{isFullWidthOnMobile:true}} padding={0} purpose="form">
+    <div className="flex min-h-full flex-col">
+      {live.data?<>
+        <div className="px-4 pt-3">
+          <Breadcrumbs label="Task breadcrumb" variant="supporting">
+            <BreadcrumbItem href="/" onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){event.preventDefault();void navigate({to:'/'})}}}>Work</BreadcrumbItem>
+            <BreadcrumbItem href={parentHref} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){event.preventDefault();close()}}}>{parentLabel}</BreadcrumbItem>
+            <BreadcrumbItem isCurrent>{live.data.title}</BreadcrumbItem>
+          </Breadcrumbs>
+        </div>
+        {live.isError?<ErrorState error={live.error} onRetry={()=>void live.refetch()}/>:null}
+        <TaskDetailBody key={live.data.id} task={live.data} onClose={close}/>
+      </>:<>
+        <div className="flex items-center justify-between p-4"><Heading level={2}>Task details</Heading><IconButton label="Close task details" onClick={close}><X aria-hidden="true" className="size-4"/></IconButton></div>
+        {live.isError?<ErrorState error={live.error} onRetry={()=>void live.refetch()}/>:<SkeletonRows rows={4}/>}
+      </>}
+    </div>
+  </Drawer>
 }
 
 type TaskForm = {
@@ -519,14 +516,12 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
     <>
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
-          <Dialog.Title className="text-sm font-semibold text-ink">Task details</Dialog.Title>
+          <Heading level={2}>Task details</Heading>
           {task.status !== 'done' ? <TaskTimerButton taskId={task.id} taskTitle={task.title} /> : null}
         </div>
-        <Dialog.Close asChild>
-          <IconButton label="Close task details">
+        <IconButton label="Close task details" onClick={onClose}>
             <X aria-hidden="true" className="size-4" />
           </IconButton>
-        </Dialog.Close>
       </div>
 
       <form onSubmit={save} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">

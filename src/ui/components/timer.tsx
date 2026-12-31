@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Dialog } from 'radix-ui'
+import { Dialog as AstryxDialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Clock, Play, Plus, Square, Timer, Trash2, X } from 'lucide-react'
 import { startOfLocalDay } from '../../domain/time'
 import { useSettings } from '../lib/queries'
@@ -132,21 +133,9 @@ export function StopTimerDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-rail/60" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh_-_2rem)] w-[calc(100vw_-_2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-panel border border-line bg-surface p-5 text-ink shadow-overlay"
-        >
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <Dialog.Title className="text-lg font-semibold">Stop timer</Dialog.Title>
-            <Dialog.Close asChild>
-              <IconButton label="Close">
-                <X aria-hidden="true" className="size-4" />
-              </IconButton>
-            </Dialog.Close>
-          </div>
+    <AstryxDialog isOpen={open} onOpenChange={onOpenChange} width="28rem" purpose="form" className="qamra-stop-dialog">
+      <div className="px-4 pt-4"><DialogHeader title="Stop timer"/></div>
+      <div className="p-4">
           <p className="mb-3 text-sm text-ink-soft">
             <span className="font-medium text-ink">{session.taskTitle}</span> ({session.projectName}) ·{' '}
             <span className="tabular-nums">{formatDuration(elapsed)}</span>
@@ -209,9 +198,8 @@ export function StopTimerDialog({
               </Button>
             </div>
           </form>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </div>
+    </AstryxDialog>
   )
 }
 

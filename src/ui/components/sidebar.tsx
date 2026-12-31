@@ -25,12 +25,12 @@ import {
   LayoutDashboard,
   Cpu,
 } from 'lucide-react'
-import { type ReactNode, useId, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import type { ItemDto } from '../../shared/api'
 import { useBotBusy } from '../lib/bot-chat'
-import { storeFlag, storedFlag } from '../lib/flags'
+import { storeFlag, storedFlag, useSharedIds } from '../lib/flags'
 import { formatElapsed, useNow } from '../lib/format'
-import { useBots, useItems, useOverview, useProjects, useUnread } from '../lib/queries'
+import { useItems, useOverview, useProjects, useUnread } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
 import { SPACE_HOME, type MoneySection, type Space } from '../lib/spaces'
 import { useMoneySummary } from '../lib/money-summary'
@@ -39,6 +39,11 @@ import { useNativeProjects } from './native'
 import { NewDot } from './new-dot'
 import { StateGlyph } from './state-mark'
 import { useNativeTaskCounts } from './work-tasks'
+import { SkeletonRows } from './states'
+import { Tooltip } from '@astryxdesign/core/Tooltip'
+import { Button, IconButton } from './button'
+import { Stack } from '@astryxdesign/core/Stack'
+import { TextInput } from '@astryxdesign/core/TextInput'
 
 const MAX_AGENT_ROWS = 6
 const MAX_SIDEBAR_PROJECTS = 8
@@ -59,6 +64,7 @@ function SpaceNavRow({
   count,
   active,
   onNavigate,
+  section=false,
 }: {
   to: string
   search?: Record<string, string>
@@ -68,6 +74,7 @@ function SpaceNavRow({
   count?: number | string | null
   active: boolean
   onNavigate?: () => void
+  section?:boolean
 }) {
   const showCount = count !== undefined && count !== null && count !== 0 && count !== '0'
   return (
@@ -75,7 +82,7 @@ function SpaceNavRow({
       to={to}
       search={search}
       onClick={onNavigate}
-      aria-current={active ? 'page' : undefined}
+      aria-current={active ? (section?'location':'page') : undefined}
       className={ROW + ' ' + rowTone(active) + ' gap-2.5 px-2.5'}
     >
       <Icon
@@ -94,7 +101,7 @@ function SpaceNavRow({
 }
 
 /** Far-left desktop icon rail that switches between Work, Money, and Agents. */
-export function SpaceRail({
+function SpaceRail({
   space,
   needsMe,
   theme,
@@ -136,8 +143,7 @@ export function SpaceRail({
         {spaces.map(({ id, label, icon: Icon, badge }) => {
           const active = space === id && !pathname.startsWith('/settings') && pathname !== '/activity'
           return (
-            <Link
-              key={id}
+            <Tooltip key={id} content={label} placement="end"><Link
               to={SPACE_HOME[id]}
               aria-current={active ? 'page' : undefined}
               aria-label={badge && badge > 0 ? label + ', ' + badge + ' need you' : label}
@@ -164,7 +170,7 @@ export function SpaceRail({
                   {badge > 99 ? '99+' : badge}
                 </span>
               ) : null}
-            </Link>
+            </Link></Tooltip>
           )
         })}
       </div>
@@ -220,30 +226,8 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useLocation().pathname
   const search = useAppSearch()
   const counts = useNativeTaskCounts().data
-  const projects = useNativeProjects().data?.data ?? []
-  const unmapped = useProjects().data?.unmapped
-  const hasUnmapped = Boolean(
-    unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
-  )
-  const [filter, setFilter] = useState('')
-
-  const activeProjects = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    const list = projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived')
-    const filtered = q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list
-    return [...filtered].sort((a, b) => b.tasks.open - a.tasks.open || b.trackedSeconds - a.trackedSeconds || a.name.localeCompare(b.name))
-  }, [projects, filter])
-
-  const totalActiveProjects = useMemo(
-    () => projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived').length,
-    [projects],
-  )
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex min-h-7 items-center px-1">
-        <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">Work</span>
-      </div>
 
       <div className="space-y-0.5">
         <SpaceNavRow
@@ -313,7 +297,42 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 border-t border-line pt-2.5">
+    </div>
+  )
+}
+
+function ProjectSidebar({onNavigate}:{onNavigate?:()=>void}) {
+  const pathname=useLocation().pathname
+  const projectsQuery=useNativeProjects()
+  const projects = projectsQuery.data?.data ?? []
+  const unmapped = useProjects().data?.unmapped
+  const hasUnmapped = Boolean(
+    unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
+  )
+  const [filter, setFilter] = useState('')
+  const [pins,setPins]=useSharedIds('qamra-project-pins')
+  const [recent,setRecent]=useSharedIds('qamra-project-recents')
+  useEffect(()=>{
+    const id=pathname.startsWith('/projects/')?pathname.slice('/projects/'.length):null
+    if(id&&id!=='unmapped'){setRecent(old=>{if(old[0]===id)return old;const next=[id,...old.filter(x=>x!==id)].slice(0,25);return next})}
+  },[pathname,setRecent])
+  const togglePin=(id:string)=>setPins(old=>{const next=old.includes(id)?old.filter(x=>x!==id):[id,...old];return next})
+
+  const activeProjects = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    const list = projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived')
+    const filtered = q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list
+    const rank=(id:string,ids:string[])=>{const i=ids.indexOf(id);return i<0?ids.length:i}
+    return [...filtered].sort((a,b)=>rank(a.id,pins)-rank(b.id,pins)||rank(a.id,recent)-rank(b.id,recent)||a.name.localeCompare(b.name))
+  }, [projects, filter, pins, recent])
+
+  const totalActiveProjects = useMemo(
+    () => projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived').length,
+    [projects],
+  )
+
+  return (
+      <div className="mt-3 flex min-h-0 flex-col gap-2 border-t border-line pt-3">
         <div className="flex items-center justify-between px-1">
           <Link
             to="/projects"
@@ -322,32 +341,17 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
           >
             Projects {totalActiveProjects > 0 ? '(' + totalActiveProjects + ')' : ''}
           </Link>
-          <Link
-            to="/projects"
-            onClick={onNavigate}
-            className="text-xs font-medium text-accent no-underline hover:underline"
-          >
-            All
-          </Link>
+
         </div>
 
-        <div className="relative">
-          <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-soft" />
-          <input
-            type="search"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter projects…"
-            aria-label="Filter projects"
-            className="h-8 w-full rounded-control border border-line bg-surface/80 pr-2.5 pl-8 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:bg-surface focus:outline-none"
-          />
-        </div>
+        <TextInput type="search" value={filter} onChange={setFilter} label="Filter projects" isLabelHidden placeholder="Filter projects…"
+          startIcon={<Search aria-hidden="true" className="size-4"/>} width="100%"/>
 
         <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5">
           {activeProjects.slice(0, MAX_SIDEBAR_PROJECTS).map((p) => {
             const active = pathname === '/projects/' + p.id
             return (
-              <li key={p.id}>
+              <li key={p.id} className="flex items-center gap-0.5">
                 <Link
                   to="/projects/$id"
                   params={{ id: p.id }}
@@ -362,10 +366,11 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
                     <span className="shrink-0 text-xs tabular-nums text-ink-soft">{p.tasks.open}</span>
                   ) : null}
                 </Link>
+                <Tooltip content={pins.includes(p.id)?"Unpin "+p.name:"Pin "+p.name} placement="end" touchTrigger="none"><IconButton label={pins.includes(p.id)?"Unpin "+p.name:"Pin "+p.name} onClick={()=>togglePin(p.id)}><Pin aria-hidden="true" className={"size-3 "+(pins.includes(p.id)?"text-accent fill-accent":"text-ink-soft")} /></IconButton></Tooltip>
               </li>
             )
           })}
-          {activeProjects.length === 0 ? (
+          {projectsQuery.isPending ? <li><SkeletonRows rows={3}/></li> : activeProjects.length === 0 ? (
             <li className="px-2.5 py-2 text-xs text-ink-soft">
               {filter.trim() ? 'No matching projects.' : 'No active projects yet.'}
             </li>
@@ -397,7 +402,6 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
           ) : null}
         </ul>
       </div>
-    </div>
   )
 }
 
@@ -418,9 +422,6 @@ function MoneySidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex min-h-7 items-center px-1">
-        <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">Money</span>
-      </div>
 
       <div className="space-y-0.5">
         {items.map(({ section, label, icon, count }) => (
@@ -559,7 +560,8 @@ function AgentItemRow({ item, end, onNavigate }: { item: ItemDto; end?: ReactNod
 function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useLocation().pathname
   const overview = useOverview().data
-  const bots = useBots()
+  const botsQuery=useItems({view:'all',source:'hermes',kind:'bot'})
+  const bots=botsQuery.data?.pages.flatMap(page=>page.data)??[]
   const needsMe = useItems({ view: 'attention', limit: MAX_AGENT_ROWS })
   const pinned = useItems({ view: 'pinned', limit: MAX_AGENT_ROWS })
   const running = useItems({ view: 'running', limit: MAX_AGENT_ROWS })
@@ -575,7 +577,7 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       {/* Bench-inspired bots grid at the top */}
-      {bots.length > 0 ? (
+      {botsQuery.isPending ? <SkeletonRows rows={2}/> : botsQuery.isError && !bots.length ? <p className="text-xs text-ink-soft">Bots could not be loaded.</p> : bots.length > 0 ? (
         <div className="grid grid-cols-3 gap-1.5">
           {bots.slice(0, 9).map((bot) => (
             <AgentBotTile key={bot.id} bot={bot} onNavigate={onNavigate} />
@@ -606,7 +608,7 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
               ))}
             </ul>
           ) : (
-            <p className="px-2.5 py-1 text-xs text-ink-soft">All clear.</p>
+            <p className="px-2.5 py-1 text-xs text-ink-soft">{needsMe.isPending?"Checking…":overview?.attention.count.exact?"All clear.":"No known alerts."}</p>
           )}
         </AgentGroup>
 
@@ -671,22 +673,25 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
-export function SpaceSidebar({
-  space,
-  onNavigate,
-}: {
-  space: Space
-  onNavigate?: () => void
-}) {
-  return (
-    <div className="flex h-full w-full flex-col bg-sidebar p-3 text-ink select-none">
-      {space === 'work' ? (
-        <WorkSidebar onNavigate={onNavigate} />
-      ) : space === 'money' ? (
-        <MoneySidebar onNavigate={onNavigate} />
-      ) : (
-        <AgentsSidebar onNavigate={onNavigate} />
-      )}
+export function WorkspaceSidebar({space,collapsed=false,needsMe,theme,onToggleTheme,onNavigate}:{
+  space:Space;collapsed?:boolean;needsMe:number;theme:'light'|'dark';onToggleTheme:()=>void;onNavigate?:()=>void
+}){
+  const pathname=useLocation().pathname
+  if(collapsed)return <SpaceRail space={space} needsMe={needsMe} theme={theme} onToggleTheme={onToggleTheme}/>
+  const spaces=[{id:'work',label:'Work',icon:CheckSquare},{id:'money',label:'Money',icon:Wallet},{id:'agents',label:'Agents',icon:Bot}] as const
+  return <nav aria-label="Workspace navigation" className="flex h-full min-h-0 w-full flex-col bg-sidebar p-3 text-ink">
+    <Link to="/" className="mb-3 flex min-h-10 items-center gap-2 px-2 text-sm font-semibold text-ink no-underline" onClick={onNavigate}><span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-accent text-accent-ink">Q</span> Qamra</Link>
+    <Stack gap={1} className="shrink-0">
+      {spaces.map(({id,label,icon})=><SpaceNavRow key={id} section to={SPACE_HOME[id]} label={label} icon={icon} active={space===id&&!pathname.startsWith('/settings')} count={id==='agents'?needsMe:undefined} onNavigate={onNavigate}/>)}
+    </Stack>
+    <div className="my-3 min-h-0 flex-1 overflow-y-auto border-y border-line py-3">
+      {space==='work'?<WorkSidebar onNavigate={onNavigate}/>:space==='money'?<MoneySidebar onNavigate={onNavigate}/>:<AgentsSidebar onNavigate={onNavigate}/>}
+      <ProjectSidebar onNavigate={onNavigate}/>
     </div>
-  )
+    <div className="shrink-0 space-y-1">
+      <SpaceNavRow to="/activity" label="Activity" icon={Activity} active={pathname==='/activity'} onNavigate={onNavigate}/>
+      <SpaceNavRow to="/settings" label="Settings" icon={Settings} active={pathname.startsWith('/settings')} onNavigate={onNavigate}/>
+      <Button variant="quiet" size="sm" className="w-full justify-start" onClick={onToggleTheme}><span className="inline-flex items-center gap-2">{theme==='dark'?<Sun aria-hidden="true" className="size-4"/>:<Moon aria-hidden="true" className="size-4"/>} {theme==='dark'?'Light theme':'Dark theme'}</span></Button>
+    </div>
+  </nav>
 }

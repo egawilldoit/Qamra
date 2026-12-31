@@ -1,3 +1,4 @@
+import { useOpenTask } from '../lib/task-navigation'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { FolderKanban, Plus, Search } from 'lucide-react'
@@ -15,13 +16,12 @@ import {
   useNativeProjects,
   type NativeProject,
   type NativeProjectStatus,
-  type NativeTask,
 } from '../components/native'
 import { PageHeader, Section } from '../components/section'
 import { EmptyState, resolveEmpty } from '../components/states'
 import { ScopedHealthNote } from '../components/data-health'
 import { NativeTimerPanel } from '../components/timer'
-import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow } from '../components/work-tasks'
+import { InlineQuickAdd, WorkTaskRow } from '../components/work-tasks'
 import { api } from '../lib/api'
 import { formatUnits } from '../lib/format'
 import { useConnections, useProject, useProjects, useSettings } from '../lib/queries'
@@ -327,7 +327,7 @@ function MappedProject({ id }: { id: string }) {
   const zone = settings?.ownerZone ?? 'UTC'
   const planningZone = settings?.planningZone ?? 'Africa/Casablanca'
   const today = localDate(Date.now(), planningZone)
-  const [selectedTask, setSelectedTask] = useState<NativeTask | null>(null)
+  const setSelectedTask = useOpenTask()
   const [showDone, setShowDone] = useState(false)
 
   const projectName = nativeQuery.data?.project.name ?? cachedQuery.data?.project.name ?? 'Project'
@@ -488,13 +488,7 @@ function MappedProject({ id }: { id: string }) {
         </div>
       ) : null}
 
-      <TaskDetailDialog
-        task={selectedTask}
-        open={selectedTask !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedTask(null)
-        }}
-      />
+
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { useOpenTask } from '../lib/task-navigation'
 import { CalendarDays, CircleCheck, Inbox, Layers, type LucideIcon, OctagonAlert, Search } from 'lucide-react'
 import { useState } from 'react'
 import { localDate } from '../../domain/time'
@@ -5,10 +6,8 @@ import { Button } from '../components/button'
 import { PageHeader } from '../components/section'
 import { SkeletonRows } from '../components/states'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { type NativeTask } from '../components/native'
 import {
   InlineQuickAdd,
-  TaskDetailDialog,
   WorkTaskRow,
   useNativeTaskList,
   type TaskViewKey,
@@ -72,7 +71,7 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
   const today = localDate(Date.now(), zone)
   const [q, setQ] = useState('')
-  const [selectedTask, setSelectedTask] = useState<NativeTask | null>(null)
+  const setSelectedTask = useOpenTask()
   const query = useNativeTaskList({ view, q: q.trim() || undefined, limit: 50 })
 
   const tasks = query.data?.pages.flatMap((page) => page.data) ?? []
@@ -134,13 +133,7 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
         </div>
       )}
 
-      <TaskDetailDialog
-        task={selectedTask}
-        open={selectedTask !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedTask(null)
-        }}
-      />
+
     </div>
   )
 }

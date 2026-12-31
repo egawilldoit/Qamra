@@ -251,7 +251,7 @@ function BotDetail({ detail }: { detail: ItemDetailDto }) {
     return <SideChat key={side} item={item} conversation={side} beside={false} action={action} zone={zone} />
   }
   const main = (
-    <article className={`chat-page flex min-h-full min-w-0 flex-1 flex-col ${inPanel ? '' : 'mx-auto max-w-[760px]'}`}>
+    <article className={`chat-page flex min-h-full min-w-0 flex-1 flex-col ${inPanel ? '' : 'mx-auto w-full max-w-[var(--content-wide-width)]'}`}>
       <header className="chat-head z-10 grid items-center gap-2 pb-6 pt-2">
         <h2 className="sr-only">{botName(item.title)}</h2>
         <div className="chat-name flex min-w-0">

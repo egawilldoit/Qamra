@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useLocation } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
+import { Dialog as AstryxDialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { Drawer } from '@astryxdesign/core/Drawer'
+import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs'
+import { Heading } from '@astryxdesign/core/Heading'
+import { breadcrumbs, shortcutAction, JUMP_ROUTES } from './lib/navigation'
 import {
   Activity,
+  ArrowLeft,
   Bot,
   ChartColumn,
   CheckSquare,
@@ -24,6 +30,7 @@ import {
 import type { TimerDto } from '../shared/api'
 import {
   useConnections,
+  useItem,
   useOverview,
   useRevisionSync,
   useSessionExpired,
@@ -36,14 +43,14 @@ import { formatDuration, useNow } from './lib/format'
 import { storeFlag, storedFlag } from './lib/flags'
 import { SPACE_CREATE_LABEL, SPACE_HOME, SPACE_LABEL, routeTitle, spaceForRoute, type Space } from './lib/spaces'
 import { syncAppBadge } from './lib/pwa'
-import { Button } from './components/button'
+import { Button, IconButton } from './components/button'
 import { DataHealth } from './components/data-health'
 import { clientPlatform, shortcutHint } from './lib/platform'
 import { Announcer, useAnnounce } from './components/live-region'
-import { useEgaSync } from './components/native'
+import { useEgaSync, useNativeProject } from './components/native'
 import { Palette } from './components/palette'
 import { QuickCreateDialog } from './components/quick-create'
-import { SpaceRail, SpaceSidebar } from './components/sidebar'
+import { WorkspaceSidebar } from './components/sidebar'
 import { NativeTimerMark, useNativeTimer } from './components/timer'
 
 function cx(...values: Array<string | false | null | undefined>): string {
@@ -103,6 +110,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = useLocation().pathname
+  const navigate=useNavigate(),router=useRouter()
   const search = useAppSearch()
   const expired = useSessionExpired()
   const reachable = useRevisionSync()
@@ -126,6 +134,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [phoneMoreOpen, setPhoneMoreOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [helpOpen,setHelpOpen]=useState(false)
+  const chord=useRef(0)
 
   // The theme actually on screen. It leads the saved setting while a save is in
   // flight, and goes back to the saved setting if the save fails.
@@ -205,39 +215,37 @@ export function Shell({ children }: { children: ReactNode }) {
     setPhoneMoreOpen(false)
   }, [pathname, search.section, search.tab])
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K for palette, N for space-aware quick create
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        setPaletteOpen((open) => !open)
-        return
-      }
-      if (
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === 'n' &&
-        !isTypingTarget(event.target) &&
-        !paletteOpen &&
-        !createOpen &&
-        !(event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]'))
-      ) {
-        event.preventDefault()
-        setCreateOpen(true)
-      }
+  // Keyboard sequences are short lived and never steal input/dialog keystrokes.
+  useEffect(()=>{
+    const handler=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented||event.repeat)return
+      const dialog=paletteOpen||createOpen||helpOpen||phoneSpaceDrawer||phoneMoreOpen||
+        Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]')) ||
+        Boolean(event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]'))
+      const action=shortcutAction(event.key,event.metaKey||event.ctrlKey,event.altKey,isTypingTarget(event.target),dialog,Date.now()<chord.current)
+      chord.current=0
+      if(!action)return
+      event.preventDefault()
+      if(action==='chord')chord.current=Date.now()+1200
+      else if(action==='search')setPaletteOpen(true)
+      else if(action==='create')setCreateOpen(true)
+      else if(action==='help')setHelpOpen(true)
+      else void navigate({to:action})
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [paletteOpen, createOpen])
+    window.addEventListener('keydown',handler)
+    return()=>window.removeEventListener('keydown',handler)
+  },[paletteOpen,createOpen,helpOpen,phoneSpaceDrawer,phoneMoreOpen,navigate])
 
   const mainRef = useRef<HTMLElement>(null)
   const allConnections = connectionsQuery.data?.data ?? []
   const egaTimer = egaSyncEnabled ? (overview.data?.timer ?? null) : null
-  const pageTitle = routeTitle(pathname, search)
   const currentProjectId = pathname.startsWith('/projects/') ? pathname.slice('/projects/'.length).split('/')[0] : undefined
+  const project=useNativeProject(currentProjectId??'',Boolean(currentProjectId&&currentProjectId!=='unmapped')).data?.project
+  const itemId=pathname.startsWith('/items/')?pathname.slice('/items/'.length):undefined
+  const item=useItem(itemId).data?.item
+  const entity=currentProjectId==='unmapped'?'Unmapped':project?.name??item?.title
+  const crumbs=breadcrumbs(pathname,search,entity)
+  const pageTitle=entity??routeTitle(pathname,search)
   const onToday = pathname === '/' || pathname === '/today'
 
   const phoneTabs: { id: Space | 'more'; label: string; to?: string; icon: typeof CheckSquare; badge?: number }[] = [
@@ -256,15 +264,9 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
 
-      {/* Desktop Far-left Icon Rail + Space Sidebar */}
-      <div className="hidden min-[760px]:sticky min-[760px]:top-0 min-[760px]:flex min-[760px]:h-[100dvh] min-[760px]:shrink-0">
-        <SpaceRail space={space} needsMe={needsMe} theme={theme} onToggleTheme={toggleTheme} />
-        {sidebarOpen ? (
-          <aside aria-label={SPACE_LABEL[space] + ' navigation'} className="h-full w-[248px] shrink-0 border-r border-line">
-            <SpaceSidebar space={space} />
-          </aside>
-        ) : null}
-      </div>
+      <aside aria-label="Workspace sidebar" className={cx("hidden min-[760px]:sticky min-[760px]:top-0 min-[760px]:flex min-[760px]:h-[100dvh] min-[760px]:shrink-0 border-r border-line",sidebarOpen?"w-[248px]":"w-14")}>
+        <WorkspaceSidebar space={space} collapsed={!sidebarOpen} needsMe={needsMe} theme={theme} onToggleTheme={toggleTheme}/>
+      </aside>
 
       {/* Right Main Column */}
       <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col">
@@ -286,6 +288,7 @@ export function Shell({ children }: { children: ReactNode }) {
               )}
             </button>
 
+            {itemId?<IconButton label="Back" onClick={()=>router.history.canGoBack()?router.history.back():void navigate({to:'/agents'})}><ArrowLeft aria-hidden="true" className="size-4"/></IconButton>:null}
             {/* Phone space-navigation switcher */}
             <button
               type="button"
@@ -297,11 +300,11 @@ export function Shell({ children }: { children: ReactNode }) {
               <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" />
             </button>
 
-            {/* Desktop breadcrumb */}
-            <div className="hidden min-w-0 items-center gap-1.5 text-sm min-[760px]:flex">
-              <span className="text-ink-soft">{SPACE_LABEL[space]}</span>
-              <span aria-hidden="true" className="text-line-strong">/</span>
-              <span className="truncate font-semibold text-ink">{pageTitle}</span>
+            <div className="hidden min-w-0 overflow-hidden min-[760px]:flex">
+              <Breadcrumbs>
+                {crumbs.map((crumb,index)=><BreadcrumbItem key={index} href={crumb.href} isCurrent={index===crumbs.length-1}
+                  onClick={crumb.href?(event)=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();void navigate({to:crumb.href})}:undefined}>{crumb.label}</BreadcrumbItem>)}
+              </Breadcrumbs>
             </div>
           </div>
 
@@ -422,28 +425,12 @@ export function Shell({ children }: { children: ReactNode }) {
         })}
       </nav>
 
-      {/* Phone Space Sidebar Drawer */}
-      <Dialog.Root open={phoneSpaceDrawer} onOpenChange={setPhoneSpaceDrawer}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] min-[760px]:hidden" />
-          <Dialog.Content className="dialog-in fixed inset-y-0 left-0 z-50 flex w-[280px] max-w-[85vw] flex-col border-r border-line bg-sidebar shadow-overlay focus:outline-none min-[760px]:hidden">
-            <div className="flex items-center justify-between border-b border-line px-3 py-2.5">
-              <Dialog.Title className="text-sm font-semibold text-ink">{SPACE_LABEL[space]}</Dialog.Title>
-              <Dialog.Close asChild>
-                <button type="button" aria-label="Close navigation" className="flex size-9 items-center justify-center rounded-control text-ink-soft hover:bg-bubble">
-                  <X aria-hidden="true" className="size-4" />
-                </button>
-              </Dialog.Close>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <SpaceSidebar
-                space={space}
-                onNavigate={() => setPhoneSpaceDrawer(false)}
-              />
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <Drawer isOpen={phoneSpaceDrawer} onOpenChange={setPhoneSpaceDrawer} side="start" width={280} padding={0} label="Workspace navigation">
+        <div className="flex h-full min-h-[85dvh] flex-col">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2"><Heading level={2}>Navigation</Heading><Button variant="quiet" size="sm" onClick={()=>setPhoneSpaceDrawer(false)} aria-label="Close navigation"><X aria-hidden="true" className="size-4"/></Button></div>
+          <div className="min-h-0 flex-1"><WorkspaceSidebar space={space} needsMe={needsMe} theme={theme} onToggleTheme={toggleTheme} onNavigate={()=>setPhoneSpaceDrawer(false)}/></div>
+        </div>
+      </Drawer>
 
       {/* Phone More Drawer */}
       <Dialog.Root open={phoneMoreOpen} onOpenChange={setPhoneMoreOpen}>
@@ -485,6 +472,17 @@ export function Shell({ children }: { children: ReactNode }) {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <AstryxDialog isOpen={helpOpen} onOpenChange={setHelpOpen} width={440}>
+        <DialogHeader title="Keyboard shortcuts"/>
+        <dl className="grid grid-cols-[1fr_auto] gap-3 p-3 text-sm">
+          <dt>Search</dt><dd>{shortcutHint(clientPlatform())} or /</dd>
+          <dt>New item</dt><dd>N</dd>
+          {Object.entries(JUMP_ROUTES).map(([key,route])=><div key={key} className="contents"><dt>{route==='/'?'Today':routeTitle(route)}</dt><dd>G then {key.toUpperCase()}</dd></div>)}
+          <dt>Shortcut help</dt><dd>?</dd>
+        </dl>
+        <Button variant="quiet" onClick={()=>setHelpOpen(false)}>Close</Button>
+      </AstryxDialog>
 
       {/* Command Palette */}
       <Palette open={paletteOpen} onOpenChange={setPaletteOpen} onQuickCreate={() => setCreateOpen(true)} />
