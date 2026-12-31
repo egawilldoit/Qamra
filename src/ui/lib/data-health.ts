@@ -38,7 +38,11 @@ export function scopeIssue(scope: CoverageDto): string | null {
 export function healthSources(connections: readonly ConnectionDto[], coverage: readonly CoverageDto[]) {
   const scopes = new Map<string,CoverageDto>()
   for (const scope of [...coverage,...connections.flatMap(connection => connection.coverage)]) {
-    scopes.set(scope.connectionId + ':' + scope.scopeId,scope)
+    const key=scope.connectionId + ':' + scope.scopeId
+    const previous=scopes.get(key)
+    const time=scope.observedAt??0
+    const previousTime=previous?.observedAt??0
+    if (!previous || time>previousTime || (time===previousTime && scopeIssue(scope)!==null && scopeIssue(previous)===null)) scopes.set(key,scope)
   }
   return connections.map(connection => ({
     connection,

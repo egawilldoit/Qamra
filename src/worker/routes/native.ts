@@ -421,6 +421,7 @@ nativeRoutes.get('/native/tasks/counts', async (c) => {
   ])
   return c.json({
     date: today,
+    planningZone: zone,
     ...counts,
     todayTrackedSeconds: Number(tracked?.seconds ?? 0),
   })

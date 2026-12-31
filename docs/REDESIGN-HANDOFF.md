@@ -51,3 +51,18 @@ findings. Astryx doctor: 15 passes, zero warnings/failures.
 
 Initial JS gzip 313.80 kB; CSS 69.89 kB. Local lab Android CPU throttled 4×.
 The performance milestone is still open; these values are not production RUM.
+
+### CodeRabbit follow-up
+
+All nine inline review threads addressed: preserve cached source details during
+refresh errors, announce changes when the popover is open, order scope reports
+by observation time (ties retain the problem), show newly observed project
+errors, use named size tokens and Astryx Stack/Text, and use the theme's
+secondary text token for row metadata. Today now keys reads by the effective
+planning date, independently of the selected historical date; counts report
+the planning zone and refresh when the day changes. The added historical-date
+test delays settings. Regression: 66 unit tests, typecheck and build, 8/8
+browser cases and 24 axe checks with zero serious/critical issues. Final local
+lab LCP 2352/1588 ms (desktop light/dark) and 2812/3444 ms (Android); CLS
+approximately zero; longest tasks 167/167/428/278 ms. Initial JS/CSS gzip
+316.49/69.94 kB. Android local CPU/LCP targets remain a later optimization.

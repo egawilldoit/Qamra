@@ -55,6 +55,8 @@ export type CoverageDto = {
   freshness: Freshness
   extent: Extent
   lastSuccessAt: number | null
+  /** Server observation time, including failed attempts; older cached responses may omit it. */
+  observedAt?: number
   errorCode: string | null
 }
 

@@ -19,6 +19,7 @@ import {
 } from '../components/native'
 import { PageHeader, Section } from '../components/section'
 import { EmptyState, resolveEmpty } from '../components/states'
+import { ScopedHealthNote } from '../components/data-health'
 import { NativeTimerPanel } from '../components/timer'
 import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow } from '../components/work-tasks'
 import { api } from '../lib/api'
@@ -260,6 +261,7 @@ export function ProjectsView() {
               <UnifiedProjectRow key={item.id} item={item} exact={query.data?.exact ?? true} />
             ))}
           </ul>
+          {query.data?.coverage ? <ScopedHealthNote coverage={query.data.coverage} /> : null}
           {hasMore ? (
             <div className="flex justify-center pt-2">
               <Button variant="quiet" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
@@ -439,6 +441,7 @@ function MappedProject({ id }: { id: string }) {
         <Loaded query={cachedQuery}>
           {({ project, exact, attention, running, today: todayItems, outcomes, coverage }) => (
             <div className="space-y-6">
+              <ScopedHealthNote coverage={coverage} />
               {coverage.length === 0 ? <EmptyState kind={resolveEmpty(coverage, connections)} /> : null}
               {attention.length > 0 ? (
                 <Section title="Needs me" count={{ value: project.attention, exact, units: {} }}>

@@ -6,6 +6,7 @@ import { formatCount } from '../lib/format'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Text } from '@astryxdesign/core/Text'
 import { Badge } from '@astryxdesign/core/Badge'
+import { Stack } from '@astryxdesign/core/Stack'
 
 export type SectionProps = {
   title: string
@@ -54,16 +55,16 @@ export function PageHeader({title, description, icon, count, children}: {
   title: string; description?: string; icon?: ReactNode; count?: number; children?: ReactNode
 }) {
   return <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 pb-3">
-    <div className="flex min-w-0 flex-1 items-start gap-2">
+    <Stack direction="horizontal" gap={2} align="start" className="min-w-0 flex-1">
       {icon}
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Stack className="min-w-0 flex-1">
+        <Stack direction="horizontal" wrap="wrap" gap={2} align="center" className="min-w-0">
           <Heading level={1} weight="semibold" wordBreak="break-word">{title}</Heading>
           {count !== undefined ? <Badge label={String(count)} /> : null}
-        </div>
+        </Stack>
         {description ? <Text as="p" color="secondary" textWrap="wrap">{description}</Text> : null}
-      </div>
-    </div>
-    {children ? <div className="flex min-w-0 flex-wrap items-center gap-2 max-[559px]:w-full">{children}</div> : null}
+      </Stack>
+    </Stack>
+    {children ? <Stack direction="horizontal" wrap="wrap" gap={2} align="center" className="min-w-0 max-[559px]:w-full">{children}</Stack> : null}
   </header>
 }

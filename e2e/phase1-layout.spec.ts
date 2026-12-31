@@ -64,4 +64,10 @@ test('layout, consistent native counts and honest data health', async ({page,req
   await expect(page.getByText('Tasks blocked now',{exact:true})).toBeVisible()
   await screenshot('analytics')
   await audit('analytics')
+  // Explicit historical dates must not become Today when settings are late.
+  await page.route('**/api/settings',async route=>{await new Promise(resolve=>setTimeout(resolve,2000));await route.continue()})
+  await page.goto('/?date=2025-01-01')
+  await expect(page.getByRole('main').getByRole('heading',{level:1,name:/Jan.*1.*2025/})).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button',{name:'Today',exact:true})).toBeVisible()
+  await page.unroute('**/api/settings')
 })

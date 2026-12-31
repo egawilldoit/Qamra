@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Bot, ChevronLeft, ChevronRight, Clock, Star, Wallet } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { formatMadMinor } from '../../domain/money'
 import { addDays, localDate } from '../../domain/time'
 import type { PlanBlock } from '../../domain/types'
@@ -14,7 +14,7 @@ import { formatHoursShort } from '../components/timer'
 import { PageHeader, Section } from '../components/section'
 import { SkeletonRows } from '../components/states'
 import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow, useNativeTaskCounts } from '../components/work-tasks'
-import { formatInstant, formatPlanDate, formatWeekdayDate } from '../lib/format'
+import { formatInstant, formatPlanDate, formatWeekdayDate, useNow } from '../lib/format'
 import { useOverview, useSettings, useToday } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
 import { useMoneySummary } from '../lib/money-summary'
@@ -73,18 +73,24 @@ function EgaPlan({ data }: { data: TodayDto }) {
 export function TodayView() {
   const search = useAppSearch()
   const setSearch = useSetSearch()
-  const settings = useSettings().data
-  // The default request is already today in the server's planning zone. Do
-  // not fetch it again after settings resolve.
-  const nativeQuery = useNativeToday(search.date)
-  const today = settings ? localDate(Date.now(), settings.planningZone) : (nativeQuery.data?.date ?? '')
-  const selectedDate = search.date ?? today
-  const isActualToday = selectedDate === today
-  const dateReady = Boolean(selectedDate)
-  const counts=useNativeTaskCounts().data
-  const syncQuery = useEgaSync()
-  const egaSyncEnabled = syncQuery.data?.egaSyncEnabled ?? nativeQuery.data?.egaSyncEnabled ?? false
-  const egaQuery = useToday(search.date, egaSyncEnabled)
+  const settingsQuery=useSettings()
+  const settings=settingsQuery.data
+  const countsQuery=useNativeTaskCounts()
+  const counts=countsQuery.data
+  const now=useNow(15000)
+  const zone=settings?.planningZone??counts?.planningZone??'Africa/Casablanca'
+  const today=localDate(now,zone)
+  const selectedDate=search.date??today
+  const isActualToday=selectedDate===today
+  const dateReady=Boolean(selectedDate)
+  const canRead=Boolean(search.date||settings||counts||(settingsQuery.isError&&countsQuery.isError))
+  const nativeQuery=useNativeToday(selectedDate,canRead)
+  const syncQuery=useEgaSync()
+  const egaSyncEnabled=syncQuery.data?.egaSyncEnabled??nativeQuery.data?.egaSyncEnabled??false
+  const egaQuery=useToday(selectedDate,egaSyncEnabled&&canRead)
+  useEffect(()=>{
+    if(counts && counts.date!==today) void countsQuery.refetch()
+  },[counts?.date,today,zone])
   const moneyQuery = useMoneySummary()
   const overview = useOverview().data
 
@@ -110,7 +116,7 @@ export function TodayView() {
     <div className="mx-auto max-w-[var(--content-list-width)] space-y-6">
       <PageHeader title={isActualToday?'Today':formatPlanDate(selectedDate)} description={formatWeekdayDate(selectedDate)}
         icon={<Star aria-hidden="true" className="size-6 shrink-0 text-warn" />}
-        count={isActualToday?counts?.today:undefined}>
+        count={isActualToday&&counts?.date===today?counts.today:undefined}>
         <div className="flex items-center gap-1">
           <IconButton
             label="Previous day"
@@ -202,7 +208,7 @@ export function TodayView() {
           <span>Could not load today’s tasks.</span>
           <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
         </div>
-      ) : nativeQuery.isLoading ? (
+      ) : !canRead || nativeQuery.isLoading ? (
         <SkeletonRows rows={5} />
       ) : (
         <div className="space-y-6">

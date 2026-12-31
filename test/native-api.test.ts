@@ -268,5 +268,7 @@ test('native view totals and shared counts agree, excluding archived tasks and p
     assert.equal(list.body.total,counts.body[view],view)
   }
   const today=await call('GET','/api/native/today')
+  assert.equal(counts.body.planningZone,today.body.planningZone)
+  assert.equal(counts.body.date,today.body.date)
   assert.equal(today.body.tasks.filter((task:{status:string})=>task.status!=='done').length,counts.body.today)
 })
