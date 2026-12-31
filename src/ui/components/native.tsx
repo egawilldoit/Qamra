@@ -9,6 +9,7 @@ import { useSettings } from '../lib/queries'
 import { Section } from './section'
 import { api } from '../lib/api'
 import { formatShortDate } from '../lib/format'
+import { useIdempotencyKey } from '../lib/idempotency'
 
 import { STATUS_LABEL, type NativeTaskStatus } from '../lib/task-status'
 export { STATUS_LABEL, type NativeTaskStatus } from '../lib/task-status'
@@ -135,6 +136,17 @@ function useNativeMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
   })
 }
 
+export function useNativeProjectCreate(){
+  const keys=useIdempotencyKey(),client=useQueryClient()
+  const mutation=useMutation({mutationFn:(name:string)=>{
+    const payload={name:name.trim()}
+    return api<NativeProject>('/api/native/projects',{method:'POST',body:{...payload,idempotencyKey:keys.keyFor(payload)}})
+  },onSuccess:()=>keys.reset(),onSettled:()=>{
+    for(const key of ['native','projects','project-links','settings'])void client.invalidateQueries({queryKey:[key]})
+  }})
+  return {...mutation,resetCreateKey:keys.reset}
+}
+
 const enc = encodeURIComponent
 
 export const useEgaSync = () =>
@@ -153,7 +165,7 @@ export function NativeProjectsSection() {
   const query = useNativeProjects()
   const [name, setName] = useState('')
   const inputId = useId()
-  const create = useNativeMutation((value: string) => api('/api/native/projects', { method: 'POST', body: { name: value } }))
+  const create = useNativeProjectCreate()
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const trimmed = name.trim()

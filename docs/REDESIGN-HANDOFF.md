@@ -286,3 +286,12 @@ restore, then merge a disposable project and read back the moved task.
 Android 2412/3348 ms; CLS near zero; longest 156/86/431/559 ms.
 Initial JS/CSS gzip 371.77/70.26 kB, lazy project settings 7.61 kB.
 No production cleanup; Phase 9 performance gate remains open.
+
+Phase 5 pre-review hardening: the same stable project-creation retry helper
+now serves Projects, the native project section and Project settings.
+An actual local D1 commit with its HTTP response deliberately lost was
+retried in the Projects form; exactly one project ID remained. Cancelling
+the form resets the key for a new intent. Typecheck/build and 77 unit tests,
+24/24 browser journeys, 50 clean axe audits, 12 screenshots rechecked.
+JS/CSS gzip 371.86/70.26 kB; lazy settings 7.57 kB. Local LCP desktop
+1024/1572 ms, Android 2632/4140 ms; longest 148/242/498/612 ms; CLS near zero.

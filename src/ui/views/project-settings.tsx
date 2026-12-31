@@ -6,9 +6,8 @@ import { Stack, StackItem } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { Badge } from '@astryxdesign/core/Badge'
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput'
-import { useNativeProjects, type NativeProject, formatTracked } from '../components/native'
+import { useNativeProjects, useNativeProjectCreate, type NativeProject, formatTracked } from '../components/native'
 import { api } from '../lib/api'
-import { useIdempotencyKey } from '../lib/idempotency'
 import { SOURCE_LABEL } from '../../domain/labels'
 import type { ProjectLinkDto } from '../../shared/api'
 import { Button, Field, Select, TextInput } from '../components/button'
@@ -39,17 +38,16 @@ function useProjectAction<T>(fn:(input:T)=>Promise<unknown>){
 function CreateProject() {
   const id = useId()
   const [name, setName] = useState('')
-  const keys=useIdempotencyKey()
-  const create=useProjectAction((body:{name:string;idempotencyKey:string})=>api('/api/native/projects',{method:'POST',body}))
+  const create=useNativeProjectCreate()
   const announce = useAnnounce()
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!name.trim()) return
     create.mutate(
-      { name: name.trim(),idempotencyKey:keys.keyFor({name:name.trim()}) },
+      name.trim(),
       {
         onSuccess: () => {
-          setName('');keys.reset()
+          setName('')
           announce('Project created')
         },
       },

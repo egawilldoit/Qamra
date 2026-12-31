@@ -81,6 +81,30 @@ test('project cleanup previews, archives, restores and merges without losing tas
   await page.goto('/')
   await expect(page.getByRole('button',{name:new RegExp('^'+name)})).toBeVisible()
 
+  if(info.project.name==='desktop-light'){
+    // A real local D1 commit whose HTTP response is lost must not create a
+    // duplicate when the owner submits the same project name again.
+    const retryName='Phase5 lost project response'
+    await page.goto('/projects')
+    await page.getByRole('button',{name:'New project',exact:true}).click()
+    const field=page.getByRole('textbox',{name:'Project name',exact:true})
+    await field.fill(retryName)
+    let lostId=''
+    await page.route('**/api/native/projects',async route=>{
+      if(route.request().method()!=='POST'){await route.continue();return}
+      const committed=await route.fetch();expect(committed.status()).toBe(201)
+      lostId=(await committed.json()).id
+      await route.abort()
+    })
+    await page.getByRole('button',{name:'Create',exact:true}).click()
+    await expect(page.getByRole('alert').filter({hasText:/Could not reach Qamra/i})).toBeVisible()
+    await page.unroute('**/api/native/projects')
+    expect(lostId).not.toBe('')
+    await page.getByRole('button',{name:'Create',exact:true}).click()
+    await expect(field).toHaveCount(0)
+    const rows=(await get('projects?includeArchived=1')).data.filter((p:{name:string})=>p.name===retryName)
+    expect(rows.map((p:{id:string})=>p.id)).toEqual([lostId])
+  }
   const source=await post('projects',{name:'Phase5 merge source '+info.project.name})
   const target=await post('projects',{name:'Phase5 merge target '+info.project.name})
   const moving=await post('tasks',{title:'Phase5 move '+info.project.name,projectId:source.id})
