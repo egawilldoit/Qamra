@@ -7,7 +7,6 @@ import {
   CheckSquare,
   ChevronRight,
   CircleCheck,
-  FolderKanban,
   Inbox,
   Layers,
   type LucideIcon,
@@ -15,6 +14,7 @@ import {
   OctagonAlert,
   PieChart,
   Pin,
+  PinOff,
   Receipt,
   Search,
   Settings,
@@ -24,6 +24,7 @@ import {
   CalendarCheck2,
   LayoutDashboard,
   Cpu,
+  X,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import type { ItemDto } from '../../shared/api'
@@ -41,15 +42,16 @@ import { StateGlyph } from './state-mark'
 import { useNativeTaskCounts } from './work-tasks'
 import { SkeletonRows } from './states'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
-import { Button, IconButton } from './button'
+import { IconButton } from './button'
 import { Stack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 
 const MAX_AGENT_ROWS = 6
 const MAX_SIDEBAR_PROJECTS = 8
 
 const ROW =
-  'flex min-h-9 w-full min-w-0 items-center rounded-control text-[13.5px] no-underline transition-colors duration-150 ease-out pointer-coarse:min-h-11'
+  'flex min-h-8 w-full min-w-0 items-center rounded-control text-sm no-underline transition-colors duration-150 ease-out pointer-coarse:min-h-11'
 const rowTone = (active: boolean) =>
   active
     ? 'bg-accent-soft/80 font-semibold text-ink'
@@ -64,7 +66,6 @@ function SpaceNavRow({
   count,
   active,
   onNavigate,
-  section=false,
 }: {
   to: string
   search?: Record<string, string>
@@ -74,7 +75,6 @@ function SpaceNavRow({
   count?: number | string | null
   active: boolean
   onNavigate?: () => void
-  section?:boolean
 }) {
   const showCount = count !== undefined && count !== null && count !== 0 && count !== '0'
   return (
@@ -82,7 +82,7 @@ function SpaceNavRow({
       to={to}
       search={search}
       onClick={onNavigate}
-      aria-current={active ? (section?'location':'page') : undefined}
+      aria-current={active ? 'page' : undefined}
       className={ROW + ' ' + rowTone(active) + ' gap-2.5 px-2.5'}
     >
       <Icon
@@ -226,90 +226,24 @@ function WorkSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useLocation().pathname
   const search = useAppSearch()
   const counts = useNativeTaskCounts().data
+  const lists: { to: string; label: string; icon: LucideIcon; count?: number; iconClass?: string; active?: boolean }[] = [
+    { to: '/', label: 'Today', icon: Star, iconClass: 'text-warn', count: counts?.today, active: pathname === '/' || pathname === '/today' },
+    { to: '/inbox', label: 'Inbox', icon: Inbox, count: counts?.inbox },
+    { to: '/upcoming', label: 'Upcoming', icon: CalendarDays, count: counts?.upcoming },
+    { to: '/anytime', label: 'Anytime', icon: Layers, count: counts?.anytime },
+    { to: '/someday', label: 'Someday', icon: Moon, count: counts?.someday },
+    { to: '/blocked', label: 'Blocked', icon: OctagonAlert, count: counts?.blocked, ...(counts?.blocked ? { iconClass: 'text-danger' } : {}) },
+    { to: '/done', label: 'Done', icon: CircleCheck },
+  ]
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-
-      <div className="space-y-0.5">
-        <SpaceNavRow
-          to="/inbox"
-          label="Inbox"
-          icon={Inbox}
-          iconClass="text-accent"
-          count={counts?.inbox}
-          active={pathname === '/inbox'}
-          onNavigate={onNavigate}
-        />
-        <SpaceNavRow
-          to="/"
-          label="Today"
-          icon={Star}
-          iconClass="text-warn"
-          count={counts?.today}
-          active={pathname === '/' || pathname === '/today'}
-          onNavigate={onNavigate}
-        />
-        <SpaceNavRow
-          to="/upcoming"
-          label="Upcoming"
-          icon={CalendarDays}
-          iconClass="text-danger"
-          count={counts?.upcoming}
-          active={pathname === '/upcoming'}
-          onNavigate={onNavigate}
-        />
-        <SpaceNavRow
-          to="/anytime"
-          label="Anytime"
-          icon={Layers}
-          iconClass="text-accent"
-          count={counts?.anytime}
-          active={pathname === '/anytime'}
-          onNavigate={onNavigate}
-        />
-        <SpaceNavRow
-          to="/someday"
-          label="Someday"
-          icon={Moon}
-          iconClass="text-ink-soft"
-          count={counts?.someday}
-          active={pathname === '/someday'}
-          onNavigate={onNavigate}
-        />
-        <SpaceNavRow
-          to="/blocked"
-          label="Blocked"
-          icon={OctagonAlert}
-          iconClass="text-danger"
-          count={counts?.blocked}
-          active={pathname === '/blocked'}
-          onNavigate={onNavigate}
-        />
-        <SpaceNavRow
-          to="/done"
-          label="Done"
-          icon={CircleCheck}
-          iconClass="text-ok"
-          count={counts?.done}
-          active={pathname === '/done'}
-          onNavigate={onNavigate}
-        />
-      </div>
-
-      <div className="border-t border-line pt-2.5">
-        <SpaceNavRow
-          to="/analytics"
-          search={{ tab: 'work' }}
-          label="Work analytics"
-          icon={ChartColumn}
-          active={pathname === '/analytics' && search.tab !== 'money'}
-          onNavigate={onNavigate}
-        />
-      </div>
-
-    </div>
+    <Stack gap={0.5}>
+      {lists.map(({ active, ...list }) => <SpaceNavRow key={list.to} {...list} active={active ?? pathname === list.to} onNavigate={onNavigate} />)}
+      <SpaceNavRow to="/analytics" search={{ tab: 'work' }} label="Work analytics" icon={ChartColumn} active={pathname === '/analytics' && search.tab !== 'money'} onNavigate={onNavigate} />
+    </Stack>
   )
 }
 
+/** Only projects worth a click: pinned, visited lately, or holding open tasks. The rest is one link away. */
 function ProjectSidebar({onNavigate}:{onNavigate?:()=>void}) {
   const pathname=useLocation().pathname
   const projectsQuery=useNativeProjects()
@@ -319,6 +253,7 @@ function ProjectSidebar({onNavigate}:{onNavigate?:()=>void}) {
     unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
   )
   const [filter, setFilter] = useState('')
+  const [finding, setFinding] = useState(false)
   const [pins,setPins]=useSharedIds('qamra-project-pins')
   const [recent,setRecent]=useSharedIds('qamra-project-recents')
   useEffect(()=>{
@@ -326,92 +261,83 @@ function ProjectSidebar({onNavigate}:{onNavigate?:()=>void}) {
     if(id&&id!=='unmapped'){setRecent(old=>{if(old[0]===id)return old;const next=[id,...old.filter(x=>x!==id)].slice(0,25);return next})}
   },[pathname,setRecent])
   const togglePin=(id:string)=>setPins(old=>{const next=old.includes(id)?old.filter(x=>x!==id):[id,...old];return next})
+  const term = finding ? filter.trim().toLowerCase() : ''
 
-  const activeProjects = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    const list = projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived')
-    const filtered = q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list
+  const live = useMemo(() => projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived'), [projects])
+  const shown = useMemo(() => {
+    const fresh = recent.slice(0, 4)
+    const list = term ? live.filter((p) => p.name.toLowerCase().includes(term)) : live.filter((p) => pins.includes(p.id) || fresh.includes(p.id) || p.tasks.open > 0)
     const rank=(id:string,ids:string[])=>{const i=ids.indexOf(id);return i<0?ids.length:i}
-    return [...filtered].sort((a,b)=>rank(a.id,pins)-rank(b.id,pins)||rank(a.id,recent)-rank(b.id,recent)||a.name.localeCompare(b.name))
-  }, [projects, filter, pins, recent])
-
-  const totalActiveProjects = useMemo(
-    () => projects.filter((p) => !p.archived && !p.isInbox && p.status !== 'done' && p.status !== 'archived').length,
-    [projects],
-  )
+    // Recents hold their places by open work, so the list does not reshuffle on every visit.
+    return [...list].sort((a,b)=>rank(a.id,pins)-rank(b.id,pins)||Number(fresh.includes(b.id))-Number(fresh.includes(a.id))||b.tasks.open-a.tasks.open||a.name.localeCompare(b.name)).slice(0, MAX_SIDEBAR_PROJECTS)
+  }, [live, term, pins, recent])
 
   return (
-      <div className="mt-3 flex min-h-0 flex-col gap-2 border-t border-line pt-3">
-        <div className="flex items-center justify-between px-1">
-          <Link
-            to="/projects"
-            onClick={onNavigate}
-            className="text-xs font-semibold tracking-wide text-ink-soft uppercase no-underline hover:text-ink"
-          >
-            Projects {totalActiveProjects > 0 ? '(' + totalActiveProjects + ')' : ''}
-          </Link>
-
-        </div>
-
-        <TextInput type="search" value={filter} onChange={setFilter} label="Filter projects" isLabelHidden placeholder="Filter projects…"
-          startIcon={<Search aria-hidden="true" className="size-4"/>} width="100%"/>
-
-        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5">
-          {activeProjects.slice(0, MAX_SIDEBAR_PROJECTS).map((p) => {
+    <section aria-label="Projects" className="mt-4 border-t border-line pt-3">
+      <Stack gap={1}>
+        <Stack direction="horizontal" align="center" justify="between" className="ps-2.5">
+          <Text size="sm" weight="semibold">Projects</Text>
+          <IconButton size="sm" label={finding ? 'Close project filter' : 'Find a project'} aria-expanded={finding} onClick={() => { setFinding((v) => !v); setFilter('') }}>
+            {finding ? <X aria-hidden="true" className="size-3.5" /> : <Search aria-hidden="true" className="size-3.5" />}
+          </IconButton>
+        </Stack>
+        {finding ? <TextInput type="search" hasAutoFocus value={filter} onChange={setFilter} label="Filter projects" isLabelHidden placeholder="Filter projects" width="100%"/> : null}
+        <ul className="space-y-0.5">
+          {shown.map((p) => {
             const active = pathname === '/projects/' + p.id
+            const pinned = pins.includes(p.id)
             return (
-              <li key={p.id} className="flex items-center gap-0.5">
+              <li key={p.id} className="group/project relative flex items-center">
                 <Link
                   to="/projects/$id"
                   params={{ id: p.id }}
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
                   title={p.name}
-                  className={ROW + ' ' + rowTone(active) + ' gap-2.5 px-2.5'}
+                  className={ROW + ' ' + rowTone(active) + ' gap-2 px-2.5 pointer-coarse:pe-12'}
                 >
-                  <FolderKanban aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" strokeWidth={1.8} />
+                  {pinned ? <Pin aria-hidden="true" className="size-3 shrink-0 fill-accent text-accent" /> : null}
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                  {p.tasks.open > 0 ? (
-                    <span className="shrink-0 text-xs tabular-nums text-ink-soft">{p.tasks.open}</span>
-                  ) : null}
+                  {p.tasks.open > 0 ? <span className="shrink-0 text-xs font-medium tabular-nums transition-opacity duration-150 group-hover/project:opacity-0 group-has-[button:focus-visible]/project:opacity-0 pointer-coarse:opacity-100!">{p.tasks.open}<span className="sr-only"> open</span></span> : null}
                 </Link>
-                <Tooltip content={pins.includes(p.id)?"Unpin "+p.name:"Pin "+p.name} placement="end" touchTrigger="none"><IconButton label={pins.includes(p.id)?"Unpin "+p.name:"Pin "+p.name} onClick={()=>togglePin(p.id)}><Pin aria-hidden="true" className={"size-3 "+(pins.includes(p.id)?"text-accent fill-accent":"text-ink-soft")} /></IconButton></Tooltip>
+                <IconButton size="sm" label={(pinned ? 'Unpin ' : 'Pin ') + p.name} hint={pinned ? 'Unpin' : 'Pin to the top'} onClick={() => togglePin(p.id)}
+                  className="absolute end-0 opacity-0 transition-opacity duration-150 group-hover/project:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
+                  {pinned ? <PinOff aria-hidden="true" className="size-3.5" /> : <Pin aria-hidden="true" className="size-3.5" />}
+                </IconButton>
               </li>
             )
           })}
-          {projectsQuery.isPending ? <li><SkeletonRows rows={3}/></li> : activeProjects.length === 0 ? (
-            <li className="px-2.5 py-2 text-xs text-ink-soft">
-              {filter.trim() ? 'No matching projects.' : 'No active projects yet.'}
-            </li>
-          ) : null}
-          {hasUnmapped && !filter.trim() ? (
-            <li>
-              <Link
-                to="/projects/$id"
-                params={{ id: 'unmapped' }}
-                onClick={onNavigate}
-                aria-current={pathname === '/projects/unmapped' ? 'page' : undefined}
-                className={ROW + ' ' + rowTone(pathname === '/projects/unmapped') + ' gap-2.5 px-2.5'}
-              >
-                <FolderKanban aria-hidden="true" className="size-3.5 shrink-0 text-ink-soft" strokeWidth={1.8} />
-                <span className="min-w-0 flex-1 truncate">Unmapped</span>
-              </Link>
-            </li>
-          ) : null}
-          {activeProjects.length > MAX_SIDEBAR_PROJECTS ? (
-            <li>
-              <Link
-                to="/projects"
-                onClick={onNavigate}
-                className="flex min-h-8 items-center px-2.5 text-xs font-medium text-ink-soft no-underline hover:text-ink"
-              >
-                See all {activeProjects.length} projects →
-              </Link>
-            </li>
-          ) : null}
         </ul>
-      </div>
+        {projectsQuery.isPending ? <SkeletonRows rows={3}/> : shown.length === 0 ? (
+          <Text size="xsm" color="secondary" className="px-2.5 py-1">{term ? 'No matching projects.' : 'No project has open work.'}</Text>
+        ) : null}
+        {hasUnmapped && !term ? (
+          <Link to="/projects/$id" params={{ id: 'unmapped' }} onClick={onNavigate} aria-current={pathname === '/projects/unmapped' ? 'page' : undefined}
+            className={ROW + ' ' + rowTone(pathname === '/projects/unmapped') + ' px-2.5'}>Unmapped</Link>
+        ) : null}
+        <Link to="/projects" onClick={onNavigate} aria-current={pathname === '/projects' ? 'page' : undefined} className={ROW + ' ' + rowTone(pathname === '/projects') + ' px-2.5'}>
+          {'All projects' + (live.length > 0 ? ' (' + live.length + ')' : '')}
+        </Link>
+      </Stack>
+    </section>
   )
+}
+
+/** The three spaces side by side. Marked by an underline of light, so the page below keeps the only filled row. */
+function SpaceSwitch({ space, needsMe, onNavigate }: { space: Space | null; needsMe: number; onNavigate?: () => void }) {
+  const spaces = [{ id: 'work', label: 'Work', icon: CheckSquare }, { id: 'money', label: 'Money', icon: Wallet }, { id: 'agents', label: 'Agents', icon: Bot }] as const
+  return <ul className="grid shrink-0 grid-cols-3 gap-1 rounded-panel bg-bubble/70 p-1">
+    {spaces.map(({ id, label, icon: Icon }) => {
+      const active = space === id
+      const count = id === 'agents' ? needsMe : 0
+      return <li key={id}><Link to={SPACE_HOME[id]} onClick={onNavigate} aria-current={active ? 'location' : undefined} aria-label={count ? label + ' ' + count : label}
+        className={'relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-control text-xs no-underline transition-colors duration-150 ' + (active ? 'bg-ground font-semibold text-ink shadow-xs' : 'text-ink-soft hover:text-ink')}>
+        <Icon aria-hidden="true" className={'size-4 ' + (active ? 'text-accent' : '')} strokeWidth={active ? 2.1 : 1.75} />
+        {label}
+        {count ? <span aria-hidden="true" className="absolute top-0.5 end-1.5 rounded-full bg-warn px-1 text-[10px] leading-4 font-bold tabular-nums text-ground">{count > 99 ? '99+' : count}</span> : null}
+      </Link></li>
+    })}
+  </ul>
 }
 
 function MoneySidebar({ onNavigate }: { onNavigate?: () => void }) {
@@ -687,20 +613,15 @@ export function WorkspaceSidebar({space,collapsed=false,needsMe,theme,onToggleTh
 }){
   const pathname=useLocation().pathname
   if(collapsed)return <SpaceRail space={space} needsMe={needsMe} theme={theme} onToggleTheme={onToggleTheme}/>
-  const spaces=[{id:'work',label:'Work',icon:CheckSquare},{id:'money',label:'Money',icon:Wallet},{id:'agents',label:'Agents',icon:Bot}] as const
   return <nav aria-label="Workspace navigation" className="flex h-full min-h-0 w-full flex-col bg-sidebar p-3 text-ink">
-    <Link to="/" className="mb-3 flex min-h-10 items-center gap-2 px-2 text-sm font-semibold text-ink no-underline" onClick={onNavigate}><span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-accent text-accent-ink">Q</span> Qamra</Link>
-    <Stack gap={1} className="shrink-0">
-      {spaces.map(({id,label,icon})=><SpaceNavRow key={id} section to={SPACE_HOME[id]} label={label} icon={icon} active={space===id&&!pathname.startsWith('/settings')} count={id==='agents'?needsMe:undefined} onNavigate={onNavigate}/>)}
-    </Stack>
-    <div className="my-3 min-h-0 flex-1 overflow-y-auto border-y border-line py-3">
-      {space==='work'?<WorkSidebar onNavigate={onNavigate}/>:space==='money'?<MoneySidebar onNavigate={onNavigate}/>:<AgentsSidebar onNavigate={onNavigate}/>}
-      <ProjectSidebar onNavigate={onNavigate}/>
+    <SpaceSwitch space={pathname.startsWith('/settings')||pathname==='/activity'?null:space} needsMe={needsMe} onNavigate={onNavigate}/>
+    <div className="mt-3 min-h-0 flex-1 overflow-y-auto pb-3">
+      {space==='work'?<><WorkSidebar onNavigate={onNavigate}/><ProjectSidebar onNavigate={onNavigate}/></>:space==='money'?<MoneySidebar onNavigate={onNavigate}/>:<><AgentsSidebar onNavigate={onNavigate}/><ProjectSidebar onNavigate={onNavigate}/></>}
     </div>
-    <div className="shrink-0 space-y-1">
-      <SpaceNavRow to="/activity" label="Activity" icon={Activity} active={pathname==='/activity'} onNavigate={onNavigate}/>
+    <Stack direction="horizontal" align="center" gap={0.5} className="shrink-0 border-t border-line pt-2">
       <SpaceNavRow to="/settings" label="Settings" icon={Settings} active={pathname.startsWith('/settings')} onNavigate={onNavigate}/>
-      <Button variant="quiet" size="sm" className="w-full justify-start" onClick={onToggleTheme}><span className="inline-flex items-center gap-2">{theme==='dark'?<Sun aria-hidden="true" className="size-4"/>:<Moon aria-hidden="true" className="size-4"/>} {theme==='dark'?'Light theme':'Dark theme'}</span></Button>
-    </div>
+      <Tooltip content="Activity" touchTrigger="none"><Link to="/activity" onClick={onNavigate} aria-label="Activity" aria-current={pathname==='/activity'?'page':undefined} className={'inline-flex size-8 shrink-0 items-center justify-center rounded-control transition-colors duration-150 pointer-coarse:size-11 '+rowTone(pathname==='/activity')}><Activity aria-hidden="true" className="size-4" strokeWidth={1.75}/></Link></Tooltip>
+      <IconButton size="sm" label={theme==='dark'?'Light theme':'Dark theme'} onClick={onToggleTheme}>{theme==='dark'?<Sun aria-hidden="true" className="size-4"/>:<Moon aria-hidden="true" className="size-4"/>}</IconButton>
+    </Stack>
   </nav>
 }

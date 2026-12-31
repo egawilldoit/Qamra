@@ -524,7 +524,7 @@ test('morning plan persists ordered picks, shutdown applies decisions atomically
   const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
   const a=await make('First'),b=await make('Second'),c=await make('Third')
   const input={date,operationId:crypto.randomUUID(),revision:0,picks:[a,b,c].map(t=>({id:t.id,revision:t.revision}))}
-  assert.equal((await call('POST','/api/native/day-plan',{...input,picks:input.picks.slice(0,2)})).status,400)
+  assert.equal((await call('POST','/api/native/day-plan',{...input,picks:[]})).status,400)
   const result=await call('POST','/api/native/day-plan',input)
   assert.equal(result.status,200);assert.deepEqual(result.body.pickIds,[a.id,b.id,c.id])
   assert.ok(result.body.plannedAt)
@@ -546,6 +546,26 @@ test('morning plan persists ordered picks, shutdown applies decisions atomically
   assert.equal((await call('GET','/api/native/tasks/'+a.id)).body.status,'done')
   assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.someday,true)
   assert.equal((await call('POST','/api/native/day-plan',{...input,operationId:crypto.randomUUID()})).status,409)
+})
+
+test('one pick is a plan, and changing the plan keeps the picks already finished',async()=>{
+  const {call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
+  const a=await make('Only one'),b=await make('Added later'),c=await make('Never picked')
+  const first=await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision:0,picks:[{id:a.id,revision:a.revision}]})
+  assert.equal(first.status,200);assert.deepEqual(first.body.pickIds,[a.id])
+  const picked=(await call('GET','/api/native/tasks/'+a.id)).body
+  assert.equal((await call('PATCH','/api/native/tasks/'+a.id,{status:'done',revision:picked.revision})).status,200)
+  const second=await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision:1,picks:[{id:b.id,revision:b.revision}]})
+  assert.equal(second.status,200)
+  const {sections}=(await call('GET','/api/native/today')).body
+  assert.deepEqual(sections.picks.map((t:{id:string})=>t.id),[b.id])
+  assert.deepEqual(sections.done.map((t:{id:string;todayPickDate:string})=>[t.id,t.todayPickDate]),[[a.id,date]])
+  // An unfinished pick that is left out does leave the plan.
+  const third=await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision:2,picks:[{id:c.id,revision:c.revision}]})
+  assert.equal(third.status,200)
+  assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.todayPickDate,null)
 })
 
 test('task creation exact retry retains identity after editing the task',async()=>{

@@ -826,7 +826,7 @@ const planAction=z.enum(['today','reschedule','someday','drop','anytime','done',
 const planChange=taskRevisionRef.extend({action:planAction,date:planDate.optional()})
 const operationKey=z.string().uuid()
 const taskBulkInput=z.strictObject({date:planDate,operationId:operationKey,changes:z.array(planChange).min(1).max(50)})
-const dayPlanInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),picks:z.array(taskRevisionRef).min(3).max(5)})
+const dayPlanInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),picks:z.array(taskRevisionRef).min(1).max(5)})
 const shutdownInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),changes:z.array(planChange).max(5),note:z.string().trim().max(500)})
 type PlanChange=z.infer<typeof planChange>
 type DayPlanRow={local_date:string;planned_at:number|null;shutdown_at:number|null;note:string|null;picks_json:string;revision:number}
@@ -916,7 +916,8 @@ nativeRoutes.post('/native/day-plan',async c=>{
   const now=Date.now(), ids=input.picks.map(p=>p.id)
   await commitPlanOperation(db,input.operationId,fingerprint,now,[
     dayRevisionGuard(db,today,input.revision),taskRefsGuard(db,input.picks,'t.someday=0'),
-    db.prepare("UPDATE tasks SET today_pick_date=NULL,today_pick_rank=NULL,revision=revision+1,updated_at=? WHERE today_pick_date=? AND id NOT IN (SELECT value FROM json_each(?))").bind(now,today,JSON.stringify(ids)),
+    // Finished picks keep their place, so the day still shows what the plan achieved.
+    db.prepare("UPDATE tasks SET today_pick_date=NULL,today_pick_rank=NULL,revision=revision+1,updated_at=? WHERE today_pick_date=? AND status<>'done' AND id NOT IN (SELECT value FROM json_each(?))").bind(now,today,JSON.stringify(ids)),
     db.prepare("UPDATE tasks SET today_pick_date=?1,today_pick_rank=(SELECT CAST(key AS INTEGER)+1 FROM json_each(?2) WHERE value=tasks.id),planned_for_date=?1,evening=0,someday=0,revision=revision+1,updated_at=?3 WHERE id IN (SELECT value FROM json_each(?2))").bind(today,JSON.stringify(ids),now),
     db.prepare("INSERT INTO day_plans(local_date,planned_at,picks_json) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET planned_at=excluded.planned_at,picks_json=excluded.picks_json,revision=day_plans.revision+1").bind(today,now,JSON.stringify(ids)),
   ])

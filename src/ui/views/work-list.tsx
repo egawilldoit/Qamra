@@ -1,19 +1,17 @@
-import { useOpenTask } from '../lib/task-navigation'
 import { CalendarDays, CircleCheck, Inbox, Layers, Moon, type LucideIcon, OctagonAlert, Search } from 'lucide-react'
 import { useState } from 'react'
 import { formatWeekdayDate,useNow } from '../lib/format'
-import { localDate } from '../../domain/time'
+import { addDays, localDate } from '../../domain/time'
 import { Button } from '../components/button'
 import { PageHeader } from '../components/section'
 import { SkeletonRows } from '../components/states'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import {
   InlineQuickAdd,
-  WorkTaskRow,
   useNativeTaskList,
   type TaskViewKey,
 } from '../components/work-tasks'
-import { TaskPlanActions } from '../components/today/daily-plan'
+import { ProjectTaskGroups, TaskRow } from '../components/work/task-row'
 import { useSettings } from '../lib/queries'
 
 type ViewMeta = {
@@ -31,24 +29,24 @@ const META: Record<Exclude<TaskViewKey, 'today' | 'all_open'>, ViewMeta> = {
     title: 'Inbox',
     subtitle: 'Capture tasks here first, then organize them into projects or Today.',
     icon: Inbox,
-    iconClass: 'text-accent',
-    empty: 'Inbox is clear.',
+    iconClass: 'text-ink-soft',
+    empty: 'Inbox is clear. Press N anywhere to capture a task.',
     canAdd: true,
-    addPlaceholder: 'Capture a task in Inbox…',
+    addPlaceholder: 'Capture a task in Inbox',
   },
   upcoming: {
     title: 'Upcoming',
     subtitle: 'Tasks scheduled or due in the days ahead.',
     icon: CalendarDays,
-    iconClass: 'text-danger',
-    empty: 'No upcoming scheduled tasks.',
+    iconClass: 'text-ink-soft',
+    empty: 'Nothing is scheduled. Give a task a day and it waits here until then.',
   },
   anytime: {
     title: 'Anytime',
     subtitle: 'Open project tasks ready to pick up whenever you have time.',
     icon: Layers,
-    iconClass: 'text-accent',
-    empty: 'No open tasks in Anytime.',
+    iconClass: 'text-ink-soft',
+    empty: 'Nothing is waiting. Open tasks without a date show up here.',
   },
   someday:{title:'Someday',subtitle:'Ideas on hold, away from the active plan.',icon:Moon,iconClass:'text-ink-soft',empty:'Nothing in Someday.'},
   blocked: {
@@ -67,6 +65,9 @@ const META: Record<Exclude<TaskViewKey, 'today' | 'all_open'>, ViewMeta> = {
   },
 }
 
+/** These lists have no dates to follow, so the project is what gives them an order. */
+const BY_PROJECT: TaskViewKey[] = ['anytime', 'someday', 'blocked']
+
 function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open'> }) {
   const meta = META[view]
   const Icon = meta.icon
@@ -74,22 +75,25 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
   const today = localDate(useNow(15000), zone)
   const [q, setQ] = useState('')
-  const setSelectedTask = useOpenTask()
-  const query = useNativeTaskList({ view, q: q.trim() || undefined, limit: 50,planningDate:today })
+  const query = useNativeTaskList({ view, q: q.trim() || undefined, limit: BY_PROJECT.includes(view) ? 100 : 50, planningDate: today })
 
   const tasks = query.data?.pages.flatMap((page) => page.data) ?? []
   const total = query.data?.pages[0]?.total ?? 0
   const remaining = Math.max(0, total - tasks.length)
-  const grouped=new Map<string,typeof tasks>()
-  for(const task of tasks){const date=view==='done'?(task.completedAt?localDate(task.completedAt,zone):'Unknown date'):view==='upcoming'?(task.plannedForDate&&task.plannedForDate>today?task.plannedForDate:([task.startDate,task.dueDate].filter((d):d is string=>!!d&&d>today).sort()[0]??'No date')):'';const group=grouped.get(date)??[];group.push(task);grouped.set(date,group)}
+  const dayOf = (task: (typeof tasks)[number]) =>
+    view === 'done' ? (task.completedAt ? localDate(task.completedAt, zone) : '')
+      : view === 'upcoming' ? (task.plannedForDate && task.plannedForDate > today ? task.plannedForDate : [task.startDate, task.dueDate].filter((d): d is string => !!d && d > today).sort()[0] ?? '') : ''
+  const days = new Map<string, typeof tasks>()
+  for (const task of tasks) { const day = dayOf(task); days.set(day, [...(days.get(day) ?? []), task]) }
+  const dayName = (day: string) => !day ? 'No date' : day === today ? 'Today' : day === addDays(today, 1) ? 'Tomorrow' : day === addDays(today, -1) ? 'Yesterday' : formatWeekdayDate(day)
 
   return (
-    <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
+    <div className="max-w-[var(--content-list-width)] space-y-5">
       <PageHeader title={meta.title} description={meta.subtitle} count={query.data?total:undefined}
         icon={<Icon aria-hidden="true" className={'size-6 shrink-0 '+meta.iconClass} strokeWidth={2} />}>
         <div className="w-full min-[560px]:w-56">
           <TextInput type="search" label={'Filter '+meta.title} isLabelHidden value={q} onChange={setQ}
-            placeholder={'Filter '+meta.title.toLowerCase()+'…'} startIcon={<Search aria-hidden="true" className="size-4" />} width="100%" />
+            placeholder={'Filter '+meta.title.toLowerCase()} startIcon={<Search aria-hidden="true" className="size-4" />} width="100%" />
         </div>
       </PageHeader>
 
@@ -110,12 +114,13 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
         </div>
       ) : (
         <div className="space-y-3">
-          {Array.from(grouped.entries()).map(([date,rows])=><div key={date}>
-            {date?<h2 className="text-sm font-semibold px-2 py-2">{/^\d{4}-\d{2}-\d{2}$/.test(date)?formatWeekdayDate(date):date}</h2>:null}
-            <ul aria-label={meta.title+' tasks'+(date?' '+date:'')} className="divide-y divide-line/60">
-              {rows.map(task=><WorkTaskRow key={task.id} task={task} today={today} showProject={view!=='inbox'} onSelect={setSelectedTask} actions={['inbox','anytime','someday'].includes(view)?<TaskPlanActions task={task} date={today}/>:undefined}/>)}
-            </ul>
-          </div>)}
+          {BY_PROJECT.includes(view) ? <ProjectTaskGroups tasks={tasks} today={today} label={meta.title + ' tasks'} initial={tasks.length} />
+            : Array.from(days.entries()).map(([day, rows]) => <section key={day} className="space-y-1">
+              {view === 'inbox' ? null : <h2 className="flex items-baseline gap-2 px-2 pt-2 text-sm font-semibold text-ink">{dayName(day)}<span className="font-normal text-ink-soft tabular-nums">{rows.length}</span></h2>}
+              <ul aria-label={meta.title + ' tasks' + (day ? ' ' + day : '')}>
+                {rows.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={view !== 'inbox'} />)}
+              </ul>
+            </section>)}
 
           {query.hasNextPage ? (
             <div className="flex justify-center pt-2">

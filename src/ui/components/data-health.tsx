@@ -6,7 +6,7 @@ import { AlertTriangle, Wifi } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import type { ConnectionDto, CoverageDto } from '../../shared/api'
 import { healthSources, scopeIssue } from '../lib/data-health'
-import { Button } from './button'
+import { IconButton } from './button'
 import { useAnnounce } from './live-region'
 import { useOverview } from '../lib/queries'
 
@@ -44,10 +44,9 @@ export function DataHealth({ connections, coverage, egaSyncEnabled, loading, una
       }) : !loading&&!unavailable ? <Text as="p" display="block">No sources connected.</Text> : null}
       <Link to="/settings/connections">Manage connections</Link>
     </section>}>
-    <Button variant="quiet" size="sm" aria-label={'Data health: '+text} title={'Data health: '+text}>
+    <IconButton size="sm" label={'Data health: '+text}>
       {issues.length || unavailable ? <AlertTriangle aria-hidden="true" className="size-4 text-warn" /> : <Wifi aria-hidden="true" className="size-4" />}
-      <span className="hidden min-[900px]:inline"><Text color="inherit">Data health</Text></span>
-    </Button>
+    </IconButton>
   </Popover>
 }
 

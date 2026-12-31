@@ -116,11 +116,13 @@ export function formatWeekdayDate(date: string): string {
   return parsed ? weekdayDateFormatter.format(parsed) : date
 }
 
-/** "Dec 29", with the year added when it differs from the year of `today`. */
+/** "Dec 29", with the year added when leaving it out could mislead. */
 export function formatShortDate(date: string, today?: string): string {
   const parsed = parseIsoDay(date)
   if (!parsed) return date
-  if (today && date.slice(0, 4) !== today.slice(0, 4)) return formatPlanDate(date)
+  // Across New Year a near date is still clear. Half a year away it is not.
+  const now = today ? parseIsoDay(today) : null
+  if (now && date.slice(0, 4) !== today!.slice(0, 4) && Math.abs(parsed.getTime() - now.getTime()) > 180 * 86_400_000) return formatPlanDate(date)
   return shortDateFormatter.format(parsed)
 }
 

@@ -10,7 +10,8 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
     expect(severe.map(v=>({id:v.id,target:v.nodes.slice(0,3).map(n=>n.target)}))).toEqual([])
   }
   await page.goto('/')
-  await expect(page.getByRole('button',{name:/^Prepare morning plan/}).first()).toBeVisible()
+  // Today asks for a plan first. Its own list waits, folded, below the panel.
+  await expect(page.getByRole('button',{name:/^Pick Prepare morning plan/})).toBeVisible()
   if(phone){
     await page.getByRole('button',{name:/open Work navigation/}).click()
     await expect(page.getByRole('dialog',{name:'Workspace navigation'})).toBeVisible()
@@ -21,7 +22,7 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
   }else{
     const nav=page.getByRole('complementary',{name:'Workspace sidebar'}).getByRole('navigation',{name:'Workspace navigation'})
     for(const label of ['Work','Money','Agents'])await expect(nav.getByRole('link',{name:new RegExp('^'+label+'(?: [0-9]+)?$')})).toBeVisible()
-    await expect(nav.getByRole('link',{name:/^Projects \(\d+\)$/})).toBeVisible()
+    await expect(nav.getByRole('link',{name:/^All projects \(\d+\)$/})).toBeVisible()
     await screenshot('work-sidebar')
     await page.getByRole('button',{name:'Hide sidebar'}).click()
     await expect(page.getByRole('navigation',{name:'Spaces'})).toBeVisible()
@@ -30,6 +31,7 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
     await page.getByRole('button',{name:'Show sidebar'}).click()
   }
 
+  await page.getByRole('button',{name:/^On today’s list/}).click()
   await page.getByRole('button',{name:/^Prepare morning plan/}).first().click()
   await expect(page).toHaveURL(/task=/)
   const url=page.url()
@@ -86,6 +88,9 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
     await page.setViewportSize({width:390,height:844})
     await page.getByRole('button',{name:/open Work navigation/}).click()
     const mobileNav=page.getByRole('dialog',{name:'Workspace navigation'}).getByRole('navigation',{name:'Workspace navigation'})
+    // The sidebar lists only live projects. The rest are one search away.
+    if(!await mobileNav.getByRole('searchbox',{name:'Filter projects'}).count())await mobileNav.getByRole('button',{name:'Find a project'}).click()
+    await mobileNav.getByRole('searchbox',{name:'Filter projects'}).fill('Gym demo')
     await mobileNav.getByRole('button',{name:'Pin Gym demo'}).click()
     await expect(mobileNav.getByRole('button',{name:'Unpin Gym demo'})).toBeVisible()
     await page.getByRole('button',{name:'Close navigation'}).click()

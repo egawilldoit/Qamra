@@ -14,7 +14,7 @@ function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
 }
 
-export type ButtonVariant = 'primary' | 'quiet' | 'danger'
+export type ButtonVariant = 'primary' | 'quiet' | 'ghost' | 'danger'
 export type ButtonSize = 'sm' | 'md'
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -23,7 +23,7 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   pending?: boolean
 }
 
-const variants = { primary: 'primary', quiet: 'secondary', danger: 'destructive' } as const
+const variants = { primary: 'primary', quiet: 'secondary', ghost: 'ghost', danger: 'destructive' } as const
 
 function buttonLabel(children: ReactNode): string {
   return Children.toArray(children).map(child =>
@@ -32,7 +32,10 @@ function buttonLabel(children: ReactNode): string {
   ).join(' ').trim()
 }
 
-/** Preserve existing native event/submit/ref contracts while Astryx owns visuals. */
+/**
+ * Preserve existing native event/submit/ref contracts while Astryx owns visuals.
+ * Compact under a mouse, and a full 44px target under a finger.
+ */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'primary', size = 'md', pending = false, disabled, type = 'button', className, children, ...props },
   ref,
@@ -40,27 +43,31 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const label = props['aria-label'] || buttonLabel(children) || props.title || 'Action'
   return <AstryxButton {...props} ref={ref} type={type} label={label}
     variant={variants[variant]} size={size === 'sm' ? 'md' : 'lg'}
-    isDisabled={disabled} isLoading={pending} className={cx('min-h-11', className)}>
-    {children}
+    isDisabled={disabled} isLoading={pending} className={cx(size === 'sm' ? 'min-h-8' : 'min-h-9', 'pointer-coarse:min-h-11', className)}>
+    <span className="flex min-w-0 items-center gap-1.5">{children}</span>
   </AstryxButton>
 })
 
 export type IconButtonVariant = 'quiet' | 'primary' | 'danger'
 export type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'> & {
   label: string
+  /** Short hint under the pointer when the label names a long record. */
+  hint?: string
   variant?: IconButtonVariant
+  size?: ButtonSize
   pending?: boolean
   pressed?: boolean
 }
 const iconVariants = { primary: 'primary', quiet: 'ghost', danger: 'destructive' } as const
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, variant = 'quiet', pending = false, pressed, disabled, type = 'button', className, children, ...props },
+  { label, hint, variant = 'quiet', size = 'md', pending = false, pressed, disabled, type = 'button', className, children, ...props },
   ref,
 ) {
   return <AstryxIconButton {...props} ref={ref} type={type} label={label} icon={children}
-    tooltip={label} aria-pressed={pressed} variant={pressed && variant === 'quiet' ? 'secondary' : iconVariants[variant]}
-    size="lg" isLoading={pending} isDisabled={disabled} className={cx('min-h-11 min-w-11 shrink-0',className)} />
+    tooltip={hint ?? label} aria-pressed={pressed} variant={pressed && variant === 'quiet' ? 'secondary' : iconVariants[variant]}
+    size={size === 'sm' ? 'md' : 'lg'} isLoading={pending} isDisabled={disabled}
+    className={cx(size === 'sm' ? 'min-h-8 min-w-8' : 'min-h-9 min-w-9', 'pointer-coarse:min-h-11 pointer-coarse:min-w-11 shrink-0', className)} />
 })
 
 export type FieldProps = {
@@ -185,7 +192,7 @@ export const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
         if (!event.defaultPrevented) onPressedChange?.(!pressed)
       }}
       className={cx(
-        'inline-flex min-h-11 items-center gap-1.5 rounded-chip border px-3 text-sm font-medium transition-colors duration-[160ms] ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-55',
+        'inline-flex min-h-8 pointer-coarse:min-h-11 items-center gap-1.5 rounded-chip border px-3 text-sm font-medium transition-colors duration-[160ms] ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-55',
         pressed
           ? 'border-accent bg-accent-soft text-ink'
           : 'border-line bg-transparent text-ink-soft hover:bg-surface hover:text-ink',

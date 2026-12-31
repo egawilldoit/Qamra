@@ -1,3 +1,4 @@
+import { likelyTestProject } from '../../domain/day-plan'
 import { type FormEvent, useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
@@ -71,7 +72,6 @@ function CreateProject() {
   )
 }
 
-const likelyTest=(name:string)=>['hhhhhh','test74','~','qa-project alpha','qa-test','qa-test project','test on the prod db','probe'].includes(name.trim().toLowerCase())||name.trim().toLowerCase().startsWith('rt17865')
 type Selection={id:string;name:string;revision:number;archived:boolean;open:number;done:number;trackedSeconds:number}
 type Action='archive'|'restore'|'merge'
 
@@ -86,7 +86,7 @@ function ProjectEditor({project,checked,onSelect,disabled}:{project:NativeProjec
           <Text weight="semibold" wordBreak="break-word">{project.name}</Text>
           {project.isInbox?<Text type="supporting" color="secondary">Protected</Text>:null}
           {project.archived?<Text type="supporting" color="secondary">Archived</Text>:null}
-          {likelyTest(project.name)?<Text type="supporting" color="secondary">Likely test</Text>:null}
+          {likelyTestProject(project.name)?<Text type="supporting" color="secondary">Likely test</Text>:null}
         </Stack>
         <Text type="supporting" color="secondary" hasTabularNumbers>{project.tasks.open} open · {project.tasks.done} done · {formatTracked(project.trackedSeconds)}</Text>
       </StackItem>
@@ -116,7 +116,7 @@ function ProjectCleanup({projects}:{projects:NativeProject[]}){
     }
     return api('/api/native/projects/bulk',{method:'POST',body:{action:input.action,projects:input.rows.map(p=>({id:p.id,revision:p.revision}))}})
   })
-  const visible=projects.filter(p=>(filter==='all'||(filter==='archived')===p.archived)&&(!onlyTest||likelyTest(p.name))&&p.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const visible=projects.filter(p=>(filter==='all'||(filter==='archived')===p.archived)&&(!onlyTest||likelyTestProject(p.name))&&p.name.toLowerCase().includes(query.trim().toLowerCase()))
   const chosen=projects.filter(p=>selected.has(p.id)&&!p.isInbox)
   const eligible=visible.filter(p=>!p.isInbox)
   const targets=projects.filter(p=>!p.archived&&!p.isInbox&&p.id!==confirmation?.rows[0]?.id)

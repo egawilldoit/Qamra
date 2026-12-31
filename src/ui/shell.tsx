@@ -6,8 +6,8 @@ import { Dialog as AstryxDialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Drawer } from '@astryxdesign/core/Drawer'
 import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs'
 import { Heading } from '@astryxdesign/core/Heading'
-import { Stack } from '@astryxdesign/core/Stack'
-import { Text } from '@astryxdesign/core/Text'
+import { ToastViewport } from '@astryxdesign/core/Toast'
+import { useMediaQuery } from '@astryxdesign/core/hooks'
 import { breadcrumbs, shortcutAction, JUMP_ROUTES } from './lib/navigation'
 import {
   Activity,
@@ -125,6 +125,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const settings = useSettings().data
   const updateSettings = useUpdateSettings()
   const announce = useAnnounce()
+  const phone = useMediaQuery('(max-width: 759px)')
 
   const derivedSpace = spaceForRoute(pathname, search.tab)
   const [rememberedSpace, setRememberedSpace] = useState<Space>(derivedSpace ?? 'work')
@@ -266,6 +267,7 @@ export function Shell({ children }: { children: ReactNode }) {
   ]
 
   return (
+    <ToastViewport position="bottomStart" maxVisible={2} inset={{ bottom: phone ? (nativeTimer ? 120 : 72) : 20, start: phone ? 0 : 4 }}>
     <div className="flex min-h-[100dvh] w-full bg-ground text-ink" data-timer-running={nativeTimer?'true':'false'}>
       <a
         href="#main"
@@ -320,18 +322,17 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="flex shrink-0 items-center gap-1.5 min-[760px]:gap-2">
               {nativeTimer ? <section aria-label="Running timer" className="hidden min-[760px]:block"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></section> :
-              <Button variant="quiet" size="sm" disabled={!nativeTimerQuery.data} onClick={()=>setTimerPickerOpen(true)} aria-label="Start timer" title={nativeTimerQuery.isError?'Timer status unavailable':'Start timer'}><Stack as="span" direction="horizontal" gap={1.5} align="center"><Play aria-hidden="true" className="size-3.5 shrink-0"/><Text size="xsm" textWrap="nowrap">Start timer</Text></Stack></Button>}
+              <IconButton size="sm" label="Start timer" hint={nativeTimerQuery.isError?'Timer status unavailable':'Start timer'} disabled={!nativeTimerQuery.data} onClick={()=>setTimerPickerOpen(true)}><Play aria-hidden="true" className="size-4"/></IconButton>}
             {!nativeTimer&&egaTimer?<TimerMark timer={egaTimer}/>:null}
 
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              aria-label={'Search… ' + shortcutHint(clientPlatform())}
-              className="inline-flex h-8 items-center gap-2 rounded-control border border-line bg-surface/80 px-2.5 text-xs text-ink-soft transition-colors hover:border-line-strong hover:text-ink"
+              className="inline-flex h-8 items-center gap-2 rounded-control border border-line px-2.5 text-xs text-ink-soft transition-colors hover:border-line-strong hover:text-ink pointer-coarse:size-11 pointer-coarse:justify-center pointer-coarse:border-transparent pointer-coarse:px-0 min-[900px]:min-w-48"
             >
               <Search aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="hidden min-[900px]:inline">Search…</span>
-              <kbd aria-hidden="true" className="hidden rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft min-[900px]:inline">
+              <span className="sr-only min-[900px]:not-sr-only min-[900px]:flex-1 min-[900px]:text-start">Search</span>{' '}
+              <kbd className="hidden rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft min-[900px]:inline">
                 {shortcutHint(clientPlatform())}
               </kbd>
             </button>
@@ -513,5 +514,6 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <Announcer />
     </div>
+    </ToastViewport>
   )
 }
