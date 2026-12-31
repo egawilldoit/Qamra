@@ -11,6 +11,12 @@
   --content-wide-width: 100%;
   --health-panel-width: 20.5rem;
   --health-panel-height: 32.5rem;
+  --phone-nav-height: 3.5rem;
+  --phone-timer-height: 3rem;
+  --phone-fab-gap: 1rem;
+  --phone-fab-size: 3.25rem;
+  --phone-content-clearance: 2rem;
+  --phone-running-height: 0rem;
   color-scheme: light;
   --ground: oklch(0.985 0.004 200);
   --sidebar: oklch(0.956 0.007 200);
@@ -227,9 +233,15 @@ body[data-scroll-locked] {
 
   .pb-nav {
     /* Clears the bottom tabs and the floating + so the last row can scroll above it. */
-    padding-bottom: calc(9.75rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + var(--phone-fab-size) + var(--phone-content-clearance) + env(safe-area-inset-bottom));
   }
 }
+
+[data-timer-running="true"] { --phone-running-height: var(--phone-timer-height); }
+.qamra-phone-now-playing { bottom: calc(var(--phone-nav-height) + env(safe-area-inset-bottom)); }
+.qamra-phone-fab { bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + env(safe-area-inset-bottom)); }
+.qamra-timer-mark { min-height: var(--phone-timer-height); }
+@media (min-width: 760px) { .qamra-timer-mark { min-height: 2.75rem; } }
 
 /* Subtle micro-interactions inspired by Roost, Things 3, and Bench. */
 @keyframes dialog-in {

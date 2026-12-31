@@ -10,7 +10,8 @@ import { Section } from './section'
 import { api } from '../lib/api'
 import { formatShortDate } from '../lib/format'
 
-export type NativeTaskStatus = 'todo' | 'in_progress' | 'review' | 'done' | 'blocked' | 'canceled'
+import { STATUS_LABEL, type NativeTaskStatus } from '../lib/task-status'
+export { STATUS_LABEL, type NativeTaskStatus } from '../lib/task-status'
 export type NativeProjectStatus = 'planned' | 'active' | 'done' | 'paused' | 'archived'
 
 export type NativeSubtask = { id: string; taskId: string; title: string; completed: boolean; sortOrder: number }
@@ -77,14 +78,6 @@ export type NativeProjectsDto = { data: NativeProject[]; areas: { id: string; na
 export type NativeProjectDetailDto = { project: NativeProject; tasks: NativeTask[] }
 export type NativeTodayDto = { date: string; planningZone: string; tasks: NativeTask[]; trackedSeconds: number; egaSyncEnabled: boolean }
 
-export const STATUS_LABEL: Record<NativeTaskStatus, string> = {
-  todo: 'To do',
-  in_progress: 'In progress',
-  review: 'Review',
-  done: 'Done',
-  blocked: 'Blocked',
-  canceled: 'Canceled',
-}
 export const PROJECT_STATUS_LABEL: Record<NativeProjectStatus, string> = {
   planned: 'Planned',
   active: 'Active',

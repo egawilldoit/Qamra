@@ -475,7 +475,7 @@ function MappedProject({ id }: { id: string }) {
 
       {tab === 'time' ? (
         <div className="space-y-4">
-          <NativeTimerPanel availableTasks={openTasks.map((t) => ({ id: t.id, title: t.title, projectName }))} />
+          <NativeTimerPanel projectId={id} projectName={projectName} availableTasks={openTasks.map((t) => ({ id: t.id, title: t.title, projectName }))} />
           <div className="flex justify-end">
             <Link
               to="/analytics"

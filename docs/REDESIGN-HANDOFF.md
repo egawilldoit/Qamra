@@ -174,3 +174,57 @@ cases and 38 axe audits (zero serious/critical). Initial bundle gzip
 369.37/70.11 kB and lazy search 13.00 kB. Local LCP desktop light/dark
 1292/1340 ms, Android 4120/5748 ms; CLS 0.000001 or lower. Longest tasks
 233/204/888/1157 ms respectively. Phase 9 performance target still open.
+
+## Phase 4 — persistent timer and project Time
+
+Start is always reachable in the top bar when idle (disabled until native
+timer state is known). The same running-task name, elapsed clock and Stop
+control live in the desktop header or a phone now-playing bar above primary
+navigation; one Stop dialog is shared across both layouts and command
+palette. The phone FAB and content padding clear the bar and safe area.
+Task start/stop controls are visible without hover and are at least 44px on
+phone. The existing Astryx picker now accepts a project scope and explicitly
+switches a running timer when needed.
+
+The authenticated timer overview accepts a validated optional projectId.
+Project-only running/session/recent/task rollups and day/week totals use the
+same current-task project attribution as time_daily. Global timer state is
+kept separately, so running elsewhere is described rather than accidentally
+added to this project's totals. History includes a bounded top-50 task
+breakdown by all-time logged duration, while completed tasks remain in
+history and never in Continue. Continue titles wrap; outcome labels share
+the same task-status labels, with a specific no-change label. No migration.
+
+Research: [Astryx](https://github.com/meta/astryx) Button and Dialog CLI
+contracts (accessible label, focus, cancellation); [Toggl Track](https://support.toggl.com/en-us/article/track-end-user-guide-pcn5n4/)
+keeps start/stop and manual time distinct; [TanStack Query keys](https://tanstack.com/query/latest/docs/framework/react/guides/query-keys)
+include the project parameter so scope caches cannot contaminate one another;
+[Cloudflare D1 prepared statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/)
+bind project IDs, and the [MDN safe-area guidance](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Environment_variables/Using)
+keeps mobile buttons above the bottom inset. The rollups use bounded SQL
+and existing session/project indexes; actual production D1 CPU not measured.
+The existing manual-time Radix form remains a documented Phase 9 migration
+gap. Phase 4 changes no schema or live data.
+
+Phase 4 local verification: 74 unit tests, typecheck/build, all 20 real
+browser cases and 46 axe scans with zero serious/critical findings. Four
+new journeys exercised idle Start, project-scoped search/switch, persistent
+running timer across pages/reload, safe-area bar position on phone, Stop,
+history, and eligible Continue. Initial JS/CSS gzip 369.83/70.15 kB;
+palette remains 13.00 kB. Local LCP desktop 2016/1476 ms, Android
+9784/7784 ms; CLS at most 0.000001. Longest tasks desktop 143/122 ms,
+Android 1814/1155 ms. Local cloud Android remains above the final
+performance gate; measure CI and optimize in Phase 9. All writes were on
+disposable local D1. Reviewed 12 screenshots across four viewport/themes.
+
+Phase 4 review follow-up: all three CodeRabbit findings addressed. Regression
+now measures effective ancestor opacity with pointer away, and tests an
+eligible non-running task from a different project; real scoped response
+confirmed empty. New timer display and task-breakdown layout use Astryx
+Stack, StackItem, Text and Heading; labelled semantic regions preserve the
+responsive placement. Phone nav, running bar, FAB and content clearances
+derive from shared CSS dimensions and safe-area. Final local 74/74 units,
+20/20 browser journeys and 46 clean axe audits; four theme/viewport screenshot
+sets reviewed. JS/CSS gzip 371.30/70.25 kB, palette 12.14 kB. LCP desktop
+1300/1900 ms, Android 6984/3972 ms; CLS near zero. Longest tasks
+147/196/1016/632 ms. Performance gate remains Phase 9.

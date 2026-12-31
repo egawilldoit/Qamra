@@ -223,3 +223,33 @@ test('archived task or project cannot be restarted; recents exclude archives',as
   assert.equal((await call('POST','/api/native/timer/start',{taskId:task.id})).status,400)
   assert.ok(!(await call('GET','/api/native/timer')).body.recentTasks.some((r:any)=>r.taskId===task.id))
 })
+
+test('timer overview scopes totals, running, sessions, recents and by-task history to the selected project',async()=>{
+  const {call}=setup()
+  const p=(await call('POST','/api/native/projects',{name:'Timer project A'})).body
+  const other=(await call('POST','/api/native/projects',{name:'Timer project B'})).body
+  const a=(await call('POST','/api/native/tasks',{title:'Project A open task',projectId:p.id})).body
+  const done=(await call('POST','/api/native/tasks',{title:'Project A finished task',projectId:p.id})).body
+  const b=(await call('POST','/api/native/tasks',{title:'Project B open task',projectId:other.id})).body
+  const base=Date.now()-3000_000
+  for(const [taskId,start,seconds] of [[a.id,base,300],[done.id,base+600_000,600],[b.id,base+1500_000,900]] as const){
+    assert.equal((await call('POST','/api/native/timer/sessions',{taskId,startedAt:start,endedAt:start+seconds*1000})).status,201)
+  }
+  await call('PATCH','/api/native/tasks/'+done.id,{status:'done'})
+  assert.equal((await call('POST','/api/native/timer/start',{taskId:b.id})).status,201)
+  const global=(await call('GET','/api/native/timer')).body
+  const scoped=(await call('GET','/api/native/timer?projectId='+p.id)).body
+  assert.equal(scoped.projectId,p.id)
+  assert.equal(scoped.running,null);assert.equal(global.running.taskId,b.id)
+  assert.equal(scoped.todaySeconds,scoped.byDay.filter((r:any)=>r.localDate===scoped.today).reduce((n:number,r:any)=>n+r.totalSeconds,0))
+  assert.equal(scoped.weekSeconds,scoped.byDay.filter((r:any)=>r.localDate>=scoped.weekStart&&r.localDate<=scoped.today).reduce((n:number,r:any)=>n+r.totalSeconds,0))
+  assert.deepEqual(scoped.recentTasks.map((r:any)=>r.taskId),[a.id])
+  assert.equal(scoped.recentSessions.length,2)
+  assert.ok(scoped.recentSessions.every((r:any)=>r.projectId===p.id))
+  assert.equal(scoped.byProject.length,1)
+  assert.equal(scoped.byProject[0].totalSeconds,900)
+  assert.equal(scoped.byDay.reduce((sum:number,r:any)=>sum+r.totalSeconds,0),900)
+  assert.deepEqual(scoped.byTask.map((r:any)=>[r.taskId,r.totalSeconds]),[[done.id,600],[a.id,300]])
+  assert.equal((await call('GET','/api/native/timer?projectId=unknown')).status,404)
+  assert.equal((await call('GET','/api/native/timer?projectId=%25')).status,400)
+})

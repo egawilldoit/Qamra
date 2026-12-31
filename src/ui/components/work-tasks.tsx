@@ -37,7 +37,7 @@ import {
   type NativeTask,
   type NativeTaskStatus,
 } from './native'
-import { TaskTimerButton, useNativeTimer } from './timer'
+import { TaskTimerButton } from './timer'
 
 export type TaskCountsDto = {
   date: string
@@ -184,8 +184,6 @@ export function WorkTaskRow({
   onSelect: (task: NativeTask) => void
 }) {
   const announce = useAnnounce()
-  const runningTaskId = useNativeTimer().data?.running?.taskId ?? null
-  const isTiming = runningTaskId === task.id
   const update = useWorkTaskMutation((body: Record<string, unknown>) =>
     api('/api/native/tasks/' + enc(task.id), { method: 'PATCH', body: { ...body, revision: task.revision } }),
   )
@@ -306,14 +304,7 @@ export function WorkTaskRow({
       </button>
 
       {!done ? (
-        <div
-          className={
-            'shrink-0 transition-opacity duration-150 ' +
-            (isTiming
-              ? 'opacity-100'
-              : 'opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100')
-          }
-        >
+        <div className="shrink-0">
           <TaskTimerButton taskId={task.id} taskTitle={task.title} />
         </div>
       ) : null}

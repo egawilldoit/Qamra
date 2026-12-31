@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { all, bumpRevision, readSettings } from '../../db/rows'
 import { addDays, localDate } from '../../domain/time'
 import { ApiError, conflict, invalid, notFound } from '../errors'
-import { type AppEnv, readBody, readId } from './input'
+import { type AppEnv, readBody, readId, readQuery } from './input'
 import { recurrenceStatements } from '../recurrence'
 import { LIVE_TASKS } from '../task-views'
 
@@ -216,62 +216,45 @@ async function loadSession(db: D1Database, id: string) {
 
 timerRoutes.get('/native/timer', async (c) => {
   const db = c.env.DB
+  const {projectId}=readQuery(c,z.object({projectId:z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).optional()}))
+  if(projectId&&!await db.prepare('SELECT id FROM projects WHERE id=?').bind(projectId).first())throw notFound()
   const settings = await readSettings(db)
   const now = Date.now()
   const today = localDate(now, settings.planning_zone)
   const weekStart = weekStartMonday(today)
   const sevenDaysAgo = now - 7 * 86_400_000
-
-  const [running, todayRow, weekRow, recentSessions, recentTasks, byProject, byDay] = await Promise.all([
-    db.prepare(SELECT_SESSION + ' WHERE s.ended_at IS NULL LIMIT 1').first<SessionJoinRow>(),
-    db
-      .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?')
-      .bind(today)
-      .first<{ seconds: number }>(),
-    db
-      .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date >= ? AND local_date <= ?')
-      .bind(weekStart, today)
-      .first<{ seconds: number }>(),
-    all<SessionJoinRow>(
-      db.prepare(SELECT_SESSION + ' ORDER BY s.started_at DESC LIMIT 30'),
-    ),
-    all<{
-      task_id: string
-      task_title: string
-      task_status: string
-      project_id: string
-      project_name: string
-      last_started_at: number
-      total_seconds: number
-    }>(
-      db
-        .prepare(
-          'SELECT s.task_id, t.title AS task_title, t.status AS task_status, t.project_id, p.name AS project_name,' +
-            ' MAX(s.started_at) AS last_started_at, COALESCE(SUM(s.duration_seconds), 0) AS total_seconds' +
-            ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id JOIN projects p ON p.id = t.project_id' +
-            " WHERE s.started_at >= ? AND "+LIVE_TASKS+" AND t.status IN ('todo','in_progress','review')" +
-            ' GROUP BY s.task_id ORDER BY last_started_at DESC LIMIT 8',
-        )
-        .bind(sevenDaysAgo),
-    ),
-    all<{ project_id: string; project_name: string; total_seconds: number; session_count: number }>(
-      db.prepare(
-        'SELECT d.project_id, p.name AS project_name, SUM(d.total_seconds) AS total_seconds, SUM(d.session_count) AS session_count' +
-          ' FROM time_daily d JOIN projects p ON p.id = d.project_id' +
-          ' GROUP BY d.project_id ORDER BY total_seconds DESC LIMIT 20',
-      ),
-    ),
-    all<{ local_date: string; total_seconds: number; session_count: number }>(
-      db
-        .prepare(
-          'SELECT local_date, SUM(total_seconds) AS total_seconds, SUM(session_count) AS session_count' +
-            ' FROM time_daily WHERE local_date >= ? GROUP BY local_date ORDER BY local_date DESC',
-        )
-        .bind(addDays(today, -13)),
-    ),
+  // Session ownership follows its task's current project, the same as time_daily.
+  const taskScope=projectId?' AND t.project_id=?':''
+  const rollupScope=projectId?' AND project_id=?':''
+  const binds=projectId?[projectId]:[]
+  const [running,todayRow,weekRow,recentSessions,recentTasks,byProject,byDay,byTask]=await Promise.all([
+    db.prepare(SELECT_SESSION+' WHERE s.ended_at IS NULL'+taskScope+' LIMIT 1').bind(...binds).first<SessionJoinRow>(),
+    db.prepare('SELECT COALESCE(SUM(total_seconds),0) AS seconds FROM time_daily WHERE local_date=?'+rollupScope).bind(today,...binds).first<{seconds:number}>(),
+    db.prepare('SELECT COALESCE(SUM(total_seconds),0) AS seconds FROM time_daily WHERE local_date>=? AND local_date<=?'+rollupScope).bind(weekStart,today,...binds).first<{seconds:number}>(),
+    all<SessionJoinRow>(db.prepare(SELECT_SESSION+(projectId?' WHERE t.project_id=?':'')+' ORDER BY s.started_at DESC,s.id LIMIT 30').bind(...binds)),
+    all<{task_id:string;task_title:string;task_status:string;project_id:string;project_name:string;last_started_at:number;total_seconds:number}>(
+      db.prepare('SELECT s.task_id,t.title AS task_title,t.status AS task_status,t.project_id,p.name AS project_name,'+
+        ' MAX(s.started_at) AS last_started_at,COALESCE(SUM(s.duration_seconds),0) AS total_seconds'+
+        ' FROM task_sessions s JOIN tasks t ON t.id=s.task_id JOIN projects p ON p.id=t.project_id'+
+        " WHERE s.started_at>=? AND "+LIVE_TASKS+" AND t.status IN ('todo','in_progress','review')"+taskScope+
+        ' GROUP BY s.task_id ORDER BY last_started_at DESC,s.task_id LIMIT 8').bind(sevenDaysAgo,...binds)),
+    all<{project_id:string;project_name:string;total_seconds:number;session_count:number}>(
+      db.prepare('SELECT d.project_id,p.name AS project_name,SUM(d.total_seconds) AS total_seconds,SUM(d.session_count) AS session_count'+
+        ' FROM time_daily d JOIN projects p ON p.id=d.project_id'+(projectId?' WHERE d.project_id=?':'')+
+        ' GROUP BY d.project_id ORDER BY total_seconds DESC,d.project_id LIMIT 20').bind(...binds)),
+    all<{local_date:string;total_seconds:number;session_count:number}>(
+      db.prepare('SELECT local_date,SUM(total_seconds) AS total_seconds,SUM(session_count) AS session_count'+
+        ' FROM time_daily WHERE local_date>=?'+rollupScope+' GROUP BY local_date ORDER BY local_date DESC').bind(addDays(today,-13),...binds)),
+    // Only the project Time tab needs the bounded all-time task breakdown.
+    projectId?all<{task_id:string;task_title:string;total_seconds:number;session_count:number}>(
+      db.prepare('SELECT t.id AS task_id,t.title AS task_title,SUM(s.duration_seconds) AS total_seconds,COUNT(*) AS session_count'+
+        ' FROM task_sessions s JOIN tasks t ON t.id=s.task_id WHERE s.ended_at IS NOT NULL AND t.project_id=?'+
+        ' GROUP BY t.id ORDER BY total_seconds DESC,t.id LIMIT 50').bind(projectId)):Promise.resolve([]),
   ])
 
   return c.json({
+    projectId:projectId??null,
+    byTask:byTask.map(r=>({taskId:r.task_id,taskTitle:r.task_title,totalSeconds:Number(r.total_seconds),sessionCount:Number(r.session_count)})),
     running: running ? sessionDto(running) : null,
     today,
     weekStart,

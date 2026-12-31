@@ -65,7 +65,7 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
   await expect(drawer).toHaveCount(0)
   // The global header timer still opens the same native stop form.
   await page.getByRole('main').getByRole('button',{name:'Start timer for Prepare morning plan'}).click()
-  const headerStop=page.getByRole('banner').getByRole('button',{name:'Stop timer for Prepare morning plan'})
+  const headerStop=page.getByRole('region',{name:'Running timer'}).getByRole('button',{name:'Stop timer for Prepare morning plan'})
   await headerStop.click()
   await stop.getByRole('button',{name:'Stop & save'}).click()
   await expect(stop).toHaveCount(0)
