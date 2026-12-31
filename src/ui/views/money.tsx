@@ -273,6 +273,18 @@ function MovementEditForm({ movement, onDone }: { movement: MovementDto; onDone:
   )
 }
 
+function SearchedMovement({id,onClose}:{id:string;onClose:()=>void}) {
+  const query=useQuery({queryKey:['native','money','movement',id],queryFn:({signal})=>api<MovementDto>('/api/native/money/movements/'+encodeURIComponent(id),{signal})})
+  const m=query.data
+  return <section className="mb-4 rounded-panel border border-accent bg-surface p-4" aria-label="Selected expense">
+    <div className="flex items-center justify-between gap-2"><h2 className="text-base font-semibold">Selected expense</h2><Button variant="quiet" size="sm" onClick={onClose}>Close expense</Button></div>
+    {query.isPending?<p>Loading expense…</p>:query.isError?<p role="alert">This expense is no longer available.</p>:m?<>
+      <p className="mt-2 text-sm font-semibold">{m.itemLabel??m.merchant??m.category??'Expense'}</p>
+      <p className="text-sm text-ink-soft">{formatMadMinor(m.amountMinor)} · {m.bookingDate} {m.merchant?' · '+m.merchant:''}</p>
+    </>:null}
+  </section>
+}
+
 const MOVEMENTS_PAGE = 100
 
 function MovementsTab({ periodId, preview }: { periodId: string; preview?: number }) {
@@ -788,7 +800,7 @@ export function MoneyView() {
     search.section === 'movements' || search.section === 'obligations' || search.section === 'budget' || search.section === 'close'
       ? search.section
       : 'overview'
-  const query = useMoneySummary(selectedPeriodId)
+  const query = useMoneySummary(search.period??selectedPeriodId)
   const title = MONEY_SECTIONS.find((s) => s.section === section)?.label ?? 'Overview'
 
   return (
@@ -799,7 +811,7 @@ export function MoneyView() {
             <Select
               aria-label="Money period"
               value={query.data.period.id}
-              onChange={(e) => setSelectedPeriodId(e.target.value)}
+              onChange={(e) => {setSelectedPeriodId(e.target.value);setSearch({period:undefined,movement:undefined})}}
               className="max-w-full"
             >
               {query.data.periods.map((p) => (
@@ -813,6 +825,7 @@ export function MoneyView() {
           )
         ) : null}
       </PageHeader>
+      {section==='movements'&&search.movement?<SearchedMovement id={search.movement} onClose={()=>setSearch({movement:undefined})}/>:null}
 
       {/* Phone: compact section switcher, since the sidebar is hidden. */}
       {query.data?.hasPeriod ? (

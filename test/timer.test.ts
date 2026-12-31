@@ -125,11 +125,12 @@ test('timer: start, idempotency, conflict, switch, stop with outcome + atomic ti
   const daily = db.prepare('SELECT COALESCE(SUM(total_seconds), 0) AS s FROM time_daily WHERE project_id = ?').get(p.body.id) as { s: number }
   assert.equal(Number(daily.s), 1800)
 
-  // Timer overview includes recentTasks (7-day continue list).
+  // History preserves all sessions; Continue contains only eligible open tasks.
   const overview = await call('GET', '/api/native/timer')
   assert.equal(overview.status, 200)
   assert.equal(overview.body.running, null)
-  assert.ok(overview.body.recentTasks.length >= 2)
+  assert.equal(overview.body.recentTasks.length,0)
+  assert.ok(overview.body.recentSessions.length >= 2)
 })
 
 test('timer: manual sessions reject overlaps, support edit/delete and optimistic concurrency', async () => {
@@ -205,4 +206,20 @@ test('timer: a rejected stop or switch leaves the task outcome untouched, and de
   assert.equal(stopped.status, 200, JSON.stringify(stopped.body))
   const noRevision = await call('DELETE', '/api/native/timer/sessions/' + session.id)
   assert.equal(noRevision.status, 400)
+})
+
+test('archived task or project cannot be restarted; recents exclude archives',async()=>{
+  const {db,call}=setup()
+  const p=(await call('POST','/api/native/projects',{name:'Archive timer fixture'})).body
+  const task=(await call('POST','/api/native/tasks',{title:'Old session',projectId:p.id})).body
+  const session=(await call('POST','/api/native/timer/start',{taskId:task.id,startedAt:Date.now()-10000})).body.session
+  assert.equal((await call('POST','/api/native/timer/stop',{sessionId:session.id,outcome:'no_change'})).status,200)
+  assert.ok((await call('GET','/api/native/timer')).body.recentTasks.some((r:any)=>r.taskId===task.id))
+  db.prepare('UPDATE tasks SET archived_at=? WHERE id=?').run(Date.now(),task.id)
+  assert.equal((await call('POST','/api/native/timer/start',{taskId:task.id})).status,400)
+  assert.ok(!(await call('GET','/api/native/timer')).body.recentTasks.some((r:any)=>r.taskId===task.id))
+  db.prepare('UPDATE tasks SET archived_at=NULL WHERE id=?').run(task.id)
+  await call('POST','/api/native/projects/'+p.id+'/archive')
+  assert.equal((await call('POST','/api/native/timer/start',{taskId:task.id})).status,400)
+  assert.ok(!(await call('GET','/api/native/timer')).body.recentTasks.some((r:any)=>r.taskId===task.id))
 })

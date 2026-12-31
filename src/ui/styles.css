@@ -533,3 +533,20 @@ dialog.qamra-stop-dialog {
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
 }
+dialog.qamra-palette-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(38rem, calc(100vw - 2rem));
+  max-height: 75dvh;
+}
+/* Static CSP-safe density for the native command surface after the reset. */
+dialog.qamra-palette-dialog { padding: .75rem; }
+dialog.qamra-palette-dialog [role="combobox"] { min-height: 2.75rem; padding: .5rem; width: 100%; }
+dialog.qamra-palette-dialog [role="listbox"] { max-height: 52dvh; overflow-y: auto; }
+dialog.qamra-palette-dialog [role="option"] { min-height: 2.75rem; padding: .5rem .75rem; display: flex; align-items: center; border-radius: .5rem; }
+dialog.qamra-palette-dialog [role="option"][aria-selected="true"] { background: var(--color-accent-muted, var(--accent-soft)); }
+dialog.qamra-palette-dialog [role="group"] { padding-block: .25rem; }
+@media (pointer: coarse) {
+  dialog.qamra-palette-dialog [role="option"], dialog.qamra-palette-dialog [role="combobox"] { min-height: 3rem; }
+}

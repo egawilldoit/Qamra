@@ -121,3 +121,56 @@ interaction. Nested modal screenshots show centered, usable control on
 desktop and Android. Local LCP desktop light/dark 1468/1360 ms, Android
 4744/5236 ms, CLS 0, longest tasks 223/114/938/1215 ms. Initial JS/CSS gzip
 370.56/69.99 kB. Final performance targets still require optimization.
+
+## Phase 3 — global search and commands
+
+The native Astryx CommandPalette replaces the browser's bulk-loaded work
+list. It is lazy-loaded and keeps recent entities only in this browser
+session. A bounded authenticated GET search groups tasks, projects, expenses,
+bots, sessions and pages; literal substring matching preserves wildcard characters, bindings are
+parameterized, and archived/deleted/retired data is excluded. An exact
+visible label is prioritized before project/status matches. Recent IDs are
+reprojected by the server (maximum five) to respect archive and source-title
+policy changes, rather than reusing stale labels. No schema migration.
+
+Search results open actual task drawers, project or item routes, and the
+selected expense with its period. The palette's action mode uses `>`:
+New task/expense, Start or Switch timer, Stop timer, Today, Archive current
+project (confirmation) and `>archive <project name>` for targeted archive.
+Morning plan and shutdown belong to Phase 6. Existing timer and project
+mutations retain their guards; the start picker uses an idempotent retry
+key. The centered static styles preserve CSP and 44/48px search controls.
+
+Research: [Astryx](https://github.com/meta/astryx) CommandPalette/SearchSource
+native grouping and keyboard behavior; [Linear Search](https://linear.app/docs/search)
+recent/command workflow; [TanStack Query cancellation](https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation)
+abort stale requests; [Cloudflare D1 indexes](https://developers.cloudflare.com/d1/best-practices/use-indexes/)
+for query cost. Search returns at most eight results per group and debounces
+requests; literal substring matching may scan matching tables, so a result limit is not
+a guaranteed row-read bound. No new index until measurements justify it.
+The synthetic workload is small; no claim about production D1 CPU or reads.
+
+Phase 3 exact local proof: 70 unit tests, typecheck/build, 16/16 real browser
+matrix cases and 38 accessibility audits with zero serious/critical issues.
+Each viewport/theme found and opened an exact task, expense, bot and project;
+keyboard selection, recent revalidation, modal actions and confirmed
+disposable project archive were exercised. The search test also verified no
+old all-items bulk preload. The final exact-command regression confirms
+`>archive current project` remains an action rather than a project-name query.
+Initial JS/CSS gzip 369.34/70.11 kB, palette separate 13.00 kB. Local LCP
+desktop 1500/1396 ms, Android 3096/7860 ms; CLS near zero; longest tasks
+226/227/683/1225 ms. The final speed target remains open. New phase-specific
+screenshots preserve prior phase evidence; no production data or live bot send.
+
+Phase 3 review follow-up: eight CodeRabbit findings addressed (command-only
+short archive, bounded timer input, eligible/non-archived task search and
+start guard, retry lifecycle, stale Stop state, canonical source visibility
+and expense ranking). The real local D1 regression exposed its shorter LIKE
+pattern limit; literal INSTR/LOWER matching now handles 120-character
+queries including literal wildcards. A synthetic lost start response
+followed by close/stop/reopen proves a fresh timer session is created.
+Final local validation: typecheck, 73/73 unit tests, build, 16/16 browser
+cases and 38 axe audits (zero serious/critical). Initial bundle gzip
+369.37/70.11 kB and lazy search 13.00 kB. Local LCP desktop light/dark
+1292/1340 ms, Android 4120/5748 ms; CLS 0.000001 or lower. Longest tasks
+233/204/888/1157 ms respectively. Phase 9 performance target still open.

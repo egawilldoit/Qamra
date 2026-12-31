@@ -1,7 +1,8 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Dialog } from 'radix-ui'
 import { Dialog as AstryxDialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput'
 import { Clock, Play, Plus, Square, Timer, Trash2, X } from 'lucide-react'
 import { startOfLocalDay } from '../../domain/time'
 import { useSettings } from '../lib/queries'
@@ -9,6 +10,7 @@ import { api } from '../lib/api'
 import { formatDuration, useNow } from '../lib/format'
 import { Button, IconButton, Select, TextArea, TextInput } from './button'
 import { useAnnounce } from './live-region'
+import { useIdempotencyKey } from '../lib/idempotency'
 
 export type TimerOutcome = 'done' | 'in_progress' | 'blocked' | 'no_change'
 
@@ -201,6 +203,39 @@ export function StopTimerDialog({
       </div>
     </AstryxDialog>
   )
+}
+
+type TimerPick={id:string;title:string;status:string;projectName:string|null}
+export function TimerPickerDialog({open,onOpenChange}:{open:boolean;onOpenChange:(open:boolean)=>void}){
+  const timer=useNativeTimer().data
+  const [q,setQ]=useState(''),[term,setTerm]=useState('')
+  const announce=useAnnounce()
+  const keys=useIdempotencyKey()
+  useEffect(()=>{const timeout=setTimeout(()=>setTerm(q.trim().slice(0,120)),200);return()=>clearTimeout(timeout)},[q])
+  useEffect(()=>{if(!open){setQ('');setTerm('');keys.reset();start.reset()}},[open])
+  const tasks=useQuery({queryKey:['native','timer','picker',term],enabled:open,
+    queryFn:({signal})=>api<{data:TimerPick[]}>('/api/native/tasks?view=all_open&timerEligible=1&limit=12'+(term?'&q='+encodeURIComponent(term):''),{signal})})
+  const start=useTimerMutation((body:{taskId:string;switchIfRunning:boolean;idempotencyKey:string})=>api('/api/native/timer/start',{method:'POST',body}))
+  const rows=term?tasks.data?.data??[]:[
+    ...(timer?.recentTasks??[]).filter(t=>!['done','canceled','blocked'].includes(t.taskStatus)).map(t=>({id:t.taskId,title:t.taskTitle,status:t.taskStatus,projectName:t.projectName})),
+    ...(tasks.data?.data??[])
+  ]
+  const seen=new Set<string>()
+  const picks=rows.filter(t=>t.id!==timer?.running?.taskId&&!['done','canceled','blocked'].includes(t.status)&&!seen.has(t.id)&&Boolean(seen.add(t.id))).slice(0,12)
+  return <AstryxDialog isOpen={open} onOpenChange={onOpenChange} purpose="form" className="qamra-stop-dialog">
+    <div className="p-4 space-y-3"><DialogHeader title={timer?.running?'Switch timer':'Start timer'}/>
+      {timer?.running?<p className="text-sm text-ink-soft">Switching stops the current timer and starts the selected task.</p>:null}
+      <AstryxTextInput label="Find a task" type="search" width="100%" value={q} onChange={setQ} placeholder="Search open tasks…"/>
+      {tasks.isError?<p role="alert">Could not load tasks.</p>:tasks.isPending?<p>Loading tasks…</p>:!picks.length?<p>No available tasks.</p>:null}
+      <ul aria-label="Available tasks" className="max-h-[46dvh] overflow-y-auto divide-y divide-line">
+        {picks.map(t=><li key={t.id} className="py-1"><Button variant="quiet" className="w-full justify-start" disabled={start.isPending} onClick={()=>{const body={taskId:t.id,switchIfRunning:Boolean(timer?.running)};start.mutate({...body,idempotencyKey:keys.keyFor(body)},{onSuccess:()=>{keys.reset();announce('Timer started for '+t.title);onOpenChange(false)}})}}>
+          <span className="flex min-w-0 items-center gap-2"><Play aria-hidden="true" className="size-4 shrink-0"/><span className="min-w-0 text-left break-words">{t.title} {t.projectName?' · '+t.projectName:''}</span></span>
+        </Button></li>)}
+      </ul>
+      {start.isError?<p role="alert">The timer could not be started. Try again.</p>:null}
+      <Button variant="quiet" onClick={()=>onOpenChange(false)}>Cancel</Button>
+    </div>
+  </AstryxDialog>
 }
 
 /** Running native timer shown in the app header; derives elapsed time locally from startedAt. */

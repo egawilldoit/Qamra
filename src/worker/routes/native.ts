@@ -169,6 +169,7 @@ const taskListQuery = z.object({
   plannedForDate: planDate.optional(),
   focusPin: flag.optional(),
   includeArchived: flag.optional(),
+  timerEligible: flag.optional(),
   offset: z.coerce.number().int().min(0).max(50_000).default(0),
   limit: z.coerce.number().int().min(1).max(500).default(50),
 })
@@ -441,13 +442,15 @@ nativeRoutes.get('/native/tasks', async (c) => {
   }
 
   if (!q.includeArchived) where.push(q.view ? LIVE_TASKS : 't.archived_at IS NULL')
+  if(q.timerEligible) where.push(LIVE_TASKS,"t.status IN ('todo','in_progress','review')")
   if (q.projectId) add('t.project_id = ?', q.projectId)
   if (q.status) add('t.status = ?', q.status)
   if (q.plannedForDate) add('t.planned_for_date = ?', q.plannedForDate)
   if (q.focusPin !== undefined) add('t.focus_pin = ?', Number(q.focusPin))
   if (q.q) {
-    const like = '%' + q.q.replace(/[\\%_]/g, (m) => '\\' + m) + '%'
-    add("(t.title LIKE ? ESCAPE '\\' OR COALESCE(t.description, '') LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')", like, like, like)
+    // D1's LIKE pattern limit is shorter than our validated query length.
+    // INSTR preserves literal substring matching (including % and _).
+    add("(instr(lower(t.title),lower(?))>0 OR instr(lower(COALESCE(t.description,'')),lower(?))>0 OR instr(lower(p.name),lower(?))>0)", q.q,q.q,q.q)
   }
 
   let orderBy = 't.focus_pin DESC, t.planned_for_date, t.board_rank, t.updated_at DESC, t.id'
