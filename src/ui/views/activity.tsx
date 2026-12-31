@@ -6,7 +6,7 @@ import { EventRow } from '../components/history'
 import { useAnnounce } from '../components/live-region'
 import { Loaded, LoadMore } from '../components/loader'
 import { PageHeader } from '../components/section'
-import { CoverageNote, EmptyState, ErrorState, resolveEmpty } from '../components/states'
+import { EmptyState, ErrorState, resolveEmpty } from '../components/states'
 import { useActivity, useConnections, useMarkRead, useSettings } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
 
@@ -28,7 +28,6 @@ function Feed({ pages, onClear }: { pages: ActivityDto[]; onClear: () => void })
 
   return (
     <>
-      <CoverageNote coverage={coverage} />
       {events.length === 0 ? (
         <EmptyState
           kind={resolveEmpty(coverage, connections, project !== undefined)}

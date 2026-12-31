@@ -5,7 +5,7 @@ import { Loaded } from '../components/loader'
 import { NativeTaskRow, useEgaSync, useNativeToday } from '../components/native'
 import { Button } from '../components/button'
 import { PageHeader, Section } from '../components/section'
-import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
+import { EmptyState, resolveEmpty } from '../components/states'
 import { formatUnits } from '../lib/format'
 import { useOverview, useSettings } from '../lib/queries'
 import { MoneySummaryCard } from '../components/money-card'
@@ -13,7 +13,7 @@ import { MoneySummaryCard } from '../components/money-card'
 /** "All clear" needs every source, so an inexact count never earns it. */
 function emptyKind(coverage: CoverageDto[], connections: ConnectionDto[], exact: boolean) {
   const kind = resolveEmpty(coverage, connections)
-  return kind === 'all-clear' && !exact ? 'partial' : kind
+  return kind === 'all-clear' && !exact ? 'empty' : kind
 }
 
 function OverviewSections({ data }: { data: OverviewDto }) {
@@ -32,7 +32,6 @@ function OverviewSections({ data }: { data: OverviewDto }) {
 
   return (
     <div className="space-y-8">
-      <CoverageNote coverage={coverage} />
       <MoneySummaryCard />
       <Section title="Needs me" count={attention.count} to="/needs-me" linkLabel="See all">
         {attention.items.length > 0 ? (

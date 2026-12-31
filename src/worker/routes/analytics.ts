@@ -15,6 +15,7 @@ import {
 import { moneyCategoryLabel } from '../../domain/money'
 import { addDays, daysBetween, localDate, startOfLocalDay } from '../../domain/time'
 import { invalid, notFound } from '../errors'
+import { readTaskCounts } from '../task-views'
 import { type AppEnv, readBody } from './input'
 import { computeDailyAllowance, computePeriodSnapshot, resolvePeriod } from './money'
 
@@ -143,7 +144,7 @@ analyticsRoutes.get('/native/analytics/work', async (c) => {
     )
     .bind(startMs, endMs, prevStartMs)
     .first<{ cur: number | null; prev: number | null }>()
-  const blocked = await db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE status = 'blocked'").first<{ n: number }>()
+  const currentCounts = await readTaskCounts(db,today,zone)
 
   // Estimated vs actual: tasks with an estimate that were completed in the window, all-time tracked time.
   const estimated = await all<{ id: string; estimate_minutes: number; actual: number }>(
@@ -215,7 +216,8 @@ analyticsRoutes.get('/native/analytics/work', async (c) => {
     tasks: {
       completed: Number(completed?.cur ?? 0),
       previousCompleted: window.previous ? Number(completed?.prev ?? 0) : null,
-      blockedNow: Number(blocked?.n ?? 0),
+      blockedNow: currentCounts.blocked,
+      currentCounts,
     },
     estimates: {
       taskCount: estimated.length,

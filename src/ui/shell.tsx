@@ -4,7 +4,6 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { Dialog } from 'radix-ui'
 import {
   Activity,
-  AlertTriangle,
   Bot,
   ChartColumn,
   CheckSquare,
@@ -22,7 +21,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react'
-import type { ConnectionDto, TimerDto } from '../shared/api'
+import type { TimerDto } from '../shared/api'
 import {
   useConnections,
   useOverview,
@@ -38,6 +37,8 @@ import { storeFlag, storedFlag } from './lib/flags'
 import { SPACE_CREATE_LABEL, SPACE_HOME, SPACE_LABEL, routeTitle, spaceForRoute, type Space } from './lib/spaces'
 import { syncAppBadge } from './lib/pwa'
 import { Button } from './components/button'
+import { DataHealth } from './components/data-health'
+import { clientPlatform, shortcutHint } from './lib/platform'
 import { Announcer, useAnnounce } from './components/live-region'
 import { useEgaSync } from './components/native'
 import { Palette } from './components/palette'
@@ -93,46 +94,6 @@ function TimerMark({ timer }: { timer: NonNullable<TimerDto> }) {
 }
 
 /** Quiet single indicator when healthy; highlights in amber/red only on problems. */
-function ConnectionHealth({ connections }: { connections: ConnectionDto[] }) {
-  const connected = connections.filter((c) => c.state === 'connected')
-  const broken = connections.filter((c) => c.state === 'expired' || c.state === 'revoked')
-  const stale = connected.filter((c) => c.freshness === 'stale')
-  const problems = broken.length + stale.length
-
-  if (problems > 0) {
-    const severe = broken.length > 0
-    const label = severe
-      ? broken.length + ' reconnect needed'
-      : stale.length + ' stale'
-    return (
-      <Link
-        to="/settings/connections"
-        aria-label={'Connections: ' + label}
-        className={cx(
-          'inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium no-underline transition-colors',
-          severe
-            ? 'border-danger/40 bg-danger-soft text-danger'
-            : 'border-warn/40 bg-warn-soft text-warn',
-        )}
-      >
-        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="hidden min-[900px]:inline">{label}</span>
-      </Link>
-    )
-  }
-
-  return (
-    <Link
-      to="/settings/connections"
-      aria-label={connected.length > 0 ? connected.length + ' connections healthy' : 'Connections'}
-      title={connected.length > 0 ? connected.length + ' connections healthy' : 'Connections'}
-      className="inline-flex size-8 items-center justify-center rounded-control text-ink-soft no-underline transition-colors hover:bg-bubble/70 hover:text-ink"
-    >
-      <Wifi aria-hidden="true" className="size-3.5" strokeWidth={1.8} />
-    </Link>
-  )
-}
-
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
@@ -273,9 +234,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [paletteOpen, createOpen])
 
   const mainRef = useRef<HTMLElement>(null)
-  const connections = (connectionsQuery.data?.data ?? []).filter(
-    (c) => egaSyncEnabled || c.id !== 'ega',
-  )
+  const allConnections = connectionsQuery.data?.data ?? []
   const egaTimer = egaSyncEnabled ? (overview.data?.timer ?? null) : null
   const pageTitle = routeTitle(pathname, search)
   const currentProjectId = pathname.startsWith('/projects/') ? pathname.slice('/projects/'.length).split('/')[0] : undefined
@@ -331,7 +290,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => setPhoneSpaceDrawer(true)}
-              aria-label={'Open ' + SPACE_LABEL[space] + ' navigation'}
+              aria-label={pageTitle + ', open ' + SPACE_LABEL[space] + ' navigation'}
               className="inline-flex min-h-9 min-w-0 items-center gap-1.5 rounded-control px-2 text-sm font-semibold text-ink hover:bg-bubble/70 min-[760px]:hidden"
             >
               <span className="truncate">{pageTitle}</span>
@@ -352,17 +311,17 @@ export function Shell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              aria-label="Search (Command K)"
+              aria-label={'Search… ' + shortcutHint(clientPlatform())}
               className="inline-flex h-8 items-center gap-2 rounded-control border border-line bg-surface/80 px-2.5 text-xs text-ink-soft transition-colors hover:border-line-strong hover:text-ink"
             >
               <Search aria-hidden="true" className="size-3.5 shrink-0" />
               <span className="hidden min-[900px]:inline">Search…</span>
-              <kbd className="hidden rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft min-[900px]:inline">
-                ⌘K
+              <kbd aria-hidden="true" className="hidden rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft min-[900px]:inline">
+                {shortcutHint(clientPlatform())}
               </kbd>
             </button>
 
-            <ConnectionHealth connections={connections} />
+            <DataHealth connections={allConnections} coverage={overview.data?.coverage??[]} egaSyncEnabled={egaSyncEnabled} loading={connectionsQuery.isLoading} unavailable={connectionsQuery.isError} />
 
             <button
               type="button"

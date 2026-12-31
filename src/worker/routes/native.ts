@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { all, bumpRevision, readSettings } from '../../db/rows'
-import { localDate } from '../../domain/time'
+import { addDays, localDate, startOfLocalDay } from '../../domain/time'
+import { LIVE_TASKS, TASK_VIEWS, readTaskCounts, taskViewPredicate } from '../task-views'
 import { conflict, invalid, notFound } from '../errors'
 import {
   TASK_RECURRENCE_RULES,
@@ -23,8 +24,8 @@ export const nativeRoutes = new Hono<AppEnv>()
 export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done', 'blocked', 'canceled'] as const
 export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 export const PROJECT_STATUSES = ['planned', 'active', 'done', 'paused', 'archived'] as const
-export const TASK_VIEWS = ['inbox', 'today', 'upcoming', 'anytime', 'blocked', 'done', 'all_open'] as const
-export type TaskView = (typeof TASK_VIEWS)[number]
+export { TASK_VIEWS } from '../task-views'
+export type { TaskView } from '../task-views'
 export const INBOX_ID = 'p_inbox'
 
 type TaskStatus = (typeof TASK_STATUSES)[number]
@@ -412,34 +413,16 @@ async function checkProject(db: D1Database, projectId: string) {
 nativeRoutes.get('/native/tasks/counts', async (c) => {
   const db = c.env.DB
   await ensureInbox(db)
-  const { today } = await planningToday(db)
+  const { today, zone } = await planningToday(db)
   const [counts, tracked] = await Promise.all([
-    db
-      .prepare(
-        'SELECT' +
-          " COALESCE(SUM(CASE WHEN p.is_inbox = 1 AND t.status NOT IN ('done', 'canceled') THEN 1 ELSE 0 END), 0) AS inbox," +
-          " COALESCE(SUM(CASE WHEN t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?1) OR (t.due_date IS NOT NULL AND t.due_date <= ?1)) THEN 1 ELSE 0 END), 0) AS today," +
-          " COALESCE(SUM(CASE WHEN t.status NOT IN ('done', 'canceled') AND ((t.planned_for_date IS NOT NULL AND t.planned_for_date > ?1) OR (t.due_date IS NOT NULL AND t.due_date > ?1)) THEN 1 ELSE 0 END), 0) AS upcoming," +
-          " COALESCE(SUM(CASE WHEN t.status IN ('todo', 'in_progress', 'review') AND p.is_inbox = 0 AND (t.planned_for_date IS NULL OR t.planned_for_date <= ?1) THEN 1 ELSE 0 END), 0) AS anytime," +
-          " COALESCE(SUM(CASE WHEN t.status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked," +
-          " COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done" +
-          ' FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.archived_at IS NULL',
-      )
-      .bind(today)
-      .first<{ inbox: number; today: number; upcoming: number; anytime: number; blocked: number; done: number }>(),
-    db
-      .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?1')
-      .bind(today)
-      .first<{ seconds: number }>(),
+    readTaskCounts(db,today,zone),
+    db.prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?1')
+      .bind(today).first<{ seconds: number }>(),
   ])
   return c.json({
     date: today,
-    inbox: Number(counts?.inbox ?? 0),
-    today: Number(counts?.today ?? 0),
-    upcoming: Number(counts?.upcoming ?? 0),
-    anytime: Number(counts?.anytime ?? 0),
-    blocked: Number(counts?.blocked ?? 0),
-    done: Number(counts?.done ?? 0),
+    planningZone: zone,
+    ...counts,
     todayTrackedSeconds: Number(tracked?.seconds ?? 0),
   })
 })
@@ -457,7 +440,7 @@ nativeRoutes.get('/native/tasks', async (c) => {
     where.push(rewritten)
   }
 
-  if (!q.includeArchived) where.push('t.archived_at IS NULL')
+  if (!q.includeArchived) where.push(q.view ? LIVE_TASKS : 't.archived_at IS NULL')
   if (q.projectId) add('t.project_id = ?', q.projectId)
   if (q.status) add('t.status = ?', q.status)
   if (q.plannedForDate) add('t.planned_for_date = ?', q.plannedForDate)
@@ -468,24 +451,14 @@ nativeRoutes.get('/native/tasks', async (c) => {
   }
 
   let orderBy = 't.focus_pin DESC, t.planned_for_date, t.board_rank, t.updated_at DESC, t.id'
-  if (q.view === 'inbox') {
-    where.push("p.is_inbox = 1 AND t.status NOT IN ('done', 'canceled')")
-  } else if (q.view === 'today') {
-    add("t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?) OR (t.due_date IS NOT NULL AND t.due_date <= ?))", today, today)
-    orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 ELSE 1 END, t.focus_pin DESC, t.planned_for_date, t.due_date, t.board_rank, t.id"
-  } else if (q.view === 'upcoming') {
-    add("t.status NOT IN ('done', 'canceled') AND ((t.planned_for_date IS NOT NULL AND t.planned_for_date > ?) OR (t.due_date IS NOT NULL AND t.due_date > ?))", today, today)
-    orderBy = 'COALESCE(t.planned_for_date, t.due_date), t.focus_pin DESC, t.updated_at DESC, t.id'
-  } else if (q.view === 'anytime') {
-    add("t.status IN ('todo', 'in_progress', 'review') AND p.is_inbox = 0 AND (t.planned_for_date IS NULL OR t.planned_for_date <= ?)", today)
-    orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'review' THEN 1 ELSE 2 END, t.focus_pin DESC, t.updated_at DESC, t.id"
-  } else if (q.view === 'blocked') {
-    where.push("t.status = 'blocked'")
-  } else if (q.view === 'done') {
-    where.push("t.status = 'done'")
-    orderBy = 'COALESCE(t.completed_at, t.updated_at) DESC, t.id'
-  } else if (q.view === 'all_open') {
-    where.push("t.status NOT IN ('done', 'canceled')")
+  if (q.view) {
+    const predicate = taskViewPredicate(q.view, '?')
+    const count = (predicate.match(/\?/g) ?? []).length
+    add(predicate, ...Array.from({length:count},() => today))
+    if (q.view === 'today') orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 ELSE 1 END, t.focus_pin DESC, t.planned_for_date, t.due_date, t.board_rank, t.id"
+    else if (q.view === 'upcoming') orderBy = 'COALESCE(t.planned_for_date, t.due_date), t.focus_pin DESC, t.updated_at DESC, t.id'
+    else if (q.view === 'anytime') orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'review' THEN 1 ELSE 2 END, t.focus_pin DESC, t.updated_at DESC, t.id"
+    else if (q.view === 'done') orderBy = 'COALESCE(t.completed_at, t.updated_at) DESC, t.id'
   }
 
   const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
@@ -725,13 +698,12 @@ nativeRoutes.get('/native/today', async (c) => {
     db
       .prepare(
         'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
-          ' WHERE t.archived_at IS NULL AND (' +
-          "   (t.status NOT IN ('done', 'canceled') AND (t.focus_pin = 1 OR t.status = 'in_progress' OR (t.planned_for_date IS NOT NULL AND t.planned_for_date <= ?1) OR (t.due_date IS NOT NULL AND t.due_date <= ?1)))" +
-          "   OR (t.status = 'done' AND t.planned_for_date = ?1))" +
+          ' WHERE ' + LIVE_TASKS + ' AND ((' + taskViewPredicate('today') +
+          ") OR (t.status='done' AND t.completed_at>=?2 AND t.completed_at<?3))" +
           " ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 WHEN 'done' THEN 3 ELSE 1 END," +
           ' t.focus_pin DESC, t.planned_for_date, t.board_rank, t.id LIMIT 300',
       )
-      .bind(date),
+      .bind(date,startOfLocalDay(date,zone),startOfLocalDay(addDays(date,1),zone)),
   )
   const tracked = await db
     .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?')

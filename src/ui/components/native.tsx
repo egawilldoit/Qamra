@@ -119,9 +119,10 @@ export const useNativeProject = (id: string) =>
     queryFn: ({ signal }) => api<NativeProjectDetailDto>('/api/native/projects/' + encodeURIComponent(id), { signal }),
   })
 
-export const useNativeToday = (date?: string) =>
+export const useNativeToday = (date?: string, enabled = true) =>
   useQuery({
     queryKey: nativeKeys.today(date),
+    enabled,
     queryFn: ({ signal }) => api<NativeTodayDto>('/api/native/today' + (date ? '?date=' + encodeURIComponent(date) : ''), { signal }),
   })
 

@@ -7,6 +7,10 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
+  --content-list-width: 55rem;
+  --content-wide-width: 100%;
+  --health-panel-width: 20.5rem;
+  --health-panel-height: 32.5rem;
   color-scheme: light;
   --ground: oklch(0.985 0.004 200);
   --sidebar: oklch(0.956 0.007 200);
@@ -73,6 +77,7 @@
   --color-new: var(--new);
   --color-ink: var(--ink);
   --color-ink-soft: var(--ink-soft);
+  --color-ink-muted: var(--color-text-secondary, var(--ink-soft));
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);

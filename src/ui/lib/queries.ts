@@ -221,13 +221,13 @@ export function useItem(id: string | null | undefined) {
   })
 }
 
-export function useToday(date?: string) {
+export function useToday(date?: string, enabled = true) {
   const expired = useSessionExpired()
   return useQuery({
     queryKey: queryKeys.today(date),
     queryFn: ({ signal }) =>
       api<TodayDto>(withQuery('/api/today', {}, { date }), { signal }),
-    enabled: !expired,
+    enabled: enabled && !expired,
   })
 }
 

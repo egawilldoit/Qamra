@@ -93,6 +93,7 @@ export function coverageOf(view: View, filter: { source?: Provider; scopes?: str
         freshness: freshnessOf(scope.last_success_at, definition.staleMs, view.now),
         extent: scope.extent,
         lastSuccessAt: scope.last_success_at,
+        observedAt: view.now,
         errorCode: scope.error_code,
       },
     ]

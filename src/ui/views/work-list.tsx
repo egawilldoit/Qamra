@@ -2,6 +2,9 @@ import { CalendarDays, CircleCheck, Inbox, Layers, type LucideIcon, OctagonAlert
 import { useState } from 'react'
 import { localDate } from '../../domain/time'
 import { Button } from '../components/button'
+import { PageHeader } from '../components/section'
+import { SkeletonRows } from '../components/states'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { type NativeTask } from '../components/native'
 import {
   InlineQuickAdd,
@@ -77,31 +80,14 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
   const remaining = Math.max(0, total - tasks.length)
 
   return (
-    <div className="mx-auto max-w-[780px] space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Icon aria-hidden="true" className={'size-6 shrink-0 ' + meta.iconClass} strokeWidth={2} />
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-ink">
-              {meta.title}
-              {total > 0 ? <span className="ml-2 text-sm font-normal tabular-nums text-ink-soft">{total}</span> : null}
-            </h1>
-            <p className="text-xs text-ink-soft">{meta.subtitle}</p>
-          </div>
+    <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
+      <PageHeader title={meta.title} description={meta.subtitle} count={query.data?total:undefined}
+        icon={<Icon aria-hidden="true" className={'size-6 shrink-0 '+meta.iconClass} strokeWidth={2} />}>
+        <div className="w-full min-[560px]:w-56">
+          <TextInput type="search" label={'Filter '+meta.title} isLabelHidden value={q} onChange={setQ}
+            placeholder={'Filter '+meta.title.toLowerCase()+'…'} startIcon={<Search aria-hidden="true" className="size-4" />} width="100%" />
         </div>
-
-        <div className="relative w-full min-[560px]:w-56">
-          <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-soft" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={'Filter ' + meta.title.toLowerCase() + '…'}
-            aria-label={'Filter ' + meta.title}
-            className="h-9 w-full rounded-control border border-line bg-surface/80 pr-3 pl-8 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:bg-surface focus:outline-none"
-          />
-        </div>
-      </div>
+      </PageHeader>
 
       {meta.canAdd ? <InlineQuickAdd placeholder={meta.addPlaceholder} /> : null}
 
@@ -111,11 +97,7 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
           <Button variant="quiet" size="sm" onClick={() => void query.refetch()}>Try again</Button>
         </div>
       ) : query.isLoading ? (
-        <div className="space-y-2 py-2">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-11 animate-pulse rounded-control bg-surface/70" />
-          ))}
-        </div>
+        <SkeletonRows rows={5} />
       ) : tasks.length === 0 ? (
         <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">

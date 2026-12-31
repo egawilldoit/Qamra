@@ -792,7 +792,7 @@ export function MoneyView() {
   const title = MONEY_SECTIONS.find((s) => s.section === section)?.label ?? 'Overview'
 
   return (
-    <div className="mx-auto max-w-[920px]">
+    <div className="mx-auto max-w-[var(--content-wide-width)]">
       <PageHeader title={section === 'overview' ? 'Money' : title}>
         {query.data?.hasPeriod ? (
           query.data.periods.length > 1 ? (

@@ -3,6 +3,10 @@ import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { CountDto } from '../../shared/api'
 import { formatCount } from '../lib/format'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Text } from '@astryxdesign/core/Text'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Stack } from '@astryxdesign/core/Stack'
 
 export type SectionProps = {
   title: string
@@ -25,11 +29,11 @@ export function Section({ title, count, to, linkLabel, children }: SectionProps)
     <section aria-labelledby={titleId} className="min-w-0">
       <div className="mb-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id={titleId} className="text-lg font-semibold text-ink">
+          <Heading level={2} id={titleId} weight="semibold">
             {title}
-          </h2>
+          </Heading>
           {countText !== null ? (
-            <span className="tabular-nums text-sm text-ink-soft">{countText}</span>
+            <Text color="secondary" hasTabularNumbers>{countText}</Text>
           ) : null}
         </div>
         {to && linkLabel ? (
@@ -47,13 +51,20 @@ export function Section({ title, count, to, linkLabel, children }: SectionProps)
   )
 }
 
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3 pb-3">
-      <h1 className="min-w-0 break-words text-xl font-semibold text-ink">{title}</h1>
-      {children ? (
-        <div className="flex flex-wrap items-center gap-2">{children}</div>
-      ) : null}
-    </header>
-  )
+export function PageHeader({title, description, icon, count, children}: {
+  title: string; description?: string; icon?: ReactNode; count?: number; children?: ReactNode
+}) {
+  return <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 pb-3">
+    <Stack direction="horizontal" gap={2} align="start" className="min-w-0 flex-1">
+      {icon}
+      <Stack className="min-w-0 flex-1">
+        <Stack direction="horizontal" wrap="wrap" gap={2} align="center" className="min-w-0">
+          <Heading level={1} weight="semibold" wordBreak="break-word">{title}</Heading>
+          {count !== undefined ? <Badge label={String(count)} /> : null}
+        </Stack>
+        {description ? <Text as="p" color="secondary" textWrap="wrap">{description}</Text> : null}
+      </Stack>
+    </Stack>
+    {children ? <Stack direction="horizontal" wrap="wrap" gap={2} align="center" className="min-w-0 max-[559px]:w-full">{children}</Stack> : null}
+  </header>
 }

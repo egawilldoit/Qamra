@@ -1,0 +1,68 @@
+# Qamra redesign handoff
+
+This is the non-sensitive redesign-specific handoff. The legacy operational
+handoff remains unchanged; see the [migration inventory](ASTRYX-MIGRATION.md)
+for evidence and remaining UI work.
+
+## Phase 0 (merged)
+
+Static Astryx Neutral-derived teal theme, shared button adapters, synthetic
+local D1 browser harness, and CI with no deployment step.
+
+## Phase 1
+
+Native task views/counts and Work analytics use the same archived-aware
+predicates. An empty loaded list is not replaced by a partial-source error.
+The health popover names sources and affected scopes; the phone overlay is
+bounded to the viewport. Today and work-list headers use Astryx; other legacy
+view components remain tracked in the inventory. No schema migration or
+production change. All four viewport/theme combinations pass the layout
+checks. Initial-load performance remains a Phase 9 target.
+
+### Phase 1 design inventory delta
+
+| UI | Astryx components | Status |
+|---|---|---|
+| Shared page and section headers | Heading, Text, Badge | Migrated |
+| Shared empty and loading states | EmptyState, Skeleton | Migrated |
+| Health panel | Popover, Heading, Text | Migrated |
+| Today and work list | PageHeader, TextInput | Partial; rows and task editing remain |
+| Other screens | Shared states and headers where used | Partial |
+
+See upstream [Astryx](https://github.com/meta/astryx), [Things 3](https://culturedcode.com/things/support/articles/4001304/),
+and [Core Web Vitals](https://web.dev/articles/vitals). Use semantic headings,
+a readable list width, scope-aware empty states, and lab measurements.
+
+The visual review caught a cropped adaptive sheet on Android. The anchored
+popover and block-level copy keep the scope heading visible. Tests wait for
+loaded content before capturing screenshots.
+
+65 unit tests passed, typecheck and build passed, 8 browser cases passed in the
+full matrix and the final four layout cases passed again with screenshot
+readiness checks. All 24 screen audits reported zero serious/critical axe
+findings. Astryx doctor: 15 passes, zero warnings/failures.
+
+| Local lab | LCP ms | CLS | Longest task ms |
+|---|---:|---:|---:|
+| Desktop light | 2616 | .0046 | 76 |
+| Desktop dark | 1344 | .0046 | 85 |
+| Android light | 5552 | .0048 | 1607 |
+| Android dark | 3644 | 0 | 732 |
+
+Initial JS gzip 313.80 kB; CSS 69.89 kB. Local lab Android CPU throttled 4×.
+The performance milestone is still open; these values are not production RUM.
+
+### CodeRabbit follow-up
+
+All nine inline review threads addressed: preserve cached source details during
+refresh errors, announce changes when the popover is open, order scope reports
+by observation time (ties retain the problem), show newly observed project
+errors, use named size tokens and Astryx Stack/Text, and use the theme's
+secondary text token for row metadata. Today now keys reads by the effective
+planning date, independently of the selected historical date; counts report
+the planning zone and refresh when the day changes. The added historical-date
+test delays settings. Regression: 66 unit tests, typecheck and build, 8/8
+browser cases and 24 axe checks with zero serious/critical issues. Final local
+lab LCP 2352/1588 ms (desktop light/dark) and 2812/3444 ms (Android); CLS
+approximately zero; longest tasks 167/167/428/278 ms. Initial JS/CSS gzip
+316.49/69.94 kB. Android local CPU/LCP targets remain a later optimization.

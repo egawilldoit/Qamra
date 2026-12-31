@@ -76,7 +76,6 @@ function SpaceNavRow({
       search={search}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      aria-label={showCount ? label + ', ' + count : label}
       className={ROW + ' ' + rowTone(active) + ' gap-2.5 px-2.5'}
     >
       <Icon
