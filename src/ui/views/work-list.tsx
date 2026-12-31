@@ -1,6 +1,7 @@
 import { useOpenTask } from '../lib/task-navigation'
-import { CalendarDays, CircleCheck, Inbox, Layers, type LucideIcon, OctagonAlert, Search } from 'lucide-react'
+import { CalendarDays, CircleCheck, Inbox, Layers, Moon, type LucideIcon, OctagonAlert, Search } from 'lucide-react'
 import { useState } from 'react'
+import { formatWeekdayDate } from '../lib/format'
 import { localDate } from '../../domain/time'
 import { Button } from '../components/button'
 import { PageHeader } from '../components/section'
@@ -12,6 +13,7 @@ import {
   useNativeTaskList,
   type TaskViewKey,
 } from '../components/work-tasks'
+import { TaskPlanActions } from '../components/today/daily-plan'
 import { useSettings } from '../lib/queries'
 
 type ViewMeta = {
@@ -48,6 +50,7 @@ const META: Record<Exclude<TaskViewKey, 'today' | 'all_open'>, ViewMeta> = {
     iconClass: 'text-accent',
     empty: 'No open tasks in Anytime.',
   },
+  someday:{title:'Someday',subtitle:'Ideas on hold, away from the active plan.',icon:Moon,iconClass:'text-ink-soft',empty:'Nothing in Someday.'},
   blocked: {
     title: 'Blocked',
     subtitle: 'Tasks waiting on someone else or an external dependency.',
@@ -77,6 +80,8 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
   const tasks = query.data?.pages.flatMap((page) => page.data) ?? []
   const total = query.data?.pages[0]?.total ?? 0
   const remaining = Math.max(0, total - tasks.length)
+  const grouped=new Map<string,typeof tasks>()
+  for(const task of tasks){const date=view==='done'?(task.completedAt?localDate(task.completedAt,zone):'Unknown date'):view==='upcoming'?(task.plannedForDate&&task.plannedForDate>today?task.plannedForDate:([task.startDate,task.dueDate].filter((d):d is string=>!!d&&d>today).sort()[0]??'No date')):'';const group=grouped.get(date)??[];group.push(task);grouped.set(date,group)}
 
   return (
     <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
@@ -105,17 +110,12 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
         </div>
       ) : (
         <div className="space-y-3">
-          <ul aria-label={meta.title + ' tasks'} className="divide-y divide-line/60">
-            {tasks.map((task) => (
-              <WorkTaskRow
-                key={task.id}
-                task={task}
-                today={today}
-                showProject={view !== 'inbox'}
-                onSelect={setSelectedTask}
-              />
-            ))}
-          </ul>
+          {Array.from(grouped.entries()).map(([date,rows])=><div key={date}>
+            {date?<h2 className="text-sm font-semibold px-2 py-2">{/^\d{4}-\d{2}-\d{2}$/.test(date)?formatWeekdayDate(date):date}</h2>:null}
+            <ul aria-label={meta.title+' tasks'+(date?' '+date:'')} className="divide-y divide-line/60">
+              {rows.map(task=><WorkTaskRow key={task.id} task={task} today={today} showProject={view!=='inbox'} onSelect={setSelectedTask} actions={['inbox','anytime','someday'].includes(view)?<TaskPlanActions task={task} date={today}/>:undefined}/>)}
+            </ul>
+          </div>)}
 
           {query.hasNextPage ? (
             <div className="flex justify-center pt-2">
@@ -153,3 +153,5 @@ export function BlockedView() {
 export function DoneView() {
   return <WorkListView view="done" />
 }
+
+export function SomedayView(){return <WorkListView view="someday"/>}

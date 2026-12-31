@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { all, bumpRevision, readSettings } from '../../db/rows'
-import { addDays, localDate, startOfLocalDay } from '../../domain/time'
-import { LIVE_TASKS, TASK_VIEWS, readTaskCounts, taskViewPredicate } from '../task-views'
+import { addDays, localDate, localHourStart, startOfLocalDay } from '../../domain/time'
+import { AVAILABLE_TASKS, LIVE_TASKS, TASK_VIEWS, readTaskCounts, taskViewPredicate } from '../task-views'
 import { conflict, invalid, notFound } from '../errors'
 import { projectGuard, projectGuardFailed } from '../project-guard'
 import {
@@ -44,6 +44,7 @@ type TaskRow = {
   id: string; project_id: string; title: string; description: string | null; blocked_reason: string | null
   status: TaskStatus; priority: string; estimate_minutes: number | null; focus_pin: number
   board_rank: string | null; start_date: string | null; due_date: string | null; planned_for_date: string | null
+  someday:number; evening:number; today_pick_date:string|null; today_pick_rank:number|null
   recurrence: string | null; completed_at: number | null; archived_at: number | null; revision: number
   created_at: number; updated_at: number
 }
@@ -67,6 +68,7 @@ const taskDto = (row: TaskRow, projectName: string | null = null) => ({
   priority: row.priority,
   estimateMinutes: row.estimate_minutes,
   focusPin: row.focus_pin === 1,
+  someday:row.someday===1,evening:row.evening===1,todayPickDate:row.today_pick_date,todayPickRank:row.today_pick_rank,
   boardRank: row.board_rank,
   startDate: row.start_date,
   dueDate: row.due_date,
@@ -143,16 +145,18 @@ const projectMerge=z.strictObject({targetId:projectIdSchema,revision:revision.op
 
 const taskCreate = z.strictObject({
   title,
+  idempotencyKey:z.string().regex(/^ui:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
   projectId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).optional(),
   description: longText.optional(),
   status: z.enum(TASK_STATUSES).optional(),
   priority: z.enum(TASK_PRIORITIES).optional(),
   estimateMinutes: z.number().int().min(0).max(100_000).nullable().optional(),
   focusPin: z.boolean().optional(),
+  someday:z.boolean().optional(),evening:z.boolean().optional(),
   dueDate: dateOrNull.optional(),
   plannedForDate: dateOrNull.optional(),
 })
-const taskUpdate = taskCreate.partial().extend({
+const taskUpdate = taskCreate.omit({idempotencyKey:true}).partial().extend({
   blockedReason: z.string().max(2_000).nullable().optional(),
   boardRank: z.string().regex(/^[0-9A-Z]{1,512}$/).nullable().optional(),
   startDate: dateOrNull.optional(),
@@ -179,6 +183,7 @@ const taskListQuery = z.object({
   focusPin: flag.optional(),
   includeArchived: flag.optional(),
   timerEligible: flag.optional(),
+  planEligible:flag.optional(),
   offset: z.coerce.number().int().min(0).max(50_000).default(0),
   limit: z.coerce.number().int().min(1).max(500).default(50),
 })
@@ -547,7 +552,8 @@ nativeRoutes.get('/native/tasks', async (c) => {
   }
 
   if (!q.includeArchived) where.push(LIVE_TASKS)
-  if(q.timerEligible) where.push(LIVE_TASKS,"t.status IN ('todo','in_progress','review')")
+  if(q.timerEligible) where.push(LIVE_TASKS,AVAILABLE_TASKS,"t.someday=0")
+  if(q.planEligible)where.push(LIVE_TASKS,AVAILABLE_TASKS,"t.someday=0")
   if (q.projectId) add('t.project_id = ?', q.projectId)
   if (q.status) add('t.status = ?', q.status)
   if (q.plannedForDate) add('t.planned_for_date = ?', q.plannedForDate)
@@ -559,19 +565,23 @@ nativeRoutes.get('/native/tasks', async (c) => {
   }
 
   let orderBy = 't.focus_pin DESC, t.planned_for_date, t.board_rank, t.updated_at DESC, t.id'
+  const orderParams:unknown[]=[]
   if (q.view) {
     const predicate = taskViewPredicate(q.view, '?')
     const count = (predicate.match(/\?/g) ?? []).length
     add(predicate, ...Array.from({length:count},() => today))
     if (q.view === 'today') orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 ELSE 1 END, t.focus_pin DESC, t.planned_for_date, t.due_date, t.board_rank, t.id"
-    else if (q.view === 'upcoming') orderBy = 'COALESCE(t.planned_for_date, t.due_date), t.focus_pin DESC, t.updated_at DESC, t.id'
+    else if (q.view === 'upcoming') {
+      const marker='?'+(params.length+1);orderParams.push(today)
+      orderBy = 'CASE WHEN t.planned_for_date>'+marker+' THEN t.planned_for_date WHEN t.start_date>'+marker+' AND (t.due_date IS NULL OR t.start_date<t.due_date) THEN t.start_date ELSE t.due_date END, t.focus_pin DESC, t.updated_at DESC, t.id'
+    }
     else if (q.view === 'anytime') orderBy = "CASE t.status WHEN 'in_progress' THEN 0 WHEN 'review' THEN 1 ELSE 2 END, t.focus_pin DESC, t.updated_at DESC, t.id"
     else if (q.view === 'done') orderBy = 'COALESCE(t.completed_at, t.updated_at) DESC, t.id'
   }
 
   const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
-  const limitParam = params.length + 1
-  const offsetParam = params.length + 2
+  const limitParam = params.length + orderParams.length + 1
+  const offsetParam = params.length + orderParams.length + 2
   const [totalRow, rows] = await Promise.all([
     db
       .prepare('SELECT COUNT(*) AS n FROM tasks t JOIN projects p ON p.id = t.project_id' + whereSql)
@@ -585,7 +595,7 @@ nativeRoutes.get('/native/tasks', async (c) => {
             ' ORDER BY ' + orderBy +
             ' LIMIT ?' + limitParam + ' OFFSET ?' + offsetParam,
         )
-        .bind(...params, q.limit, q.offset),
+        .bind(...params,...orderParams, q.limit, q.offset),
     ),
   ])
   const total = Number(totalRow?.n ?? 0)
@@ -613,6 +623,12 @@ nativeRoutes.get('/native/tasks/:id', async (c) => c.json(await loadTask(c.env.D
 nativeRoutes.post('/native/tasks', async (c) => {
   const input = await readBody(c, taskCreate)
   const db = c.env.DB
+  const operationId=input.idempotencyKey?'create:'+input.idempotencyKey.toLowerCase():null
+  const id=input.idempotencyKey?'t_'+input.idempotencyKey.slice(3).toLowerCase():newId('t')
+  const fingerprint=await requestFingerprint(['task-create',input.title,input.projectId??null,input.description??null,input.status??'todo',input.priority??'medium',input.estimateMinutes??null,input.focusPin??false,input.dueDate??null,input.plannedForDate??null,input.someday??false,input.evening??false])
+  const replay=async()=>operationId&&await operationReplay(db,operationId,fingerprint)?loadTask(db,id):null
+  const previous=await replay()
+  if(previous)return c.json(previous)
   let projectId = input.projectId
   if (projectId) await checkProject(db, projectId)
   else {
@@ -621,19 +637,20 @@ nativeRoutes.post('/native/tasks', async (c) => {
   }
   const now = Date.now()
   const status = input.status ?? 'todo'
-  const id = newId('t')
   try{await db.batch([
+    ...(operationId?[operationGuard(db,operationId)]:[]),
     projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[projectId]),
     db.prepare(
-      'INSERT INTO tasks (id, project_id, title, description, status, priority, estimate_minutes, focus_pin, due_date, planned_for_date, completed_at, created_at, updated_at)' +
-        ' VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)',
+      'INSERT INTO tasks (id, project_id, title, description, status, priority, estimate_minutes, focus_pin, due_date, planned_for_date, completed_at, created_at, updated_at,someday,evening)' +
+        ' VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14)',
     ).bind(
       id, projectId, input.title, input.description ?? null, status, input.priority ?? 'medium',
       input.estimateMinutes ?? null, input.focusPin ? 1 : 0, input.dueDate ?? null, input.plannedForDate ?? null,
-      status === 'done' ? now : null, now,
+      status === 'done' ? now : null, now,Number(input.someday??false),Number(input.evening??false),
     ),
+    ...(operationId?[operationReceipt(db,operationId,fingerprint,now)]:[]),
     bumpRevision(db),
-  ])}catch(error){if(projectGuardFailed(error))throw conflict();throw error}
+  ])}catch(error){if(projectGuardFailed(error)){const existing=await replay();if(existing)return c.json(existing);throw conflict()}throw error}
   return c.json(await loadTask(db, id), 201)
 })
 
@@ -678,7 +695,10 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
         ' blocked_reason = CASE WHEN ?18 = 1 THEN ?19 ELSE blocked_reason END,' +
         ' archived_at = CASE WHEN ?20 = 1 THEN COALESCE(archived_at, ?21) WHEN ?20 = 0 THEN NULL ELSE archived_at END,' +
         ' completed_at = ?22, revision = revision + 1, updated_at = ?21,' +
-        ' recurrence = CASE WHEN ?25 = 1 THEN ?26 ELSE recurrence END' +
+        ' recurrence = CASE WHEN ?25 = 1 THEN ?26 ELSE recurrence END,' +
+        ' someday=COALESCE(?27,someday),evening=COALESCE(?28,evening),' +
+        ' today_pick_date=CASE WHEN ?27=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_date END,' +
+        ' today_pick_rank=CASE WHEN ?27=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_rank END' +
         ' WHERE id = ?23 AND revision = ?24 RETURNING *',
     ).bind(
       input.title ?? null, input.projectId ?? null,
@@ -693,7 +713,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
       input.blockedReason !== undefined ? 1 : 0, input.blockedReason ?? null,
       input.archived === undefined ? -1 : Number(input.archived), now,
       completedAt, id, input.revision ?? current.revision,
-      input.recurrence !== undefined ? 1 : 0, recurrenceJson,
+      input.recurrence !== undefined ? 1 : 0, recurrenceJson,input.someday===undefined?null:Number(input.someday),input.evening===undefined?null:Number(input.evening),
     ),
     // Same batch as the completion: the next occurrence is created only if this update applied.
     ...(completing ? recurrenceStatements(db, id, recurrenceJson, now, newId('t')) : []),
@@ -800,34 +820,163 @@ async function withSubtasks(db: D1Database, rows: (TaskRow & { project_name: str
   }))
 }
 
-// ------------------------------------------------------------------ today
+// ------------------------------------------------------------------ daily plan
+const taskRevisionRef=z.strictObject({id:projectIdSchema,revision})
+const planAction=z.enum(['today','reschedule','someday','drop','anytime','done','evening'])
+const planChange=taskRevisionRef.extend({action:planAction,date:planDate.optional()})
+const operationKey=z.string().uuid()
+const taskBulkInput=z.strictObject({date:planDate,operationId:operationKey,changes:z.array(planChange).min(1).max(50)})
+const dayPlanInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),picks:z.array(taskRevisionRef).min(3).max(5)})
+const shutdownInput=z.strictObject({date:planDate,operationId:operationKey,revision:z.number().int().nonnegative(),changes:z.array(planChange).max(5),note:z.string().trim().max(500)})
+type PlanChange=z.infer<typeof planChange>
+type DayPlanRow={local_date:string;planned_at:number|null;shutdown_at:number|null;note:string|null;picks_json:string;revision:number}
+const readDayPlan=(db:D1Database,date:string)=>db.prepare('SELECT * FROM day_plans WHERE local_date=?').bind(date).first<DayPlanRow>()
+const dayPlanDto=(row:DayPlanRow|null,date:string)=>({date,plannedAt:row?.planned_at??null,shutdownAt:row?.shutdown_at??null,note:row?.note??null,pickIds:JSON.parse(row?.picks_json??'[]') as string[],revision:row?.revision??0})
+
+async function operationReplay(db:D1Database,id:string,fingerprint:string){
+  const r=await db.prepare('SELECT fingerprint FROM task_plan_operations WHERE operation_id=?').bind(id).first<{fingerprint:string}>()
+  if(r&&r.fingerprint!==fingerprint)throw conflict()
+  return Boolean(r)
+}
+const operationGuard=(db:D1Database,id:string)=>projectGuard(db,'NOT EXISTS(SELECT 1 FROM task_plan_operations WHERE operation_id=?)',[id])
+const operationReceipt=(db:D1Database,id:string,fingerprint:string,now:number)=>db.prepare('INSERT INTO task_plan_operations(operation_id,fingerprint,created_at) VALUES(?,?,?)').bind(id,fingerprint,now)
+function uniqueRefs(rows:{id:string}[]){
+  if(new Set(rows.map(r=>r.id)).size!==rows.length)throw invalid('Select each task only once.')
+}
+async function planRows(db:D1Database,refs:{id:string;revision:number}[]){
+  uniqueRefs(refs)
+  const rows=await all<TaskRow>(db.prepare("SELECT t.* FROM tasks t JOIN projects p ON p.id=t.project_id JOIN json_each(?) j ON t.id=json_extract(j.value,'$.id') WHERE "+LIVE_TASKS+" AND "+AVAILABLE_TASKS+" AND t.revision=json_extract(j.value,'$.revision')").bind(JSON.stringify(refs)))
+  if(rows.length!==refs.length)throw conflict()
+  return rows
+}
+function taskRefsGuard(db:D1Database,refs:{id:string;revision:number}[],extra='1=1'){
+  return projectGuard(db,"(SELECT COUNT(*) FROM tasks t JOIN projects p ON p.id=t.project_id JOIN json_each(?) j ON t.id=json_extract(j.value,'$.id') WHERE "+LIVE_TASKS+" AND "+AVAILABLE_TASKS+" AND t.revision=json_extract(j.value,'$.revision') AND "+extra+")=?",[JSON.stringify(refs),refs.length])
+}
+function checkPlanDate(date:string,today:string){
+  if(date!==today)throw invalid('Plan and review the current local day. Reload Today.')
+}
+function checkChanges(changes:PlanChange[],today:string){
+  uniqueRefs(changes)
+  for(const change of changes){
+    if(change.action==='reschedule'){
+      if(!change.date||change.date<=today)throw invalid('Choose a date after today.')
+    }else if(change.date!==undefined)throw invalid('Date is only used when rescheduling.')
+  }
+}
+function changeStatements(db:D1Database,changes:PlanChange[],rows:TaskRow[],date:string,now:number){
+  const out:D1PreparedStatement[]=[]
+  const byId=new Map(rows.map(r=>[r.id,r]))
+  const moving=changes.filter(x=>!['today','evening'].includes(x.action))
+  if(moving.length)out.push(projectGuard(db,"NOT EXISTS(SELECT 1 FROM task_sessions s JOIN json_each(?) j ON s.task_id=j.value WHERE s.ended_at IS NULL)",[JSON.stringify(moving.map(x=>x.id))]))
+  for(const change of changes){
+    const row=byId.get(change.id)!
+    const action=change.action
+    const planned=action==='today'||action==='evening'?date:action==='reschedule'?change.date??null:null
+    const nextStatus=action==='drop'?'canceled':action==='done'?'done':row.status==='in_progress'&&!['today','evening'].includes(action)?'todo':row.status
+    // Anytime explicitly removes scheduling dates; reschedule keeps the original
+    // deadline visible and sets a concrete new plan date.
+    const isAnytime=action==='anytime'
+    out.push(db.prepare("UPDATE tasks SET planned_for_date=?,someday=?,evening=?,focus_pin=0,today_pick_date=NULL,today_pick_rank=NULL,status=?,completed_at=?,start_date=CASE WHEN ? THEN NULL ELSE start_date END,due_date=CASE WHEN ? THEN NULL ELSE due_date END,revision=revision+1,updated_at=? WHERE id=? AND revision=?")
+      .bind(planned,Number(action==='someday'),Number(action==='evening'),nextStatus,nextStatus==='done'?now:null,Number(isAnytime),Number(isAnytime),now,row.id,row.revision))
+    if(action==='done')out.push(...recurrenceStatements(db,row.id,row.recurrence,now,newId('t')))
+  }
+  return out
+}
+async function commitPlanOperation(db:D1Database,id:string,fingerprint:string,now:number,statements:D1PreparedStatement[]){
+  try{await db.batch([operationGuard(db,id),...statements,operationReceipt(db,id,fingerprint,now),bumpRevision(db)]);return true}
+  catch(error){
+    if(projectGuardFailed(error)){if(await operationReplay(db,id,fingerprint))return false;throw conflict()}
+    throw error
+  }
+}
+
+nativeRoutes.post('/native/tasks/bulk',async c=>{
+  const input=await readBody(c,taskBulkInput), db=c.env.DB
+  const fingerprint=await requestFingerprint(['bulk',input.date,input.changes])
+  if(await operationReplay(db,input.operationId,fingerprint))return c.json({applied:false,changed:0})
+  const {today}=await planningToday(db);checkPlanDate(input.date,today);checkChanges(input.changes,today)
+  const rows=await planRows(db,input.changes)
+  const now=Date.now()
+  const applied=await commitPlanOperation(db,input.operationId,fingerprint,now,[taskRefsGuard(db,input.changes),...changeStatements(db,input.changes,rows,today,now)])
+  return c.json({applied,changed:applied?rows.length:0})
+})
+
+const dayRevisionGuard=(db:D1Database,date:string,revision:number)=>projectGuard(db,
+  "COALESCE((SELECT revision FROM day_plans WHERE local_date=?),0)=? AND NOT EXISTS(SELECT 1 FROM day_plans WHERE local_date=? AND shutdown_at IS NOT NULL)",[date,revision,date])
+nativeRoutes.post('/native/day-plan',async c=>{
+  const input=await readBody(c,dayPlanInput),db=c.env.DB
+  const fingerprint=await requestFingerprint(['plan',input.date,input.revision,input.picks])
+  if(await operationReplay(db,input.operationId,fingerprint))return c.json(dayPlanDto(await readDayPlan(db,input.date),input.date))
+  const {today}=await planningToday(db);checkPlanDate(input.date,today)
+  const rows=await planRows(db,input.picks)
+  if(rows.some(r=>r.someday))throw invalid('Move Someday tasks to Today before picking them.')
+  const now=Date.now(), ids=input.picks.map(p=>p.id)
+  await commitPlanOperation(db,input.operationId,fingerprint,now,[
+    dayRevisionGuard(db,today,input.revision),taskRefsGuard(db,input.picks,'t.someday=0'),
+    db.prepare("UPDATE tasks SET today_pick_date=NULL,today_pick_rank=NULL,revision=revision+1,updated_at=? WHERE today_pick_date=? AND id NOT IN (SELECT value FROM json_each(?))").bind(now,today,JSON.stringify(ids)),
+    db.prepare("UPDATE tasks SET today_pick_date=?1,today_pick_rank=(SELECT CAST(key AS INTEGER)+1 FROM json_each(?2) WHERE value=tasks.id),planned_for_date=?1,evening=0,someday=0,revision=revision+1,updated_at=?3 WHERE id IN (SELECT value FROM json_each(?2))").bind(today,JSON.stringify(ids),now),
+    db.prepare("INSERT INTO day_plans(local_date,planned_at,picks_json) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET planned_at=excluded.planned_at,picks_json=excluded.picks_json,revision=day_plans.revision+1").bind(today,now,JSON.stringify(ids)),
+  ])
+  return c.json(dayPlanDto(await readDayPlan(db,today),today))
+})
+
+nativeRoutes.post('/native/day-plan/shutdown',async c=>{
+  const input=await readBody(c,shutdownInput),db=c.env.DB
+  const fingerprint=await requestFingerprint(['shutdown',input.date,input.revision,input.changes,input.note])
+  if(await operationReplay(db,input.operationId,fingerprint))return c.json(dayPlanDto(await readDayPlan(db,input.date),input.date))
+  const {today}=await planningToday(db);checkPlanDate(input.date,today);checkChanges(input.changes,today)
+  if(input.changes.some(x=>!['reschedule','anytime','someday','done'].includes(x.action)))throw invalid('Choose tomorrow, Anytime, Someday or done for every unfinished pick.')
+  if(await db.prepare('SELECT id FROM task_sessions WHERE ended_at IS NULL LIMIT 1').first())throw invalid('Stop and log the running timer first.')
+  const rows=await planRows(db,input.changes)
+  if(rows.some(r=>r.today_pick_date!==today))throw conflict()
+  const now=Date.now()
+  await commitPlanOperation(db,input.operationId,fingerprint,now,[
+    dayRevisionGuard(db,today,input.revision),taskRefsGuard(db,input.changes),
+    projectGuard(db,"NOT EXISTS(SELECT 1 FROM task_sessions WHERE ended_at IS NULL) AND (SELECT COUNT(*) FROM tasks t JOIN projects p ON p.id=t.project_id WHERE "+LIVE_TASKS+" AND "+AVAILABLE_TASKS+" AND t.today_pick_date=?)=?",[today,input.changes.length]),
+    ...changeStatements(db,input.changes,rows,today,now),
+    db.prepare("INSERT INTO day_plans(local_date,shutdown_at,note) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET shutdown_at=excluded.shutdown_at,note=excluded.note,revision=day_plans.revision+1").bind(today,now,input.note),
+  ])
+  return c.json(dayPlanDto(await readDayPlan(db,today),today))
+})
 
 nativeRoutes.get('/native/today', async (c) => {
   const db = c.env.DB
   const { today, zone } = await planningToday(db)
   const date = readQuery(c, z.object({ date: planDate.optional() })).date ?? today
+  const actual=date===today
+  const filter=actual?taskViewPredicate('today'):"t.status NOT IN ('done','canceled','blocked') AND t.someday=0 AND (t.today_pick_date=?1 OR t.planned_for_date=?1 OR t.due_date=?1 OR t.start_date=?1)"
+  const start=startOfLocalDay(date,zone), end=startOfLocalDay(addDays(date,1),zone)
   const rows = await all<TaskRow & { project_name: string }>(
-    db
-      .prepare(
-        'SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id' +
-          ' WHERE ' + LIVE_TASKS + ' AND ((' + taskViewPredicate('today') +
-          ") OR (t.status='done' AND t.completed_at>=?2 AND t.completed_at<?3))" +
-          " ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'blocked' THEN 2 WHEN 'done' THEN 3 ELSE 1 END," +
-          ' t.focus_pin DESC, t.planned_for_date, t.board_rank, t.id LIMIT 300',
-      )
-      .bind(date,startOfLocalDay(date,zone),startOfLocalDay(addDays(date,1),zone)),
+    db.prepare('SELECT t.*,p.name AS project_name FROM tasks t JOIN projects p ON p.id=t.project_id WHERE '+LIVE_TASKS+
+      ' AND (('+filter+") OR (t.status='done' AND t.completed_at>=?2 AND t.completed_at<?3))"+
+      " ORDER BY CASE WHEN t.status='done' THEN 5 WHEN t.today_pick_date=?1 THEN 0 WHEN t.status='in_progress' THEN 1 WHEN t.planned_for_date=?1 THEN 2 WHEN t.evening=1 THEN 3 ELSE 4 END,t.today_pick_rank,t.focus_pin DESC,t.planned_for_date,t.due_date,t.board_rank,t.id LIMIT 301").bind(date,start,end),
   )
-  const tracked = await db
-    .prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?')
-    .bind(date)
-    .first<{ seconds: number }>()
-  const settings = await db.prepare('SELECT ega_sync_enabled FROM settings WHERE id = 1').first<{ ega_sync_enabled: number }>()
+  const [tracked,settings,plan,blocks]=await Promise.all([
+    db.prepare('SELECT COALESCE(SUM(total_seconds), 0) AS seconds FROM time_daily WHERE local_date = ?').bind(date).first<{seconds:number}>(),
+    db.prepare('SELECT ega_sync_enabled,daily_target_minutes FROM settings WHERE id=1').first<{ega_sync_enabled:number;daily_target_minutes:number|null}>(),
+    readDayPlan(db,date),
+    all<{starts_at:number;ends_at:number;kind:string}>(db.prepare("SELECT starts_at,ends_at,kind FROM daily_work_blocks WHERE local_date=? AND status<>'skipped' AND ends_at>starts_at ORDER BY starts_at LIMIT 200").bind(date)),
+  ])
+  const tasks=await withSubtasks(db,rows.slice(0,300))
+  const sections={picks:[] as typeof tasks,also:[] as typeof tasks,overdue:[] as typeof tasks,evening:[] as typeof tasks,done:[] as typeof tasks}
+  for(const task of tasks){
+    if(task.status==='done')sections.done.push(task)
+    else if(task.todayPickDate===date)sections.picks.push(task)
+    else if(actual&&task.status!=='in_progress'&&task.plannedForDate!==date&&((task.plannedForDate&&task.plannedForDate<date)||(task.plannedForDate===null&&task.dueDate&&task.dueDate<date)))sections.overdue.push(task)
+    else if(task.evening)sections.evening.push(task)
+    else sections.also.push(task)
+  }
+  // Estimate only from saved block intervals; never imply live calendar coverage.
+  const capacityEnd=Math.min(end,localHourStart(date,18,zone)),capacityStart=Math.max(localHourStart(date,8,zone),actual?Date.now():start)
+  let busyEnd=capacityStart,busy=0
+  for(const b of blocks.filter(x=>x.kind==='meeting'||x.kind==='break')){
+    const lo=Math.max(capacityStart,b.starts_at,busyEnd),hi=Math.min(capacityEnd,b.ends_at)
+    if(hi>lo){busy+=hi-lo;busyEnd=hi}
+  }
   return c.json({
-    date,
-    planningZone: zone,
-    tasks: await withSubtasks(db, rows),
-    trackedSeconds: tracked?.seconds ?? 0,
-    egaSyncEnabled: (settings?.ega_sync_enabled ?? 1) === 1,
+    date,planningZone:zone,tasks,sections,truncated:rows.length>300,
+    plan:dayPlanDto(plan,date),capacity:{targetMinutes:settings?.daily_target_minutes??null,freeMinutes:blocks.length?Math.max(0,Math.floor((capacityEnd-capacityStart-busy)/60_000)):null,source:blocks.length?'saved_work_blocks':'unavailable'},
+    trackedSeconds:tracked?.seconds??0,egaSyncEnabled:(settings?.ega_sync_enabled??1)===1,
   })
 })
 

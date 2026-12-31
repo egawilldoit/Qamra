@@ -283,7 +283,7 @@ function mutationMessage(error: unknown, fallback: string): string {
 }
 
 /** Inline Start / Switch / Stop button placed on each NativeTaskRow. */
-export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTitle: string }) {
+export function TaskTimerButton({ taskId, taskTitle,label }: { taskId: string; taskTitle: string;label?:string }) {
   const timer = useNativeTimer()
   const running = timer.data?.running ?? null
   const isThisRunning = running?.taskId === taskId
@@ -302,7 +302,7 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
           variant="quiet"
           size="sm"
           onClick={() => setStopOpen(true)}
-          aria-label={'Stop timer for ' + taskTitle}
+          aria-label={label??('Stop timer for ' + taskTitle)}
           className="max-[759px]:size-11 max-[759px]:min-h-11 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:bg-bubble/70 max-[759px]:px-0"
         >
           <span className="inline-flex items-center gap-1.5"><Square aria-hidden="true" className="size-3.5 fill-current" /><span className="hidden min-[760px]:inline">Stop</span></span>
@@ -322,7 +322,8 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
           setPendingKey(null)
           announce(running ? 'Switched timer to ' + taskTitle : 'Timer started for ' + taskTitle)
         },
-        onError: () => setPendingKey(null),
+        // Retain the key if the response is lost; the server returns the same session on retry.
+        onError: () => {},
       },
     )
   }
@@ -334,7 +335,7 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
         size="sm"
         pending={start.isPending}
         onClick={handleStart}
-        aria-label={(running ? 'Switch timer to ' : 'Start timer for ') + taskTitle}
+        aria-label={label??((running ? 'Switch timer to ' : 'Start timer for ') + taskTitle)}
         className="max-[759px]:size-11 max-[759px]:min-h-11 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:px-0 max-[759px]:text-ink-soft"
       >
         <span className="inline-flex items-center gap-1.5"><Play aria-hidden="true" className="size-3.5" /><span className="hidden min-[760px]:inline">{running ? 'Switch' : 'Start'}</span></span>

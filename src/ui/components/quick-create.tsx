@@ -105,8 +105,9 @@ function NewTaskForm({
     if (zoneReady && defaultPlannedForToday && !plannedTouched.current) setPlannedDate(today)
   }, [zoneReady, defaultPlannedForToday, today])
 
+  const taskKeys=useIdempotencyKey()
   const create = useWorkTaskMutation((body: Record<string, unknown>) =>
-    api('/api/native/tasks', { method: 'POST', body }),
+    api('/api/native/tasks', { method: 'POST', body:{...body,idempotencyKey:taskKeys.keyFor(body)} }).then(x=>{taskKeys.reset();return x}),
   )
 
   const requestedProject=projectId || defaultProjectId || inbox?.id || ''

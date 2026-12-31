@@ -5,7 +5,7 @@ import { addDays, localDate } from '../../domain/time'
 import { ApiError, conflict, invalid, notFound } from '../errors'
 import { type AppEnv, readBody, readId, readQuery } from './input'
 import { recurrenceStatements } from '../recurrence'
-import { LIVE_TASKS } from '../task-views'
+import { AVAILABLE_TASKS, LIVE_TASKS } from '../task-views'
 
 export const timerRoutes = new Hono<AppEnv>()
 
@@ -236,7 +236,7 @@ timerRoutes.get('/native/timer', async (c) => {
       db.prepare('SELECT s.task_id,t.title AS task_title,t.status AS task_status,t.project_id,p.name AS project_name,'+
         ' MAX(s.started_at) AS last_started_at,COALESCE(SUM(s.duration_seconds),0) AS total_seconds'+
         ' FROM task_sessions s JOIN tasks t ON t.id=s.task_id JOIN projects p ON p.id=t.project_id'+
-        " WHERE s.started_at>=? AND "+LIVE_TASKS+" AND t.status IN ('todo','in_progress','review')"+taskScope+
+        " WHERE s.started_at>=? AND "+LIVE_TASKS+" AND t.someday=0 AND "+AVAILABLE_TASKS+taskScope+
         ' GROUP BY s.task_id ORDER BY last_started_at DESC,s.task_id LIMIT 8').bind(sevenDaysAgo,...binds)),
     all<{project_id:string;project_name:string;total_seconds:number;session_count:number}>(
       db.prepare('SELECT d.project_id,p.name AS project_name,SUM(d.total_seconds) AS total_seconds,SUM(d.session_count) AS session_count'+
@@ -348,7 +348,7 @@ timerRoutes.post('/native/timer/start', async (c) => {
     if (existing) return c.json({ session: sessionDto(existing), switchedFrom: null }, 200)
   }
 
-  const task = await db.prepare('SELECT t.id,t.status FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND '+LIVE_TASKS).bind(input.taskId).first<{id:string;status:string}>()
+  const task = await db.prepare('SELECT t.id,t.status FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND t.someday=0 AND '+AVAILABLE_TASKS+' AND '+LIVE_TASKS).bind(input.taskId).first<{id:string;status:string}>()
   if(!task)throw invalid('That task is unavailable or archived.')
   const settings = await readSettings(db)
   const now = Date.now()
@@ -372,7 +372,7 @@ timerRoutes.post('/native/timer/start', async (c) => {
 
   const newSessionId = newId()
   const day = localDate(startedAt, settings.planning_zone)
-  const statements: D1PreparedStatement[] = [guardStatement(db,'EXISTS (SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND '+LIVE_TASKS+')',[input.taskId])]
+  const statements: D1PreparedStatement[] = [guardStatement(db,'EXISTS (SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND t.someday=0 AND '+AVAILABLE_TASKS+' AND '+LIVE_TASKS+')',[input.taskId])]
 
   if (running) {
     const stopAt = Math.max(running.started_at, startedAt)

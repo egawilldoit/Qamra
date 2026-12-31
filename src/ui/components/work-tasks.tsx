@@ -12,6 +12,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { Text } from '@astryxdesign/core/Text'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
 import { Drawer } from '@astryxdesign/core/Drawer'
 import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs'
 import { useLocation, useNavigate } from '@tanstack/react-router'
@@ -20,9 +22,10 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { ErrorState, SkeletonRows } from './states'
 import { useCloseTask } from '../lib/task-navigation'
 import { useAppSearch } from '../lib/search'
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
+import { useIdempotencyKey } from '../lib/idempotency'
 import { useSettings } from '../lib/queries'
 import { formatShortDate } from '../lib/format'
 import { Button, Field, IconButton, Select, TextArea, TextInput } from './button'
@@ -46,6 +49,7 @@ export type TaskCountsDto = {
   today: number
   upcoming: number
   anytime: number
+  someday:number
   blocked: number
   done: number
   doneToday: number
@@ -59,7 +63,7 @@ export type TaskPageDto = {
   nextOffset: number | null
 }
 
-export type TaskViewKey = 'inbox' | 'today' | 'upcoming' | 'anytime' | 'blocked' | 'done' | 'all_open'
+export type TaskViewKey = 'inbox' | 'today' | 'upcoming' | 'anytime' | 'someday' | 'blocked' | 'done' | 'all_open'
 
 export const useNativeTaskCounts = () =>
   useQuery({
@@ -73,10 +77,13 @@ export function useNativeTaskList(params: {
   projectId?: string
   status?: NativeTaskStatus
   limit?: number
+  planEligible?:boolean
+  enabled?:boolean
 }) {
   const limit = params.limit ?? 50
   return useInfiniteQuery({
-    queryKey: ['native', 'tasks', 'list', params.view ?? null, params.q ?? '', params.projectId ?? null, params.status ?? null, limit] as const,
+    queryKey: ['native', 'tasks', 'list', params.view ?? null, params.q ?? '', params.projectId ?? null, params.status ?? null, limit,params.planEligible??false] as const,
+    enabled:params.enabled??true,
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => {
       const sp = new URLSearchParams()
@@ -84,6 +91,7 @@ export function useNativeTaskList(params: {
       if (params.q && params.q.trim()) sp.set('q', params.q.trim())
       if (params.projectId) sp.set('projectId', params.projectId)
       if (params.status) sp.set('status', params.status)
+      if(params.planEligible)sp.set('planEligible','1')
       sp.set('limit', String(limit))
       sp.set('offset', String(pageParam))
       return api<TaskPageDto>('/api/native/tasks?' + sp.toString(), { signal })
@@ -121,8 +129,9 @@ export function InlineQuickAdd({
   const [err, setErr] = useState<string | null>(null)
   const announce = useAnnounce()
   const inputRef = useRef<HTMLInputElement>(null)
+  const keys=useIdempotencyKey()
   const create = useWorkTaskMutation((body: Record<string, unknown>) =>
-    api('/api/native/tasks', { method: 'POST', body }),
+    api('/api/native/tasks', { method: 'POST', body:{...body,idempotencyKey:keys.keyFor(body)} }).then(x=>{keys.reset();return x}),
   )
 
   const submit = (event: FormEvent) => {
@@ -176,12 +185,13 @@ export function WorkTaskRow({
   task,
   today,
   showProject = true,
-  onSelect,
+  onSelect,actions,
 }: {
   task: NativeTask
   today: string
   showProject?: boolean
   onSelect: (task: NativeTask) => void
+  actions?:ReactNode
 }) {
   const announce = useAnnounce()
   const update = useWorkTaskMutation((body: Record<string, unknown>) =>
@@ -301,13 +311,16 @@ export function WorkTaskRow({
             </span>
           ) : null}
         </span>
+        {blocked&&task.blockedReason?<Text color="secondary" type="supporting" wordBreak="break-word">{task.blockedReason}</Text>:null}
       </button>
 
-      {!done ? (
+      {blocked?<Button variant="quiet" size="sm" pending={update.isPending} onClick={()=>update.mutate({status:'todo',blockedReason:null},{onError:e=>setRowErr(messageOf(e,'Could not unblock task.'))})}>Unblock</Button>:null}
+      {!done&&!blocked&&!task.someday&&task.status!=='canceled' ? (
         <div className="shrink-0">
           <TaskTimerButton taskId={task.id} taskTitle={task.title} />
         </div>
       ) : null}
+      {actions?<div className="basis-full pl-8">{actions}</div>:null}
       {rowErr ? (
         <p role="alert" className="basis-full pl-8 text-xs text-danger">{rowErr}</p>
       ) : null}
@@ -359,6 +372,8 @@ type TaskForm = {
   dueDate: string
   estimate: string
   focusPin: boolean
+  someday:boolean
+  evening:boolean
   blockedReason: string
   recurrence: string
 }
@@ -378,6 +393,8 @@ function formOf(task: NativeTask): TaskForm {
     dueDate: task.dueDate ?? '',
     estimate: task.estimateMinutes ? String(task.estimateMinutes) : '',
     focusPin: task.focusPin,
+    someday:task.someday,
+    evening:task.evening,
     blockedReason: task.blockedReason ?? '',
     recurrence: task.recurrence?.rule ?? '',
   }
@@ -392,14 +409,14 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
   const announce = useAnnounce()
 
   const [form, setForm] = useState<TaskForm>(() => formOf(task))
-  const { title, description, status, priority, projectId, plannedForDate, dueDate, estimate, focusPin, blockedReason, recurrence } = form
+  const { title, description, status, priority, projectId, plannedForDate, dueDate, estimate, focusPin, someday,evening,blockedReason, recurrence } = form
   const setField = <K extends keyof TaskForm>(key: K, value: TaskForm[K]) => setForm((f) => ({ ...f, [key]: value }))
   const setTitle = (v: string) => setField('title', v)
   const setDescription = (v: string) => setField('description', v)
   const setStatus = (v: NativeTaskStatus) => setField('status', v)
   const setPriority = (v: NativeTask['priority']) => setField('priority', v)
   const setProjectId = (v: string) => setField('projectId', v)
-  const setPlannedForDate = (v: string) => setField('plannedForDate', v)
+  const setPlannedForDate = (v: string) => setForm(f=>({...f,plannedForDate:v,...(v?{someday:false}:{}),...(v!==today?{evening:false}:{})}))
   const setDueDate = (v: string) => setField('dueDate', v)
   const setEstimate = (v: string) => setField('estimate', v)
   const setFocusPin = (v: boolean) => setField('focusPin', v)
@@ -488,7 +505,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
         plannedForDate: plannedForDate || null,
         dueDate: dueDate || null,
         estimateMinutes: parsedEst,
-        focusPin,
+        focusPin,someday,evening,
         blockedReason: status === 'blocked' ? blockedReason.trim() || null : null,
         // Only send the recurrence when it changed, so an unrelated save keeps its anchor and next date.
         ...(recurrence !== (task.recurrence?.rule ?? '') ? { recurrence: recurrence ? { rule: recurrence } : null } : {}),
@@ -508,7 +525,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
           <Heading level={2}>Task details</Heading>
-          {task.status !== 'done' ? <TaskTimerButton taskId={task.id} taskTitle={task.title} /> : null}
+          {['todo','in_progress','review'].includes(task.status)&&!task.someday ? <TaskTimerButton taskId={task.id} taskTitle={task.title} /> : null}
         </div>
         <IconButton label="Close task details" onClick={onClose}>
             <X aria-hidden="true" className="size-4" />
@@ -587,6 +604,10 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               .
             </p>
           ) : null}
+          <div className="flex flex-wrap gap-3">
+            <CheckboxInput label="Someday" value={someday} onChange={value=>setForm(f=>({...f,someday:value,...(value?{evening:false,focusPin:false}: {})}))}/>
+            <CheckboxInput label="This evening" value={evening} onChange={value=>setForm(f=>({...f,evening:value,...(value?{someday:false,plannedForDate:today}: {})}))}/>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(today)}>Plan today</Button>
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(tomorrow)}>Tomorrow</Button>

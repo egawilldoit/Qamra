@@ -1,0 +1,115 @@
+import {expect,test} from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import { DatabaseSync } from 'node:sqlite'
+import { readdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+const headers={Origin:'http://127.0.0.1:8787','X-Qamra-Request':'1'}
+// The four browser variants share one disposable DB. Remove only our synthetic
+// ritual receipt between variants; no test endpoint or production binding.
+function resetSyntheticPlan(){
+  const root=resolve('.wrangler/e2e/state/v3/d1/miniflare-D1DatabaseObject')
+  const file=readdirSync(root).find(x=>/^[0-9a-f]{64}\.sqlite$/.test(x))
+  if(!file)throw Error('Local synthetic D1 not found')
+  const db=new DatabaseSync(resolve(root,file))
+  try{
+    db.exec('PRAGMA busy_timeout=5000')
+    if(!db.prepare("SELECT 1 FROM projects WHERE id='e2e-project-0' AND name='Qamra demo'").get())throw Error('Not synthetic fixture')
+    db.exec("DELETE FROM day_plans WHERE picks_json<>'[]' AND NOT EXISTS(SELECT 1 FROM json_each(day_plans.picks_json) j LEFT JOIN tasks t ON t.id=j.value WHERE t.id IS NULL OR t.title NOT LIKE 'Phase6 fixture %')")
+  }finally{db.close()}
+}
+
+test.afterEach(()=>resetSyntheticPlan())
+test('morning triage, disjoint lists, ordered picks, and remembered shutdown',async({page,request},info)=>{
+  test.setTimeout(180_000)
+  const shot=(name:string)=>page.screenshot({path:'e2e/__screenshots__/'+info.project.name+'/phase6-'+name+'.png',animations:'disabled'})
+  const audit=async(name:string)=>{
+    const severe=(await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations.filter(v=>v.impact==='serious'||v.impact==='critical')
+    console.log(info.project.name,name,'axe',JSON.stringify(severe.map(v=>({id:v.id,targets:v.nodes.slice(0,2).map(n=>n.target)}))))
+    expect(severe.map(v=>v.id)).toEqual([])
+  }
+  const get=async(path:string)=>{const res=await request.get('/api/native/'+path);expect(res.ok()).toBeTruthy();return res.json()}
+  const post=async(path:string,data:unknown)=>{const res=await request.post('/api/native/'+path,{headers,data});expect(res.ok()).toBeTruthy();return res.json()}
+  const today=(await get('today')).date
+  const date=(n:number)=>new Date(Date.parse(today+'T12:00:00Z')+n*86400000).toISOString().slice(0,10)
+  const prefix='Phase6 fixture '+info.project.name+' '
+  const tasks=[]
+  for(let i=0;i<6;i++)tasks.push(await post('tasks',{title:prefix+String(i),projectId:'e2e-project-0',...(i<5?{dueDate:date(-40)}:{}),estimateMinutes:30}))
+  const f=tasks[5]
+  const recur=await request.patch('/api/native/tasks/'+f.id,{headers,data:{revision:f.revision,recurrence:{rule:'daily',anchorDate:today,timezone:'Africa/Casablanca'}}})
+  expect(recur.ok()).toBeTruthy()
+  await page.goto('/')
+  await expect(page.getByRole('region',{name:'Now',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:/Overdue: decide/})).toBeVisible()
+  await shot('today');await audit('today-plan')
+  // Real bulk operation: both selected move out of triage into Also today.
+  await page.getByRole('checkbox',{name:'Select '+tasks[0].title,exact:true}).check()
+  await page.getByRole('checkbox',{name:'Select '+tasks[1].title,exact:true}).check()
+  await shot('triage');await audit('overdue-selection')
+  await page.getByRole('button',{name:'Do today selected',exact:true}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'Confirm Do today'}).click()
+  await expect(page.getByRole('checkbox',{name:'Select '+tasks[0].title,exact:true})).toHaveCount(0)
+  const decide=async(i:number,action:string,label:string)=>{
+    await page.getByRole('button',{name:'Decide '+tasks[i].title,exact:true}).click()
+    await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click()
+    await page.getByRole('dialog').getByRole('button',{name:'Confirm '+label,exact:true}).click()
+    await expect(page.getByLabel('Decide '+tasks[i].title,{exact:true})).toHaveCount(0)
+  }
+  await decide(2,'reschedule','Reschedule');await decide(3,'someday','Someday');await decide(4,'drop','Drop')
+  expect((await get('tasks/'+tasks[2].id)).plannedForDate).toBe(date(1))
+  expect((await get('tasks/'+tasks[2].id)).dueDate).toBe(date(-40))
+  expect((await get('tasks/'+tasks[4].id)).status).toBe('canceled')
+  const someday=await get('tasks?view=someday&q='+encodeURIComponent(tasks[3].title))
+  expect(someday.data.map((t:{id:string})=>t.id)).toEqual([tasks[3].id])
+  await page.goto('/someday')
+  await expect(page.getByRole('heading',{name:'Someday',exact:true})).toBeVisible()
+  await page.getByRole('searchbox',{name:'Filter Someday'}).fill(tasks[3].title)
+  await expect(page.getByRole('button',{name:new RegExp('^'+tasks[3].title)})).toBeVisible()
+  await shot('someday');await audit('someday')
+  await page.goto('/anytime')
+  await page.getByRole('searchbox',{name:'Filter Anytime'}).fill(f.title)
+  await expect(page.getByRole('button',{name:new RegExp('^'+f.title)})).toBeVisible()
+  await shot('anytime');await audit('anytime')
+  await page.goto('/')
+  await page.getByRole('button',{name:'Morning plan',exact:true}).click()
+  const morning=page.getByRole('dialog',{name:'Morning plan'})
+  await morning.getByRole('button',{name:'Next',exact:true}).click()
+  for(const task of [tasks[0],tasks[1],f]){
+    await morning.getByRole('textbox',{name:'Find a task to pick'}).fill(task.title)
+    await morning.getByRole('checkbox',{name:task.title,exact:true}).check()
+  }
+  await shot('morning');await audit('morning-plan')
+  await morning.getByRole('button',{name:'Next',exact:true}).click()
+  await expect(morning.getByText(/Calendar-free estimate/)).toBeVisible()
+  await morning.getByRole('button',{name:'Confirm plan',exact:true}).click()
+  await expect(morning).toHaveCount(0)
+  await expect(page.getByText('Plan saved',{exact:true})).toBeVisible()
+  expect((await get('today')).sections.picks.map((t:{id:string})=>t.id)).toEqual([tasks[0].id,tasks[1].id,f.id])
+  // Confirm the plan survives a full navigation/reload, and lists stay disjoint.
+  await page.reload()
+  await expect(page.getByText('Plan saved',{exact:true})).toBeVisible()
+  expect((await get('tasks?view=anytime&q='+encodeURIComponent(f.title))).data).toEqual([])
+  await page.getByRole('button',{name:'Shutdown',exact:true}).click()
+  const shutdown=page.getByRole('dialog',{name:'Shutdown review'})
+  for(const [task,label] of [[tasks[0],'Tomorrow'],[tasks[1],'Someday'],[f,'Done']] as const){
+    await shutdown.getByRole('button',{name:label+' for '+task.title,exact:true}).click()
+  }
+  await shot('shutdown');await audit('shutdown')
+  await shutdown.getByRole('button',{name:'Next',exact:true}).click()
+  await expect(shutdown.getByText('No running timer.',{exact:true})).toBeVisible()
+  await expect(shutdown.getByRole('link',{name:/Close the money day/})).toBeVisible()
+  await expect(shutdown.getByRole('link',{name:/Glance at Needs me/})).toBeVisible()
+  await shutdown.getByRole('button',{name:'Next',exact:true}).click()
+  await shutdown.getByLabel('Shutdown note').fill('Finished synthetic picks')
+  await shutdown.getByRole('button',{name:'Finish shutdown',exact:true}).click()
+  await expect(shutdown).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('button',{name:'Day shut down',exact:true})).toBeDisabled()
+  const done=await get('today')
+  expect(done.plan.note).toBe('Finished synthetic picks')
+  expect(done.plan.shutdownAt).not.toBeNull()
+  expect(done.sections.picks).toEqual([])
+  expect((await get('tasks/'+f.id)).status).toBe('done')
+  const occurrence=await get('tasks?view=all_open&q='+encodeURIComponent(f.title))
+  expect(occurrence.data.filter((t:{title:string})=>t.title===f.title)).toHaveLength(1)
+})

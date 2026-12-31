@@ -174,3 +174,18 @@ export function isQuietHour(
   if (start < end) return hour >= start && hour < end
   return hour >= start || hour < end
 }
+
+
+/** Local wall-clock hour, correcting any offset transition after midnight. */
+export function localHourStart(date:string,hour:number,zone:string):number{
+  const start=startOfLocalDay(date,zone)
+  let instant=start+hour*3600_000
+  for(let i=0;i<2;i++){
+    const shown=zonedParts(instant,zone)
+    const shownDate=localDate(instant,zone)
+    const delta=daysBetween(date,shownDate)*24+(shown.hour%24)-hour
+    if(delta===0)break
+    instant-=delta*3600_000
+  }
+  return instant
+}

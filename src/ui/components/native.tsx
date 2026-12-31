@@ -53,6 +53,11 @@ export type NativeTask = {
   priority: 'low' | 'medium' | 'high' | 'urgent'
   estimateMinutes: number | null
   focusPin: boolean
+  someday:boolean
+  evening:boolean
+  todayPickDate:string|null
+  todayPickRank:number|null
+  startDate:string|null
   dueDate: string | null
   plannedForDate: string | null
   recurrence?: NativeRecurrence | null
@@ -77,7 +82,8 @@ export type NativeProject = {
 }
 export type NativeProjectsDto = { data: NativeProject[]; areas: { id: string; name: string }[] }
 export type NativeProjectDetailDto = { project: NativeProject; tasks: NativeTask[] }
-export type NativeTodayDto = { date: string; planningZone: string; tasks: NativeTask[]; trackedSeconds: number; egaSyncEnabled: boolean }
+export type DayPlanDto={date:string;plannedAt:number|null;shutdownAt:number|null;note:string|null;pickIds:string[];revision:number}
+export type NativeTodayDto = { date: string; planningZone: string; tasks: NativeTask[]; trackedSeconds: number; egaSyncEnabled: boolean; sections:{picks:NativeTask[];also:NativeTask[];overdue:NativeTask[];evening:NativeTask[];done:NativeTask[]};plan:DayPlanDto;truncated:boolean;capacity:{targetMinutes:number|null;freeMinutes:number|null;source:string} }
 
 export const PROJECT_STATUS_LABEL: Record<NativeProjectStatus, string> = {
   planned: 'Planned',
@@ -213,7 +219,8 @@ function QuickAdd({ projectId, today }: { projectId: string; today?: string }) {
   const [title, setTitle] = useState('')
   const [planToday, setPlanToday] = useState(false)
   const inputId = useId()
-  const create = useNativeMutation((body: Record<string, unknown>) => api('/api/native/tasks', { method: 'POST', body }))
+  const taskKeys=useIdempotencyKey()
+  const create = useNativeMutation((body: Record<string, unknown>) => api('/api/native/tasks', { method: 'POST', body:{...body,idempotencyKey:taskKeys.keyFor(body)} }).then(x=>{taskKeys.reset();return x}))
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const trimmed = title.trim()
@@ -328,7 +335,7 @@ export function NativeTaskRow({ task, today, showProject = false, planningToday 
             {total > 0 ? <span className="tabular-nums">Subtasks {done}/{total}</span> : null}
           </p>
         </div>
-        <TaskTimerButton taskId={task.id} taskTitle={task.title} />
+        {!closed&&task.status!=='blocked'&&!task.someday?<TaskTimerButton taskId={task.id} taskTitle={task.title} />:null}
         <IconButton
           label={(open ? 'Hide' : 'Show') + ' actions for ' + task.title}
           aria-expanded={open}

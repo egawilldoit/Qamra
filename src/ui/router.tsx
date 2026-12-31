@@ -74,6 +74,7 @@ const routes = [
   page('/inbox', lazyRouteComponent(() => import('./views/work-list'), 'InboxView')),
   page('/upcoming', lazyRouteComponent(() => import('./views/work-list'), 'UpcomingView')),
   page('/anytime', lazyRouteComponent(() => import('./views/work-list'), 'AnytimeView')),
+  page('/someday', lazyRouteComponent(() => import('./views/work-list'), 'SomedayView')),
   page('/blocked', lazyRouteComponent(() => import('./views/work-list'), 'BlockedView')),
   page('/done', lazyRouteComponent(() => import('./views/work-list'), 'DoneView')),
   page('/projects', lazyRouteComponent(() => import('./views/projects'), 'ProjectsView')),
