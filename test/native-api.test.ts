@@ -568,6 +568,38 @@ test('one pick is a plan, and changing the plan keeps the picks already finished
   assert.equal((await call('GET','/api/native/tasks/'+b.id)).body.todayPickDate,null)
 })
 
+test('undo restores a pick in one write, and never past five or over a newer pick',async()=>{
+  const {call}=setup()
+  const date=(await call('GET','/api/native/today')).body.date
+  const make=async(title:string)=>(await call('POST','/api/native/tasks',{title})).body
+  const get=async(id:string)=>(await call('GET','/api/native/tasks/'+id)).body
+  const picks=async()=>(await call('GET','/api/native/today')).body.sections.picks.map((t:{title:string})=>t.title)
+  const plan=async(ids:string[])=>{
+    const refs=[];for(const id of ids)refs.push({id,revision:(await get(id)).revision})
+    const revision=(await call('GET','/api/native/today')).body.plan.revision
+    assert.equal((await call('POST','/api/native/day-plan',{date,operationId:crypto.randomUUID(),revision,picks:refs})).status,200)
+  }
+  const [a,b,c,d,e,f]=await Promise.all(['A','B','C','D','E','F'].map(make))
+  await plan([a.id,b.id])
+  const before=await get(a.id)
+  assert.equal((await call('POST','/api/native/tasks/bulk',{date,operationId:crypto.randomUUID(),changes:[{id:a.id,revision:before.revision,action:'someday'}]})).status,200)
+  await plan([b.id,f.id])
+  const undo=async(task:{id:string;revision:number;todayPickDate:string;todayPickRank:number})=>call('PATCH','/api/native/tasks/'+task.id,{revision:task.revision+1,status:'todo',someday:false,evening:false,plannedForDate:date,todayPick:{date:task.todayPickDate,rank:task.todayPickRank}})
+  const restored=await undo(before)
+  assert.equal(restored.status,200);assert.equal(restored.body.todayPickDate,date)
+  assert.deepEqual((await picks()).sort(),['A','B','F'])
+  assert.equal((await undo(before)).status,409)
+  // With five open picks, a finished one that is reopened comes back as an ordinary task for today.
+  assert.equal((await call('PATCH','/api/native/tasks/'+a.id,{status:'done'})).status,200)
+  await plan([b.id,c.id,d.id,e.id,f.id])
+  const reopened=await call('PATCH','/api/native/tasks/'+a.id,{status:'todo'})
+  assert.equal(reopened.body.todayPickDate,null);assert.equal(reopened.body.plannedForDate,date)
+  assert.deepEqual(await picks(),['B','C','D','E','F'])
+  // A stale day is ignored rather than planned.
+  const other=await call('PATCH','/api/native/tasks/'+a.id,{todayPick:{date:'2020-01-01',rank:1}})
+  assert.equal(other.status,200);assert.equal(other.body.todayPickDate,null)
+})
+
 test('task creation exact retry retains identity after editing the task',async()=>{
   const {call}=setup()
   const payload={title:'Lost task response',idempotencyKey:'ui:12345678-1234-4321-a123-123456789abc'}

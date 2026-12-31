@@ -2,6 +2,8 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Heading } from '@astryxdesign/core/Heading'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Stack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 import { FolderKanban, Plus, Search } from 'lucide-react'
 import { type FormEvent, useId, useMemo, useState } from 'react'
 import { localDate } from '../../domain/time'
@@ -61,23 +63,23 @@ function UnifiedProjectRow({ item, exact }: { item: UnifiedProject; exact: boole
         params={{ id }}
         className="flex min-h-12 min-w-0 items-center gap-4 rounded-control px-2 py-2 text-ink no-underline transition-colors duration-150 hover:bg-bubble/60"
       >
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-3">
-            <span className="truncate text-base font-medium text-ink">{name}</span>
-            {native && native.status !== 'active' ? <span className="shrink-0 text-xs text-ink-soft">{PROJECT_STATUS_LABEL[native.status]}</span> : null}
-            {native?.area ? <span className="truncate text-xs text-ink-soft">{native.area.name}</span> : null}
-          </span>
-          <span className="flex flex-wrap gap-x-3 text-xs text-ink-soft tabular-nums">
-            {attention > 0 ? <span className="font-medium text-warn">{attention} need you</span> : null}
-            {running > 0 ? <span className="text-accent">{running} running</span> : null}
-            {native && native.trackedSeconds > 0 ? <span>{formatTracked(native.trackedSeconds)}</span> : null}
-            {work ? <span>{exact ? work : 'At least ' + work}</span> : null}
-          </span>
-        </span>
-        {done + open > 0 ? <span className="hidden w-32 shrink-0 min-[760px]:block">
+        <Stack as="span" className="min-w-0 flex-1">
+          <Stack as="span" direction="horizontal" align="center" gap={3} className="min-w-0">
+            <Text as="span" weight="medium" maxLines={1} className="text-base">{name}</Text>
+            {native && native.status !== 'active' ? <Text as="span" size="xsm" color="secondary" className="shrink-0">{PROJECT_STATUS_LABEL[native.status]}</Text> : null}
+            {native?.area ? <Text as="span" size="xsm" color="secondary" maxLines={1}>{native.area.name}</Text> : null}
+          </Stack>
+          <Stack as="span" direction="horizontal" wrap="wrap" className="gap-x-3">
+            {attention > 0 ? <Text as="span" size="xsm" weight="medium" className="text-warn">{attention} need you</Text> : null}
+            {running > 0 ? <Text as="span" size="xsm" className="text-accent">{running} running</Text> : null}
+            {native && native.trackedSeconds > 0 ? <Text as="span" size="xsm" color="secondary" hasTabularNumbers>{formatTracked(native.trackedSeconds)}</Text> : null}
+            {work ? <Text as="span" size="xsm" color="secondary" hasTabularNumbers>{exact ? work : 'At least ' + work}</Text> : null}
+          </Stack>
+        </Stack>
+        {done + open > 0 ? <Stack as="span" className="hidden w-32 shrink-0 min-[760px]:block">
           <ProgressBar label={done + ' of ' + (done + open) + ' tasks done in ' + name} isLabelHidden value={done} max={done + open} variant="neutral" />
-        </span> : null}
-        <span className={'w-16 shrink-0 text-end text-sm tabular-nums ' + (open ? 'font-medium text-ink' : 'text-ink-soft')}>{open ? open + ' open' : done ? 'Done' : ''}</span>
+        </Stack> : null}
+        <Text as="span" hasTabularNumbers weight={open ? 'medium' : 'normal'} color={open ? 'primary' : 'secondary'} className="w-16 shrink-0 text-end">{open ? open + ' open' : done ? 'Done' : ''}</Text>
       </Link>
     </li>
   )

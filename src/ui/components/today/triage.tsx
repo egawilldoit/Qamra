@@ -73,13 +73,13 @@ function DecideMany({ tasks, date }: { tasks: NativeTask[]; date: string }) {
     <Stack direction="horizontal" align="center" wrap="wrap" gap={2} className="min-h-9 px-2">
       <CheckboxInput label={chosen.length ? chosen.length + ' selected' : 'Select all shown'}
         value={visible.length > 0 && visible.every((t) => selected.includes(t.id)) ? true : chosen.length ? 'indeterminate' : false}
-        onChange={(v) => setSelected(v ? visible.slice(0, 50).map((t) => t.id) : [])} />
+        onChange={() => setSelected(chosen.length ? [] : visible.slice(0, 50).map((t) => t.id))} />
       {chosen.length ? BULK_ACTIONS.map((action) => <Button key={action} size="sm" variant="quiet" aria-label={ACTION_LABEL[action] + ' selected'} onClick={() => begin(action)}>{ACTION_LABEL[action]}</Button>) : null}
     </Stack>
     <ul aria-label="Overdue tasks">
       {visible.map((task) => <li key={task.id} className="flex min-w-0 items-center gap-2 rounded-control ps-2 hover:bg-bubble/60 focus-within:bg-bubble/60">
-        <CheckboxInput label={'Select ' + task.title} isLabelHidden value={selected.includes(task.id)} isDisabled={!selected.includes(task.id) && selected.length >= 50}
-          onChange={(value) => setSelected((prior) => (value ? [...prior, task.id] : prior.filter((id) => id !== task.id)))} />
+        <CheckboxInput label={'Select ' + task.title} isLabelHidden value={selected.includes(task.id)} isDisabled={!selected.includes(task.id) && chosen.length >= 50}
+          onChange={(value) => setSelected(value ? [...chosen.map((t) => t.id), task.id] : chosen.filter((t) => t.id !== task.id).map((t) => t.id))} />
         <button type="button" onClick={() => openTask(task)} className="flex min-h-10 min-w-0 flex-1 flex-col justify-center rounded-chip py-1.5 text-start min-[760px]:flex-row min-[760px]:items-center min-[760px]:gap-4">
           <span className="line-clamp-2 min-w-0 flex-1 text-base leading-snug break-words text-ink min-[760px]:line-clamp-1 min-[760px]:break-all">{task.title}</span>
           <span className="flex min-w-0 shrink-0 gap-3 text-xs text-ink-soft"><span>{slippedText(task, date)}</span><span className="max-w-40 truncate">{task.projectName ?? 'Inbox'}</span></span>

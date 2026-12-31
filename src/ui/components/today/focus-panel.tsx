@@ -123,7 +123,7 @@ function Candidate({ task, reason, disabled, onPick }: { task: NativeTask; reaso
     <button type="button" disabled={disabled} onClick={onPick}
       className="group/pick flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-control py-1.5 ps-2 text-start disabled:opacity-50">
       <span className="sr-only">Pick </span>
-      <Stack as="span" align="center" justify="center" className="size-6 shrink-0 rounded-full border-[1.5px] border-line-strong text-ink-soft transition-colors duration-150 group-hover/pick:border-accent group-hover/pick:text-accent">
+      <Stack as="span" align="center" justify="center" className="size-6 shrink-0 rounded-full border-2 border-line-strong text-ink-soft transition-colors duration-150 group-hover/pick:border-accent group-hover/pick:text-accent">
         <Plus aria-hidden="true" className="size-3.5" />
       </Stack>
       <span className="flex min-w-0 flex-1 flex-col min-[760px]:flex-row min-[760px]:items-center min-[760px]:gap-4">
@@ -157,6 +157,23 @@ function PlanChooser({ data, onClose }: { data: NativeTodayDto; onClose?: () => 
     () => suggestTasks([...openToday, ...poolRows], data.date, recent, Date.now(), 6 + data.sections.picks.length),
     [data, pool.data, recent.length],
   )
+  // The rows below stay live while choosing. Carry their changes into this draft instead of overwriting them on save.
+  const saved = useRef(data.sections.picks)
+  const seenToday = useRef(new Set<string>())
+  useEffect(() => {
+    const before = new Set(saved.current.map((t) => t.id))
+    const now = new Set(data.sections.picks.map((t) => t.id))
+    saved.current = data.sections.picks
+    const open = new Set([...openToday, ...poolRows].map((t) => t.id))
+    const gone = (id: string) => (before.has(id) && !now.has(id)) || (seenToday.current.has(id) && !open.has(id))
+    const joined = data.sections.picks.filter((t) => !before.has(t.id))
+    setPicks((old) => {
+      const kept = old.filter((t) => !gone(t.id))
+      const added = joined.filter((t) => !kept.some((k) => k.id === t.id))
+      return kept.length === old.length && !added.length ? old : [...kept, ...added].slice(0, MAX_PICKS)
+    })
+    for (const t of openToday) seenToday.current.add(t.id)
+  }, [data, pool.data])
   const pickedIds = new Set(picks.map((p) => p.id))
   const rows = (term ? foundRows.map((task) => ({ task, reason: '' })) : suggestions.filter((s) => !pickedIds.has(s.task.id)).slice(0, 6))
     .filter((s) => !pickedIds.has(s.task.id))

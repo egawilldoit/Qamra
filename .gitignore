@@ -16,4 +16,5 @@ qamra-before-import-*.sql
 
 # Playwright transient reports
 /test-results/
+/test-results-*/
 /playwright-report/

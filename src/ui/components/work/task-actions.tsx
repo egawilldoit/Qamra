@@ -76,46 +76,46 @@ const doneText = (action: Action, date?: string) => ({
   drop: 'Dropped', done: 'Completed', reschedule: 'Moved to ' + (date ? formatWeekdayDate(date) : 'a later day'),
 }[action])
 
-/** Puts back everything a quick action changed. The server rejects it if the task moved on since. */
+/** Puts back everything a quick action changed, its place in the plan included, in one write. */
 function useUndo() {
   const toast = useToast()
-  const undo = useWorkTaskMutation(async ({ task, planOrder }: { task: NativeTask; planOrder: string[] | null }) => {
-    await api(taskPath(task.id), {
-      method: 'PATCH',
-      body: {
-        revision: task.revision + 1, status: task.status, plannedForDate: task.plannedForDate, dueDate: task.dueDate, startDate: task.startDate,
-        someday: task.someday, evening: task.evening, focusPin: task.focusPin,
-      },
-    })
-    if (!planOrder) return
-    const fresh = await api<NativeTodayDto>('/api/native/today')
-    const byId = new Map(fresh.tasks.filter((t) => t.status !== 'done').map((t) => [t.id, t]))
-    const picks = planOrder.flatMap((id) => byId.get(id) ?? [])
-    if (picks.length) await api('/api/native/day-plan', { method: 'POST', body: { date: fresh.date, revision: fresh.plan.revision, picks: picks.map(taskRef), operationId: crypto.randomUUID() } })
-  })
-  return (task: NativeTask, planOrder: string[] | null) => undo.mutate({ task, planOrder }, {
-    onSuccess: () => { toast({ body: 'Undone', uniqueID: 'task-action' }) },
-    onError: () => { toast({ type: 'error', body: 'This task changed since, so nothing was undone.', uniqueID: 'task-action' }) },
+  const undo = useWorkTaskMutation((task: NativeTask) => api<NativeTask>(taskPath(task.id), {
+    method: 'PATCH',
+    body: {
+      revision: task.revision + 1, status: task.status, plannedForDate: task.plannedForDate, dueDate: task.dueDate, startDate: task.startDate,
+      someday: task.someday, evening: task.evening, focusPin: task.focusPin,
+      ...(task.todayPickDate && task.todayPickRank ? { todayPick: { date: task.todayPickDate, rank: task.todayPickRank } } : {}),
+    },
+  }))
+  return (task: NativeTask) => undo.mutate(task, {
+    onSuccess: (restored) => {
+      const lostPick = task.todayPickDate && !(restored as NativeTask).todayPickDate
+      toast({ body: lostPick ? 'Undone, but the plan has no room for it now.' : 'Undone', uniqueID: 'task-action' })
+    },
+    onError: (error) => {
+      toast({
+        type: 'error', uniqueID: 'task-action',
+        body: error instanceof ApiRequestError && error.status === 409 ? 'This task changed since, so nothing was undone.' : 'Undo could not be confirmed. Check the task.',
+      })
+    },
   })
 }
 
 /** Moves one task in a single step, and offers the way back instead of asking first. */
 export function useTaskAction(date: string) {
   const bulk = useBulk(date)
-  const plan = useDayPlan()
   const toast = useToast()
   const announce = useAnnounce()
   const undo = useUndo()
   const run = (task: NativeTask, action: Action, options: { days?: number; onDone?: () => void } = {}) => {
     const to = action === 'reschedule' ? addDays(date, options.days ?? 1) : undefined
-    const planOrder = plan?.picks.some((p) => p.id === task.id) ? plan.picks.map((p) => p.id) : null
     bulk.mutate([{ ...taskRef(task), action, ...(to ? { date: to } : {}) }], {
       onSuccess: () => {
         const text = doneText(action, to)
         announce(text)
         const dismiss = toast({
           body: text, uniqueID: 'task-action',
-          endContent: <Button size="sm" variant="ghost" onClick={() => { dismiss(); undo(task, planOrder) }}>Undo</Button>,
+          endContent: <Button size="sm" variant="ghost" onClick={() => { dismiss(); undo(task) }}>Undo</Button>,
         })
         options.onDone?.()
       },
@@ -140,7 +140,7 @@ export function useToggleDone(task: NativeTask) {
       const canUndo = status === 'done' && !task.recurrence && task.status !== 'blocked'
       const dismiss = toast({
         body: status === 'done' && task.recurrence ? 'Completed. The next one is scheduled.' : text, uniqueID: 'task-action',
-        ...(canUndo ? { endContent: <Button size="sm" variant="ghost" onClick={() => { dismiss(); undo(task, null) }}>Undo</Button> } : {}),
+        ...(canUndo ? { endContent: <Button size="sm" variant="ghost" onClick={() => { dismiss(); undo(task) }}>Undo</Button> } : {}),
       })
     },
     onError: (error) => { toast({ type: 'error', body: error instanceof Error ? error.message : 'The task was not changed. Try again.', uniqueID: 'task-action' }) },

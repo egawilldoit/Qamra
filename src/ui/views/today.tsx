@@ -140,9 +140,12 @@ export function TodayView() {
   if(nativeQuery.isError&&!data)return <Stack gap={4}>{header}<ErrorState error={nativeQuery.error} onRetry={()=>void nativeQuery.refetch()}/></Stack>
   if(!canRead||!data)return <Stack gap={4}>{header}<Stack className="qamra-day-grid"><Stack gap={6} className="min-w-0">{isActualToday?<FocusPanelLoading/>:null}<SkeletonRows rows={4}/></Stack></Stack></Stack>
 
+  // Keep what was loaded on screen, but say when it could not be refreshed.
+  const stale=nativeQuery.isError?<ErrorState error={nativeQuery.error} onRetry={()=>void nativeQuery.refetch()}/>:null
   const {picks,also,overdue,evening,done}=data.sections
   if(!isActualToday)return <DayPlanProvider data={data} isToday={false}><Stack gap={6}>
     {header}
+    {stale}
     <Text color="secondary">{selectedDate<today?'Open tasks that still belong to this day, and what you finished on it.':'Tasks planned, starting or due on this day.'}</Text>
     {quickAdd}
     {picks.length+also.length+evening.length+done.length===0?<Text color="secondary">Nothing on this day.</Text>:null}
@@ -163,6 +166,7 @@ export function TodayView() {
   return <DayPlanProvider data={data} isToday>
     <Stack gap={4}>
       {header}
+      {stale}
       <Stack className="qamra-day-grid">
         <Stack gap={6} className="min-w-0">
           <FocusPanel data={data} onShutdown={()=>setShutdownOpen(true)}/>

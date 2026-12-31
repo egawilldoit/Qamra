@@ -102,6 +102,17 @@ test('morning triage, disjoint lists, ordered picks, and remembered shutdown',as
   await expect(page.getByRole('list',{name:'Picks in order'}).getByRole('listitem')).toHaveCount(2)
   await shot('planned');await audit('planned')
   expect((await get('tasks?view=anytime&q='+encodeURIComponent(f.title))).data).toEqual([])
+  // Rows stay live while the plan is being changed. The draft follows them, and Undo restores the same order.
+  await now.getByRole('button',{name:'Change plan',exact:true}).click()
+  const inDraft=now.getByRole('button',{name:'Remove '+extra.title,exact:true})
+  await expect(inDraft).toBeVisible()
+  await page.getByRole('list',{name:'Picks in order'}).getByRole('button',{name:'Actions for '+extra.title,exact:true}).click()
+  await page.getByRole('menuitem',{name:'Take out of the plan',exact:true}).or(page.getByRole('dialog',{name:'Actions for '+extra.title}).getByRole('button',{name:'Take out of the plan',exact:true})).click()
+  await expect(inDraft).toHaveCount(0)
+  await page.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(inDraft).toBeVisible()
+  expect((await get('today')).sections.picks.map((t:{id:string})=>t.id)).toEqual([tasks[0].id,extra.id,f.id])
+  await now.getByRole('button',{name:'Cancel',exact:true}).click()
   await page.getByRole('button',{name:'Shut down the day',exact:true}).click()
   const shutdown=page.getByRole('dialog',{name:'Shutdown review'})
   for(const [task,label] of [[tasks[0],'Tomorrow'],[extra,'Someday'],[f,'Done']] as const){

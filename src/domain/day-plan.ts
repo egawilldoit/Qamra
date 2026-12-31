@@ -105,10 +105,10 @@ export function groupByProject<T extends Pick<PlanTask, 'projectId' | 'projectNa
 export function planLoad(tasks: Pick<PlanTask, 'estimateMinutes'>[]): { minutes: number; missing: number; text: string } | null {
   if (!tasks.length) return null
   const minutes = tasks.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0)
-  const missing = tasks.filter((t) => !t.estimateMinutes).length
-  if (!minutes) return { minutes, missing, text: 'No estimates yet' }
+  const missing = tasks.filter((t) => t.estimateMinutes === null).length
+  if (missing === tasks.length) return { minutes, missing, text: 'No estimates yet' }
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
-  const total = [h ? h + ' h' : '', m ? m + ' min' : ''].filter(Boolean).join(' ')
+  const total = [h ? h + ' h' : '', m || !h ? m + ' min' : ''].filter(Boolean).join(' ')
   return { minutes, missing, text: 'About ' + total + (missing ? ', ' + missing + ' without an estimate' : '') }
 }

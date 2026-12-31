@@ -18,7 +18,7 @@ import { useNativeTaskList } from '../work-tasks'
 const LINK = 'flex min-h-9 items-center justify-between gap-3 rounded-control px-2 text-sm text-ink-soft no-underline transition-colors duration-150 hover:bg-bubble/60 pointer-coarse:min-h-11'
 
 function Fact({ label, value, tone = 'text-ink' }: { label: string; value: string; tone?: string }) {
-  return <><span>{label}</span><span className={'font-medium tabular-nums ' + tone}>{value}</span></>
+  return <><Text as="span" color="secondary">{label}</Text><Text as="span" weight="medium" hasTabularNumbers className={tone}>{value}</Text></>
 }
 
 function nextDay(task: NativeTask, today: string): string {

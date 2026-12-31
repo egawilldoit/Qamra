@@ -4,7 +4,7 @@ const port = process.env.QAMRA_E2E_PORT || 8787
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
 export default defineConfig({
   testDir:'e2e',
-  outputDir:process.env.QAMRA_E2E_PORT?'test-results/'+port:'test-results',
+  outputDir:process.env.QAMRA_E2E_PORT?'test-results-'+port:'test-results',
   fullyParallel:false,
   workers:1,
   retries:0,

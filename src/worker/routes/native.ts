@@ -162,6 +162,8 @@ const taskUpdate = taskCreate.omit({idempotencyKey:true}).partial().extend({
   startDate: dateOrNull.optional(),
   archived: z.boolean().optional(),
   revision: revision.optional(),
+  // Undo: put the task back among today's picks, in the same write as its other fields.
+  todayPick: z.strictObject({ date: planDate, rank: z.number().int().min(1).max(5) }).optional(),
   // null removes the recurrence; { rule } sets or changes it.
   recurrence: z
     .union([
@@ -681,6 +683,11 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
     recurrenceJson = JSON.stringify(built)
   }
   const completing = status === 'done' && current.status !== 'done'
+  const restorePick = input.todayPick && input.todayPick.date === (await planningToday(db)).today ? input.todayPick : null
+  // A plan holds five open picks. A finished pick that comes back only keeps its place while there is room.
+  const room = (date: string) => "(SELECT COUNT(*) FROM tasks o WHERE o.today_pick_date=" + date + " AND o.status NOT IN ('done','canceled') AND o.id<>tasks.id)<5"
+  const restoring = "?29 IS NOT NULL AND ?5 NOT IN ('done','canceled') AND " + room('?29') + ' AND NOT EXISTS(SELECT 1 FROM day_plans WHERE local_date=?29 AND shutdown_at IS NOT NULL)'
+  const leaving = "?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) OR (status IN ('done','canceled') AND ?5 NOT IN ('done','canceled') AND NOT " + room('tasks.today_pick_date') + ')'
   const moveGuard=input.projectId&&input.projectId!==current.project_id?[projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[input.projectId])]:[]
   let result:D1Result<TaskRow>[]
   try{result=await db.batch<TaskRow>([
@@ -697,8 +704,8 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
         ' completed_at = ?22, revision = revision + 1, updated_at = ?21,' +
         ' recurrence = CASE WHEN ?25 = 1 THEN ?26 ELSE recurrence END,' +
         ' someday=COALESCE(?27,someday),evening=COALESCE(?28,evening),' +
-        ' today_pick_date=CASE WHEN ?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_date END,' +
-        ' today_pick_rank=CASE WHEN ?27=1 OR ?28=1 OR (?16=1 AND ?17 IS NOT today_pick_date) THEN NULL ELSE today_pick_rank END' +
+        ' today_pick_date=CASE WHEN ' + restoring + ' THEN ?29 WHEN ' + leaving + ' THEN NULL ELSE today_pick_date END,' +
+        ' today_pick_rank=CASE WHEN ' + restoring + ' THEN ?30 WHEN ' + leaving + ' THEN NULL ELSE today_pick_rank END' +
         ' WHERE id = ?23 AND revision = ?24 RETURNING *',
     ).bind(
       input.title ?? null, input.projectId ?? null,
@@ -714,6 +721,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
       input.archived === undefined ? -1 : Number(input.archived), now,
       completedAt, id, input.revision ?? current.revision,
       input.recurrence !== undefined ? 1 : 0, recurrenceJson,input.someday===undefined?null:Number(input.someday),input.evening===undefined?null:Number(input.evening),
+      restorePick?.date ?? null, restorePick?.rank ?? null,
     ),
     // Same batch as the completion: the next occurrence is created only if this update applied.
     ...(completing ? recurrenceStatements(db, id, recurrenceJson, now, newId('t')) : []),

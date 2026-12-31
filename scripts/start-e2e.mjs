@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 
 // QAMRA_E2E_PORT moves the run off a busy 8787 and gives it its own database, so two runs can share a machine.
+// Both serve dist/client. Build once first and set QAMRA_E2E_SKIP_BUILD=1, or one build empties the other's files.
 const port = Number(process.env.QAMRA_E2E_PORT || 8787)
 const root = resolve('.wrangler/e2e', process.env.QAMRA_E2E_PORT ?? '')
 const state = resolve(root, 'state')

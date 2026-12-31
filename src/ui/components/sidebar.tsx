@@ -334,7 +334,7 @@ function SpaceSwitch({ space, needsMe, onNavigate }: { space: Space | null; need
         className={'relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-control text-xs no-underline transition-colors duration-150 ' + (active ? 'bg-ground font-semibold text-ink shadow-xs' : 'text-ink-soft hover:text-ink')}>
         <Icon aria-hidden="true" className={'size-4 ' + (active ? 'text-accent' : '')} strokeWidth={active ? 2.1 : 1.75} />
         {label}
-        {count ? <span aria-hidden="true" className="absolute top-0.5 end-1.5 rounded-full bg-warn px-1 text-[10px] leading-4 font-bold tabular-nums text-ground">{count > 99 ? '99+' : count}</span> : null}
+        {count ? <span aria-hidden="true" className="absolute top-0.5 end-1.5 rounded-full bg-warn px-1 text-xs leading-4 font-bold tabular-nums text-ground">{count > 99 ? '99+' : count}</span> : null}
       </Link></li>
     })}
   </ul>

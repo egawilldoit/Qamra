@@ -5,6 +5,9 @@ import { addDays, localDate } from '../../domain/time'
 import { Button } from '../components/button'
 import { PageHeader } from '../components/section'
 import { SkeletonRows } from '../components/states'
+import { Heading } from '@astryxdesign/core/Heading'
+import { Stack } from '@astryxdesign/core/Stack'
+import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import {
   InlineQuickAdd,
@@ -114,9 +117,9 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
         </div>
       ) : (
         <div className="space-y-3">
-          {BY_PROJECT.includes(view) ? <ProjectTaskGroups tasks={tasks} today={today} label={meta.title + ' tasks'} initial={tasks.length} />
+          {BY_PROJECT.includes(view) ? <ProjectTaskGroups tasks={tasks} today={today} label={meta.title + ' tasks'} initial={Infinity} />
             : Array.from(days.entries()).map(([day, rows]) => <section key={day} className="space-y-1">
-              {view === 'inbox' ? null : <h2 className="flex items-baseline gap-2 px-2 pt-2 text-sm font-semibold text-ink">{dayName(day)}<span className="font-normal text-ink-soft tabular-nums">{rows.length}</span></h2>}
+              {view === 'inbox' ? null : <Stack direction="horizontal" align="center" gap={2} paddingInline={2} paddingBlockStart={2}><Heading level={2} className="text-sm font-semibold text-ink">{dayName(day)}</Heading><Text size="sm" color="secondary" hasTabularNumbers>{rows.length}</Text></Stack>}
               <ul aria-label={meta.title + ' tasks' + (day ? ' ' + day : '')}>
                 {rows.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={view !== 'inbox'} />)}
               </ul>

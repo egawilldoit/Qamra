@@ -57,7 +57,7 @@ function CheckCircle({ task }: { task: NativeTask }) {
   return <button type="button" onClick={toggle} disabled={pending} aria-pressed={done}
     aria-label={done ? 'Mark ' + task.title + ' not done' : 'Complete ' + task.title}
     className="group/check flex size-8 shrink-0 items-center justify-center rounded-full pointer-coarse:size-11">
-    <Stack as="span" align="center" justify="center" className={'size-4.5 rounded-full border-[1.5px] transition-colors duration-150 ' + tone}>
+    <Stack as="span" align="center" justify="center" className={'size-4.5 rounded-full border-2 transition-colors duration-150 ' + tone}>
       {task.status === 'blocked' ? <Minus aria-hidden="true" className="size-3" strokeWidth={2.5} />
         : task.status === 'in_progress' ? <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
         : <Check aria-hidden="true" className="size-3" strokeWidth={2.75} />}

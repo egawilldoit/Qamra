@@ -55,3 +55,9 @@ test('the plan load is honest about missing estimates', () => {
   assert.equal(planLoad([make('a')])!.text, 'No estimates yet')
   assert.equal(planLoad([make('a', { estimateMinutes: 60 }), make('b', { estimateMinutes: 30 }), make('c')])!.text, 'About 1 h 30 min, 1 without an estimate')
 })
+
+test('a zero estimate is an estimate',()=>{
+  assert.equal(planLoad([{estimateMinutes:60},{estimateMinutes:0}])?.text,'About 1 h')
+  assert.equal(planLoad([{estimateMinutes:0}])?.text,'About 0 min')
+  assert.equal(planLoad([{estimateMinutes:null}])?.text,'No estimates yet')
+})

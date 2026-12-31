@@ -1,5 +1,6 @@
 import { Children, forwardRef, isValidElement } from 'react'
 import { Button as AstryxButton } from '@astryxdesign/core/Button'
+import { Stack } from '@astryxdesign/core/Stack'
 import { IconButton as AstryxIconButton } from '@astryxdesign/core/IconButton'
 import type {
   ButtonHTMLAttributes,
@@ -44,7 +45,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return <AstryxButton {...props} ref={ref} type={type} label={label}
     variant={variants[variant]} size={size === 'sm' ? 'md' : 'lg'}
     isDisabled={disabled} isLoading={pending} className={cx(size === 'sm' ? 'min-h-8' : 'min-h-9', 'pointer-coarse:min-h-11', className)}>
-    <span className="flex min-w-0 items-center gap-1.5">{children}</span>
+    <Stack as="span" direction="horizontal" align="center" gap={1.5} className="min-w-0">{children}</Stack>
   </AstryxButton>
 })
 

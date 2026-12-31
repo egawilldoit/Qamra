@@ -383,7 +383,12 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
         <Field label="Title" htmlFor={ids.title}>
           <TextArea id={ids.title} rows={2} value={title} maxLength={256} className="font-medium"
             onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }} />
+            onKeyDown={(e) => {
+              // Enter also confirms a word while composing (IME). Safari reports that late, as key code 229.
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }} />
         </Field>
 
         <Field label="Notes" htmlFor={ids.desc}>
