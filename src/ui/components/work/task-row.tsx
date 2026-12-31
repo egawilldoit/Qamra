@@ -50,7 +50,7 @@ export function TaskMenu({ task, today }: { task: NativeTask; today: string }) {
 function CheckCircle({ task }: { task: NativeTask }) {
   const { toggle, pending } = useToggleDone(task)
   const done = task.status === 'done'
-  const tone = done ? 'border-ok bg-ok text-accent-ink'
+  const tone = done ? 'border-accent-fill bg-accent-fill text-accent-ink'
     : task.status === 'blocked' ? 'border-danger text-danger'
     : task.status === 'in_progress' ? 'border-accent text-accent'
     : 'border-line-strong text-transparent group-hover/check:border-accent group-hover/check:text-accent'
@@ -59,7 +59,7 @@ function CheckCircle({ task }: { task: NativeTask }) {
     className="group/check flex size-8 shrink-0 items-center justify-center rounded-full pointer-coarse:size-11">
     <Stack as="span" align="center" justify="center" className={'size-4.5 rounded-full border-2 transition-colors duration-150 ' + tone}>
       {task.status === 'blocked' ? <Minus aria-hidden="true" className="size-3" strokeWidth={2.5} />
-        : task.status === 'in_progress' ? <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
+        : task.status === 'in_progress' ? <span aria-hidden="true" className="size-2 rounded-full bg-accent-fill" />
         : <Check aria-hidden="true" className="size-3" strokeWidth={2.75} />}
     </Stack>
   </button>

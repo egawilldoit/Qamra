@@ -145,11 +145,11 @@ function BarChart({
         ) : null}
         {data.map((d) => (
           <div key={d.key} className="relative flex h-full min-w-0 flex-1 items-end" title={d.key + ': ' + format(d.value)}>
-            <div className="w-full rounded-t-[3px] bg-accent" style={{ height: Math.max(d.value > 0 ? 2 : 0, (d.value / max) * 100) + '%' }} />
+            <div className="w-full rounded-t-[3px] bg-accent-fill" style={{ height: Math.max(d.value > 0 ? 2 : 0, (d.value / max) * 100) + '%' }} />
           </div>
         ))}
       </div>
-      <div aria-hidden="true" className="mt-1 flex gap-px text-[10px] text-ink-soft tabular-nums">
+      <div aria-hidden="true" className="mt-1 flex gap-px text-xs text-ink-soft tabular-nums">
         {data.map((d, i) => (
           <span key={d.key} className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center">
             {i % step === 0 ? d.label : ''}
@@ -210,7 +210,7 @@ function Bars({
               </span>
             </div>
             <div className="relative mt-1 h-2 rounded-full bg-ground">
-              <div className={'h-2 rounded-full ' + (over ? 'bg-warn' : 'bg-accent')} style={{ width: (r.value / max) * 100 + '%' }} />
+              <div className={'h-2 rounded-full ' + (over ? 'bg-warn' : 'bg-accent-fill')} style={{ width: (r.value / max) * 100 + '%' }} />
               {r.limit != null ? (
                 <span aria-hidden="true" className="absolute -top-0.5 h-3 border-l-2 border-ink" style={{ left: 'calc(' + (r.limit / max) * 100 + '% - 1px)' }} />
               ) : null}
@@ -247,7 +247,7 @@ function Rhythm({ matrix, zone }: { matrix: number[][]; zone: string }) {
   return (
     <figure className="m-0">
       <div className="overflow-x-auto">
-        <table className="w-full border-separate border-spacing-px text-[10px] tabular-nums">
+        <table className="w-full border-separate border-spacing-px text-xs tabular-nums">
           <caption className="sr-only">Tracked time by weekday and hour, {zone}</caption>
           <thead>
             <tr>

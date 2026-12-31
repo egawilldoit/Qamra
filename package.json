@@ -18,6 +18,7 @@
   "dependencies": {
     "@astryxdesign/core": "0.7.36",
     "@astryxdesign/theme-neutral": "0.7.36",
+    "@fontsource-variable/inter": "^6.0.1",
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-query": "5.108.9",
     "@tanstack/react-router": "1.172.1",

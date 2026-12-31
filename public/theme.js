@@ -20,7 +20,7 @@
     var theme = resolved(stored())
     document.documentElement.setAttribute('data-theme', theme)
     var meta = document.querySelector('meta[name="theme-color"]')
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0c2023' : '#12383b')
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0e0f11' : '#fbfbfc')
   }
 
   apply()

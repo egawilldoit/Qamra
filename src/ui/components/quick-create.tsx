@@ -41,7 +41,7 @@ function PickerChip({
       aria-label={ariaLabel}
       aria-expanded={open}
       className={
-        'inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-chip border px-3 text-[13px] font-medium transition-colors ' +
+        'inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-chip border px-3 text-sm font-medium transition-colors ' +
         (open
           ? 'border-accent bg-accent-soft text-ink'
           : active
@@ -289,7 +289,7 @@ function NewTaskForm({
                   setPanel(null)
                 }}
                 className={
-                  'inline-flex min-h-9 items-center rounded-chip border px-3 text-[13px] font-medium ' +
+                  'inline-flex min-h-9 items-center rounded-chip border px-3 text-sm font-medium ' +
                   (plannedDate === value ? 'border-accent bg-accent-soft text-ink' : 'border-line text-ink-soft hover:text-ink')
                 }
               >
@@ -370,7 +370,7 @@ function NewExpenseForm({ onDone }: { onDone: () => void }) {
         <p>Start a Money period first to record spending or income.</p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="quiet" onClick={onDone}>Close</Button>
-          <Link to="/money" onClick={onDone} className="inline-flex min-h-10 items-center rounded-control bg-accent px-3.5 text-sm font-medium text-accent-ink no-underline">
+          <Link to="/money" onClick={onDone} className="inline-flex min-h-10 items-center rounded-control bg-accent-fill px-3.5 text-sm font-medium text-accent-ink no-underline">
             Open Money
           </Link>
         </div>
@@ -543,7 +543,7 @@ function NewAgentThreadForm({ onDone }: { onDone: () => void }) {
         <p>No T3 Code project is connected yet. Connect T3 Code in Connections to launch agent threads, or open a Hermes bot from the Agents sidebar to chat directly.</p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="quiet" onClick={onDone}>Close</Button>
-          <Link to="/settings/connections" onClick={onDone} className="inline-flex min-h-10 items-center rounded-control bg-accent px-3.5 text-sm font-medium text-accent-ink no-underline">
+          <Link to="/settings/connections" onClick={onDone} className="inline-flex min-h-10 items-center rounded-control bg-accent-fill px-3.5 text-sm font-medium text-accent-ink no-underline">
             Connections
           </Link>
         </div>

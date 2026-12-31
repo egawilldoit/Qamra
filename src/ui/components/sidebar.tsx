@@ -158,14 +158,14 @@ function SpaceRail({
               {active ? (
                 <span
                   aria-hidden="true"
-                  className="absolute -left-2 top-2 bottom-2 w-[3px] rounded-r-full bg-accent"
+                  className="absolute -left-2 top-2 bottom-2 w-[3px] rounded-r-full bg-accent-fill"
                 />
               ) : null}
               <Icon aria-hidden="true" className="size-[19px]" strokeWidth={active ? 2.1 : 1.75} />
               {badge && badge > 0 ? (
                 <span
                   aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 flex min-w-[17px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-[17px] tabular-nums text-ground dark:text-rail"
+                  className="absolute -top-0.5 -right-0.5 flex min-w-[17px] items-center justify-center rounded-full bg-warn px-1 text-xs font-bold leading-[17px] tabular-nums text-ground dark:text-rail"
                 >
                   {badge > 99 ? '99+' : badge}
                 </span>
@@ -462,7 +462,7 @@ function AgentBotTile({ bot, onNavigate }: { bot: ItemDto; onNavigate?: () => vo
       }
     >
       <Face name={bot.title} mood={mood} size={28} busy={busy} />
-      <span className="w-full truncate text-[11px] font-medium leading-tight">{botName(bot.title)}</span>
+      <span className="w-full truncate text-xs font-medium leading-tight">{botName(bot.title)}</span>
       {fresh ? <NewDot className="absolute top-1.5 right-1.5" /> : null}
     </Link>
   )
@@ -574,7 +574,7 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
                   onNavigate={onNavigate}
                   end={
                     item.runningSince ? (
-                      <span className="shrink-0 text-[11px] tabular-nums text-ink-soft">
+                      <span className="shrink-0 text-xs tabular-nums text-ink-soft">
                         {formatElapsed(Math.max(0, now - item.runningSince))}
                       </span>
                     ) : null

@@ -2,7 +2,7 @@
 @layer theme, reset, base, astryx-base, astryx-theme, components, utilities;
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
-@import "@astryxdesign/theme-neutral/fonts.css";
+@import "@fontsource-variable/inter/opsz.css";
 @import "./theme/generated/qamra.css";
 @import "tailwindcss";
 
@@ -12,8 +12,8 @@
   --content-list-width: 55rem;
   --confirmation-list-height: 32dvh;
   --plan-dialog-width: 40rem;
-  --day-rail-width: 16rem;
-  --window: oklch(0.215 0.026 200);
+  --day-rail-width: 17rem;
+  --window: oklch(0.2 0.005 264);
   --content-wide-width: 100%;
   --health-panel-width: 20.5rem;
   --health-panel-height: 32.5rem;
@@ -23,62 +23,67 @@
   --phone-fab-size: 3.25rem;
   --phone-content-clearance: 2rem;
   --phone-running-height: 0rem;
+  /* The real San Francisco on Apple devices, and Inter, its closest open relative, everywhere else. */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
-  --ground: oklch(0.985 0.004 200);
-  --sidebar: oklch(0.956 0.007 200);
+  --ground: oklch(0.988 0.001 264);
+  --sidebar: oklch(0.964 0.002 264);
   --surface: oklch(1 0 0);
-  --bubble: oklch(0.945 0.007 200);
-  --rail: oklch(0.205 0.032 198);
-  --rail-ink: oklch(0.93 0.015 190);
-  --ink: oklch(0.21 0.018 200);
-  --ink-soft: oklch(0.44 0.015 200);
-  --line: oklch(0.88 0.01 200);
-  --line-strong: oklch(0.75 0.013 200);
-  --accent: oklch(0.42 0.088 184);
-  --accent-ink: oklch(0.988 0.004 190);
-  --accent-soft: oklch(0.92 0.038 184);
-  --danger: oklch(0.48 0.17 25);
-  --danger-soft: oklch(0.945 0.035 25);
-  --warn: oklch(0.48 0.115 70);
-  --warn-soft: oklch(0.95 0.04 82);
-  --ok: oklch(0.46 0.105 155);
-  --ok-soft: oklch(0.94 0.035 155);
-  --new: oklch(0.55 0.11 185);
-  --selection: oklch(0.86 0.055 185);
-  --selection-ink: oklch(0.2 0.02 200);
+  --bubble: oklch(0.943 0.003 264);
+  --rail: oklch(0.18 0.004 264);
+  --rail-ink: oklch(0.95 0.003 264);
+  --ink: oklch(0.22 0.004 264);
+  --ink-soft: oklch(0.46 0.007 264);
+  --line: oklch(0.9 0.003 264);
+  --line-strong: oklch(0.76 0.005 264);
+  --accent: oklch(0.52 0.19 258);
+  /* Behind white text. The accent itself is for text, icons and lines, so in the dark it is lighter. */
+  --accent-fill: oklch(0.55 0.2 258);
+  --accent-ink: oklch(1 0 0);
+  --accent-soft: oklch(0.935 0.032 256);
+  --danger: oklch(0.52 0.2 25);
+  --danger-soft: oklch(0.95 0.03 25);
+  --warn: oklch(0.5 0.115 65);
+  --warn-soft: oklch(0.955 0.04 82);
+  --ok: oklch(0.48 0.13 150);
+  --ok-soft: oklch(0.945 0.04 150);
+  --new: oklch(0.55 0.2 258);
+  --selection: oklch(0.86 0.07 256);
+  --selection-ink: oklch(0.22 0.004 264);
 }
 
-html[data-theme="dark"] { --window: oklch(0.145 0.018 202); }
+html[data-theme="dark"] { --window: oklch(0.212 0.005 264); }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --ground: oklch(0.185 0.012 205);
-  --sidebar: oklch(0.162 0.012 205);
-  --surface: oklch(0.222 0.013 205);
-  --bubble: oklch(0.258 0.013 205);
-  --rail: oklch(0.135 0.014 205);
-  --rail-ink: oklch(0.93 0.012 195);
-  --ink: oklch(0.94 0.008 200);
-  --ink-soft: oklch(0.71 0.013 200);
-  --line: oklch(0.295 0.013 205);
-  --line-strong: oklch(0.41 0.015 205);
-  --accent: oklch(0.73 0.108 183);
-  --accent-ink: oklch(0.155 0.018 195);
-  --accent-soft: oklch(0.275 0.042 188);
-  --danger: oklch(0.73 0.155 25);
-  --danger-soft: oklch(0.285 0.058 25);
-  --warn: oklch(0.81 0.125 80);
-  --warn-soft: oklch(0.29 0.048 80);
-  --ok: oklch(0.75 0.12 155);
-  --ok-soft: oklch(0.275 0.045 155);
-  --new: oklch(0.8 0.13 185);
-  --selection: oklch(0.34 0.06 188);
-  --selection-ink: oklch(0.95 0.01 200);
+  --ground: oklch(0.17 0.004 264);
+  --sidebar: oklch(0.145 0.004 264);
+  --surface: oklch(0.212 0.005 264);
+  --bubble: oklch(0.258 0.006 264);
+  --rail: oklch(0.12 0.004 264);
+  --rail-ink: oklch(0.95 0.003 264);
+  --ink: oklch(0.965 0.002 264);
+  --ink-soft: oklch(0.735 0.007 264);
+  --line: oklch(0.295 0.006 264);
+  --line-strong: oklch(0.43 0.008 264);
+  --accent: oklch(0.75 0.13 254);
+  --accent-fill: oklch(0.565 0.2 258);
+  --accent-ink: oklch(1 0 0);
+  --accent-soft: oklch(0.3 0.065 258);
+  --danger: oklch(0.73 0.17 25);
+  --danger-soft: oklch(0.285 0.06 25);
+  --warn: oklch(0.82 0.135 78);
+  --warn-soft: oklch(0.29 0.05 78);
+  --ok: oklch(0.78 0.15 152);
+  --ok-soft: oklch(0.275 0.05 152);
+  --new: oklch(0.75 0.13 254);
+  --selection: oklch(0.4 0.11 258);
+  --selection-ink: oklch(0.965 0.002 264);
 }
 
 /* The icon rail is dark in both themes. */
 [data-rail] {
-  --new: oklch(0.8 0.13 185);
+  --new: oklch(0.75 0.13 254);
 }
 
 @theme inline {
@@ -95,6 +100,7 @@ html[data-theme="dark"] { --window: oklch(0.145 0.018 202); }
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);
+  --color-accent-fill: var(--accent-fill);
   --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
   --color-danger: var(--danger);
@@ -104,20 +110,20 @@ html[data-theme="dark"] { --window: oklch(0.145 0.018 202); }
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: var(--font-ui);
 
-  --text-xs: 12px;
+  --text-xs: 13px;
   --text-xs--line-height: 1.35;
-  --text-sm: 13px;
+  --text-sm: 14px;
   --text-sm--line-height: 1.4;
-  --text-base: 15px;
+  --text-base: 16px;
   --text-base--line-height: 1.5;
-  --text-lg: 18px;
+  --text-lg: 19px;
   --text-lg--line-height: 1.35;
-  --text-xl: 22px;
+  --text-xl: 24px;
   --text-xl--line-height: 1.25;
   /* Only the running clock is this large. */
-  --text-clock: 40px;
+  --text-clock: 48px;
   --text-clock--line-height: 1.05;
 
   --radius-control: 8px;
@@ -125,8 +131,8 @@ html[data-theme="dark"] { --window: oklch(0.145 0.018 202); }
   --radius-chip: 6px;
   --radius-window: 16px;
 
-  --shadow-overlay: 0 20px 48px -16px oklch(0.1 0.02 205 / 0.5), 0 4px 14px -2px oklch(0.1 0.02 205 / 0.24);
-  --shadow-float: 0 8px 24px -6px oklch(0.1 0.02 205 / 0.36), 0 2px 6px oklch(0.1 0.02 205 / 0.16);
+  --shadow-overlay: 0 20px 48px -16px oklch(0.1 0.004 264 / 0.5), 0 4px 14px -2px oklch(0.1 0.004 264 / 0.24);
+  --shadow-float: 0 8px 24px -6px oklch(0.1 0.004 264 / 0.36), 0 2px 6px oklch(0.1 0.004 264 / 0.16);
 }
 
 @layer base {
@@ -151,8 +157,8 @@ html[data-theme="dark"] { --window: oklch(0.145 0.018 202); }
     margin: 0;
     background-color: var(--ground);
     color: var(--ink);
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    font-size: 15px;
+    font-family: var(--font-ui);
+    font-size: 16px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -249,11 +255,10 @@ body[data-scroll-locked] {
   }
 }
 
-/* The Now panel: a dark window in both themes, with a faint horizon of light. */
+/* The Now panel: one solid graphite surface, dark in both themes. */
 .qamra-window {
   border: 1px solid oklch(1 0 0 / 0.08);
   background-color: var(--window);
-  background-image: radial-gradient(120% 90% at 100% 0%, oklch(0.42 0.07 190 / 0.38), transparent 62%);
 }
 
 /* The day and its surroundings: side by side when there is room, else the work comes first. */
@@ -394,7 +399,7 @@ aside .chat-page {
 .chat-float {
   border: 1px solid var(--line);
   background-color: var(--bubble);
-  box-shadow: 0 4px 16px -4px oklch(0.14 0.03 200 / 0.3);
+  box-shadow: 0 4px 16px -4px oklch(0.1 0.004 264 / 0.3);
 }
 
 button.chat-float:hover {
