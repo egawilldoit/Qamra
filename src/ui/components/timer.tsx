@@ -210,11 +210,11 @@ export function TimerPickerDialog({open,onOpenChange}:{open:boolean;onOpenChange
   const timer=useNativeTimer().data
   const [q,setQ]=useState(''),[term,setTerm]=useState('')
   const announce=useAnnounce()
-  useEffect(()=>{const timeout=setTimeout(()=>setTerm(q.trim()),200);return()=>clearTimeout(timeout)},[q])
-  useEffect(()=>{if(!open){setQ('');setTerm('')}},[open])
-  const tasks=useQuery({queryKey:['native','timer','picker',term],enabled:open,
-    queryFn:({signal})=>api<{data:TimerPick[]}>('/api/native/tasks?view=all_open&limit=12'+(term?'&q='+encodeURIComponent(term):''),{signal})})
   const keys=useIdempotencyKey()
+  useEffect(()=>{const timeout=setTimeout(()=>setTerm(q.trim().slice(0,120)),200);return()=>clearTimeout(timeout)},[q])
+  useEffect(()=>{if(!open){setQ('');setTerm('');keys.reset();start.reset()}},[open])
+  const tasks=useQuery({queryKey:['native','timer','picker',term],enabled:open,
+    queryFn:({signal})=>api<{data:TimerPick[]}>('/api/native/tasks?view=all_open&timerEligible=1&limit=12'+(term?'&q='+encodeURIComponent(term):''),{signal})})
   const start=useTimerMutation((body:{taskId:string;switchIfRunning:boolean;idempotencyKey:string})=>api('/api/native/timer/start',{method:'POST',body}))
   const rows=term?tasks.data?.data??[]:[
     ...(timer?.recentTasks??[]).filter(t=>!['done','canceled','blocked'].includes(t.taskStatus)).map(t=>({id:t.taskId,title:t.taskTitle,status:t.taskStatus,projectName:t.projectName})),

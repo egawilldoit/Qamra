@@ -139,6 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [quickSpace,setQuickSpace]=useState<Space|undefined>(undefined)
   const [timerPickerOpen,setTimerPickerOpen]=useState(false)
   const [timerStopOpen,setTimerStopOpen]=useState(false)
+  useEffect(()=>{setTimerStopOpen(false)},[nativeTimer?.id])
   const [helpOpen,setHelpOpen]=useState(false)
   const chord=useRef(0)
 

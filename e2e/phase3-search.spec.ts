@@ -20,6 +20,10 @@ test('server-backed global search, actions and recent results',async({page,reque
   await open()
   await expect(palette.getByRole('option',{name:/^New task/})).toBeVisible()
   await shot('empty')
+  await input.fill('x'.repeat(120))
+  await expect(palette.getByRole('option',{name:/Prepare morning plan/})).toHaveCount(0)
+  const longSearch=await request.get('/api/search?q='+('x'.repeat(120)))
+  expect(longSearch.ok()).toBeTruthy()
   await find('Prepare morning plan',/Prepare morning plan/)
   await shot('task')
   await audit()
@@ -51,6 +55,8 @@ test('server-backed global search, actions and recent results',async({page,reque
   await expect(page.getByRole('main').getByRole('heading',{name:'Gym demo',exact:true})).toBeVisible()
 
   await open()
+  await input.fill('>archive a')
+  await expect(palette.getByRole('group',{name:'Pages'})).toHaveCount(0)
   await find('>archive current project',/^Archive current project/)
   await find('>',/^New task/)
   await shot('actions')
@@ -60,9 +66,12 @@ test('server-backed global search, actions and recent results',async({page,reque
 
   await open()
   await (await find('>start timer',/Start timer/)).click()
-  const timerPicker=page.getByRole('dialog',{name:'Start timer'})
+  const timerPicker=page.getByRole('dialog',{name:/^(Start|Switch) timer$/})
   await expect(timerPicker).toBeVisible()
   const taskSearch=timerPicker.getByRole('searchbox',{name:'Find a task'})
+  const longQuery=page.waitForResponse(r=>r.url().includes('/api/native/tasks?')&&new URL(r.url()).searchParams.get('q')?.length===120)
+  await taskSearch.fill('x'.repeat(180))
+  expect((await longQuery).ok()).toBeTruthy()
   await taskSearch.fill('Prepare morning plan')
   await timerPicker.getByRole('button',{name:/Prepare morning plan/}).first().click()
   await expect(timerPicker).toHaveCount(0)
@@ -71,6 +80,37 @@ test('server-backed global search, actions and recent results',async({page,reque
   const stop=page.getByRole('dialog',{name:'Stop timer'})
   await stop.getByRole('button',{name:'Stop & save'}).click()
   await expect(stop).toHaveCount(0)
+
+  if(testInfo.project.name==='desktop-light'){
+    // Commit a start on synthetic D1 but lose its HTTP response. Closing a
+    // failed operation then starting again must allocate a fresh retry key.
+    let lostSession=''
+    await page.route('**/api/native/timer/start',async route=>{
+      const committed=await route.fetch()
+      expect(committed.ok()).toBeTruthy()
+      lostSession=(await committed.json()).session.id
+      await route.abort()
+    },{times:1})
+    await open()
+    await (await find('>start timer',/Start timer/)).click()
+    await timerPicker.getByRole('searchbox',{name:'Find a task'}).fill('Prepare morning plan')
+    await timerPicker.getByRole('button',{name:/Prepare morning plan/}).first().click()
+    await expect(timerPicker.getByText('The timer could not be started. Try again.',{exact:true})).toBeVisible()
+    expect(lostSession).not.toBe('')
+    await timerPicker.getByRole('button',{name:'Cancel',exact:true}).click()
+    await page.getByRole('banner').getByRole('button',{name:'Stop timer for Prepare morning plan'}).click()
+    await stop.getByRole('button',{name:'Stop & save'}).click()
+    await expect(stop).toHaveCount(0)
+    await open();await (await find('>start timer',/Start timer/)).click()
+    await timerPicker.getByRole('searchbox',{name:'Find a task'}).fill('Prepare morning plan')
+    await timerPicker.getByRole('button',{name:/Prepare morning plan/}).first().click()
+    await expect(timerPicker).toHaveCount(0)
+    const running=(await (await request.get('/api/native/timer')).json()).running
+    expect(running?.id).toBeTruthy();expect(running.id).not.toBe(lostSession)
+    await open();await (await find('>stop timer',/Stop timer/)).click()
+    await stop.getByRole('button',{name:'Stop & save'}).click()
+    await expect(stop).toHaveCount(0)
+  }
 
   // Disposable synthetic project; confirmation is required before its archive.
   const name='Phase3 disposable '+testInfo.project.name

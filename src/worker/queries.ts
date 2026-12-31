@@ -153,7 +153,7 @@ const EFFECTIVE_RANK = `COALESCE(i.attention_rank, CASE WHEN ${OVERDUE} THEN 4 E
 const EFFECTIVE_SINCE = `COALESCE(i.attention_since, CASE WHEN ${OVERDUE} THEN (unixepoch(i.due_date) + 86400) * 1000 END, 0)`
 
 /** A blank digest marks a row whose source has denied access to it. */
-const VISIBLE = "c.auth_state = 'connected' AND i.digest <> '' AND (i.connection_id <> 'ega' OR (SELECT ega_sync_enabled FROM settings WHERE id = 1) = 1)"
+export const VISIBLE = "c.auth_state = 'connected' AND i.digest <> '' AND (i.connection_id <> 'ega' OR (SELECT ega_sync_enabled FROM settings WHERE id = 1) = 1)"
 /** ?1 is always the planning day. Disconnected sources never pass the join. */
 const FROM_ITEMS = `FROM items i JOIN connections c ON c.id = i.connection_id AND ${VISIBLE}`
 const SELECT_ITEMS = `SELECT i.*, p.name AS project_name, parent.id AS parent_id,

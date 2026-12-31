@@ -1,11 +1,13 @@
 import {Hono} from 'hono'
 import {type AppEnv} from './input'
 import {invalid} from '../errors'
+import {VISIBLE} from '../queries'
 import {aliasFor} from '../../domain/project'
 import {GROUP_LIMIT,SEARCH_PAGES,type SearchResults,type SearchHit,type SearchGroup} from '../../shared/search'
 
 export const searchRoutes=new Hono<AppEnv>()
-const escapeLike=(value:string)=>'%'+value.replace(/[\\%_]/g,m=>'\\'+m)+'%'
+// Literal case-insensitive matching avoids D1's short LIKE pattern limit.
+const contains=(field:string)=>`instr(lower(${field}),lower(?))>0`
 const statusLabel=(status:string)=>status.replaceAll('_',' ')
 
 searchRoutes.get('/search',async c=>{
@@ -23,22 +25,22 @@ searchRoutes.get('/search',async c=>{
       recent.set(group as SearchGroup,[...ids,id])
     }
   }else if(query.length<2)return c.json({groups})
-  const db=c.env.DB,like=escapeLike(query),limit=GROUP_LIMIT
+  const db=c.env.DB,limit=GROUP_LIMIT
   const filter=(group:SearchGroup,idField:string,sql:string,values:string[])=>{
     if(rawRecent===undefined)return {sql,values}
     const ids=recent.get(group)??[]
     return ids.length?{sql:idField+' IN ('+ids.map(()=>'?').join(',')+')',values:ids}:{sql:'0=1',values:[]}
   }
-  const taskFilter=filter('tasks','t.id'," (t.title LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR replace(t.status,'_',' ') LIKE ? ESCAPE '\\') ",[like,like,like])
-  const projectFilter=filter('projects','id',"name LIKE ? ESCAPE '\\'",[like])
-  const expenseFilter=filter('expenses','id',"(COALESCE(item_label,'') LIKE ? ESCAPE '\\' OR COALESCE(merchant,'') LIKE ? ESCAPE '\\' OR replace(COALESCE(category,''),'_',' ') LIKE ? ESCAPE '\\')",[like,like,like])
+  const taskFilter=filter('tasks','t.id',[contains('t.title'),contains('p.name'),contains("replace(t.status,'_',' ')")].join(' OR '),[query,query,query])
+  const projectFilter=filter('projects','id',contains('name'),[query])
+  const expenseFilter=filter('expenses','id',[contains("COALESCE(item_label,'')"),contains("COALESCE(merchant,'')"),contains("replace(COALESCE(category,''),'_',' ')")].join(' OR '),[query,query,query])
 
   // Source aliases never reveal hidden titles. The stored title policy clears
   // private titles; explicitly filter the display projection too.
   const visibleTitle="CASE WHEN (SELECT title_policy FROM settings WHERE id=1)='titles' THEN i.title ELSE NULL END"
   const alias="i.kind || ' ' || upper(substr(replace(replace(i.id, '-', ''), '_', ''), -4))"
   const itemTitle='COALESCE('+visibleTitle+', '+alias+')'
-  const activeItem='i.retired_at IS NULL AND (i.project_id IS NULL OR p.archived=0)'
+  const activeItem='i.retired_at IS NULL AND (i.project_id IS NULL OR p.archived=0) AND '+VISIBLE
   const stmts=[
     db.prepare(`SELECT t.id,t.title,t.status,t.project_id,p.name AS project_name FROM tasks t JOIN projects p ON p.id=t.project_id
       WHERE t.archived_at IS NULL AND p.archived=0 AND (${taskFilter.sql})
@@ -47,8 +49,8 @@ searchRoutes.get('/search',async c=>{
       ORDER BY CASE WHEN name=? COLLATE NOCASE THEN 0 ELSE 1 END,name COLLATE NOCASE,id LIMIT ?`).bind(...projectFilter.values,query,limit),
     db.prepare(`SELECT id,item_label,merchant,category,amount_minor,period_id,booking_date FROM personal_expenses
       WHERE deleted_at IS NULL AND kind='expense' AND (${expenseFilter.sql})
-      ORDER BY CASE WHEN item_label=? COLLATE NOCASE THEN 0 ELSE 1 END,booking_date DESC,id LIMIT ?`).bind(...expenseFilter.values,query,limit),
-    ...['bot','session'].map(kind=>{const itemFilter=filter(kind==='bot'?'bots':'sessions','i.id',itemTitle+" LIKE ? ESCAPE '\\'",[like]);return db.prepare(`SELECT i.id,i.kind,i.state,${visibleTitle} AS title,p.name AS project_name FROM items i LEFT JOIN projects p ON p.id=i.project_id
+      ORDER BY CASE WHEN COALESCE(item_label,merchant,category,'Expense')=? COLLATE NOCASE THEN 0 ELSE 1 END,booking_date DESC,id LIMIT ?`).bind(...expenseFilter.values,query,limit),
+    ...['bot','session'].map(kind=>{const itemFilter=filter(kind==='bot'?'bots':'sessions','i.id',contains(itemTitle),[query]);return db.prepare(`SELECT i.id,i.kind,i.state,${visibleTitle} AS title,p.name AS project_name FROM items i JOIN connections c ON c.id=i.connection_id LEFT JOIN projects p ON p.id=i.project_id
       WHERE ${activeItem} AND ${kind==='bot'?"i.kind='bot'":"i.kind IN ('thread','job','incident','task')"} AND (${itemFilter.sql})
       ORDER BY CASE WHEN ${itemTitle}=? COLLATE NOCASE THEN 0 ELSE 1 END,i.observed_at DESC,i.id LIMIT ?`).bind(...itemFilter.values,query,limit)})
   ]

@@ -303,6 +303,7 @@ test('global search returns expense values and bot/session names only under titl
   db.prepare("INSERT INTO personal_expenses(id,kind,direction,booking_date,amount_minor,currency,category,item_label,merchant,counts_in_daily,idempotency_key,create_fingerprint,created_at,updated_at) VALUES ('search-exp','expense','out','2026-12-31',1100,'MAD','coffee','Search coffee','Cafe search',1,'search-key','fixture',1,1)").run()
   db.prepare("INSERT INTO items(id,connection_id,kind,native_key,title,native_state,state,observed_at,digest) VALUES ('search-bot','hermes','bot','search-bot','Search private bot','online','online',1,'fixture')").run()
   db.prepare("INSERT INTO items(id,connection_id,kind,native_key,title,native_state,state,observed_at,digest) VALUES ('search-thread','t3','thread','search-thread','Search private session','running','running',1,'fixture')").run()
+  db.prepare("UPDATE connections SET auth_state='connected' WHERE id IN ('hermes','t3')").run()
   db.prepare("UPDATE settings SET title_policy='titles' WHERE id=1").run()
   const results=(await call('GET','/api/search?q=search')).body.groups
   assert.equal(results.expenses[0].amountMinor,1100)
@@ -316,4 +317,25 @@ test('global search returns expense values and bot/session names only under titl
   const fresh=(await call('GET','/api/search?recent=bots:search-bot,sessions:search-thread')).body.groups
   assert.equal(fresh.bots.length,1);assert.equal(fresh.sessions.length,1)
   assert.ok(!JSON.stringify(fresh).includes('Search private'))
+  db.prepare("UPDATE connections SET auth_state='disconnected' WHERE id='hermes'").run()
+  const disconnected=(await call('GET','/api/search?recent=bots:search-bot,sessions:search-thread')).body.groups
+  assert.deepEqual(disconnected.bots,[]);assert.equal(disconnected.sessions.length,1)
+})
+
+test('timer picker filters eligibility before a limited query',async()=>{
+  const {call}=setup()
+  const p=(await call('POST','/api/native/projects',{name:'Picker fixture'})).body
+  for(let i=0;i<15;i++)await call('POST','/api/native/tasks',{title:'Picker '+i,status:'blocked',projectId:p.id})
+  const eligible=(await call('POST','/api/native/tasks',{title:'Picker eligible',projectId:p.id})).body
+  const rows=(await call('GET','/api/native/tasks?view=all_open&timerEligible=1&limit=12&q=Picker')).body.data
+  assert.deepEqual(rows.map((r:any)=>r.id),[eligible.id])
+})
+
+test('expense exact displayed-label fallback ranks before newer partial matches',async()=>{
+  const {db,call}=setup()
+  const insert=db.prepare("INSERT INTO personal_expenses(id,kind,direction,booking_date,amount_minor,currency,category,item_label,merchant,counts_in_daily,idempotency_key,create_fingerprint,created_at,updated_at) VALUES (?,'expense','out',?,100,'MAD','coffee',?,?,1,?,?,1,1)")
+  insert.run('exact-coffee','2026-12-01',null,'Exact coffee','exact-coffee','exact')
+  for(let i=0;i<10;i++)insert.run('partial-'+i,'2026-12-30','Exact coffee '+i,null,'partial-'+i,'fixture')
+  const rows=(await call('GET','/api/search?q=Exact%20coffee')).body.groups.expenses
+  assert.equal(rows.length,8);assert.equal(rows[0].id,'exact-coffee')
 })

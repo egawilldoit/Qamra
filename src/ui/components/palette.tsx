@@ -86,7 +86,7 @@ export function Palette({open,onOpenChange,onQuickCreate,onTimerAction,running}:
         const actionHits=actions(running,currentProject).filter(hit=>!q||matched(hit,q))
         if(cmd&&(!/^archive\s+\S/i.test(q)||actionHits.some(hit=>hit.label.toLowerCase()===q.toLowerCase())))return prepare(actionHits)
         const term=cmd?q.replace(/^archive\s+/i,''):q
-        if(term.length<2)return prepare([...actionHits,...SEARCH_PAGES.filter(hit=>matched(hit,term)).slice(0,8)])
+        if(term.length<2)return prepare(cmd?actionHits:[...actionHits,...SEARCH_PAGES.filter(hit=>matched(hit,term)).slice(0,8)])
         const next=new AbortController();controller=next
         try{
           await new Promise(resolve=>setTimeout(resolve,250))

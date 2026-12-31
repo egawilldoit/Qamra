@@ -5,6 +5,7 @@ import { addDays, localDate } from '../../domain/time'
 import { ApiError, conflict, invalid, notFound } from '../errors'
 import { type AppEnv, readBody, readId } from './input'
 import { recurrenceStatements } from '../recurrence'
+import { LIVE_TASKS } from '../task-views'
 
 export const timerRoutes = new Hono<AppEnv>()
 
@@ -248,7 +249,7 @@ timerRoutes.get('/native/timer', async (c) => {
           'SELECT s.task_id, t.title AS task_title, t.status AS task_status, t.project_id, p.name AS project_name,' +
             ' MAX(s.started_at) AS last_started_at, COALESCE(SUM(s.duration_seconds), 0) AS total_seconds' +
             ' FROM task_sessions s JOIN tasks t ON t.id = s.task_id JOIN projects p ON p.id = t.project_id' +
-            " WHERE s.started_at >= ? AND t.status <> 'canceled'" +
+            " WHERE s.started_at >= ? AND "+LIVE_TASKS+" AND t.status IN ('todo','in_progress','review')" +
             ' GROUP BY s.task_id ORDER BY last_started_at DESC LIMIT 8',
         )
         .bind(sevenDaysAgo),
@@ -364,7 +365,8 @@ timerRoutes.post('/native/timer/start', async (c) => {
     if (existing) return c.json({ session: sessionDto(existing), switchedFrom: null }, 200)
   }
 
-  const task = await checkTaskExists(db, input.taskId)
+  const task = await db.prepare('SELECT t.id,t.status FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND '+LIVE_TASKS).bind(input.taskId).first<{id:string;status:string}>()
+  if(!task)throw invalid('That task is unavailable or archived.')
   const settings = await readSettings(db)
   const now = Date.now()
   const startedAt = input.startedAt ?? now
@@ -387,7 +389,7 @@ timerRoutes.post('/native/timer/start', async (c) => {
 
   const newSessionId = newId()
   const day = localDate(startedAt, settings.planning_zone)
-  const statements: D1PreparedStatement[] = []
+  const statements: D1PreparedStatement[] = [guardStatement(db,'EXISTS (SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND '+LIVE_TASKS+')',[input.taskId])]
 
   if (running) {
     const stopAt = Math.max(running.started_at, startedAt)
@@ -442,6 +444,8 @@ timerRoutes.post('/native/timer/start', async (c) => {
     if (error instanceof ApiError) throw error
     if (isOverlapFailure(error)) throw overlapError()
     if (isGuardFailure(error)) {
+      const live=await db.prepare('SELECT t.id FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND '+LIVE_TASKS).bind(input.taskId).first()
+      if(!live)throw conflict()
       if (running) throw conflict()
       throw new ApiError(409, 'timer_already_running', 'A timer is already running. Stop or switch it first.')
     }
