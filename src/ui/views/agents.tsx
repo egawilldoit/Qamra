@@ -5,7 +5,6 @@ import { ItemList } from '../components/item-row'
 import { NewDot } from '../components/new-dot'
 import { Button } from '../components/button'
 import { Section } from '../components/section'
-import { CoverageNote } from '../components/states'
 import { useBotBusy } from '../lib/bot-chat'
 import { formatElapsed, useNow } from '../lib/format'
 import { useItems, useOverview, useUnread } from '../lib/queries'
@@ -127,8 +126,7 @@ export function AgentsView() {
   )
 
   return (
-    <div className="mx-auto max-w-[860px] space-y-6">
-      {overview ? <CoverageNote coverage={overview.coverage} /> : null}
+    <div className="mx-auto max-w-[var(--content-list-width)] space-y-6">
 
       {/* Phone: bots grid and lists, since there is no sidebar. */}
       <div className="space-y-6 min-[760px]:hidden">

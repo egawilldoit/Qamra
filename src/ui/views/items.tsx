@@ -6,7 +6,7 @@ import { Filters, useFilters } from '../components/filters'
 import { ItemList } from '../components/item-row'
 import { Loaded, LoadMore } from '../components/loader'
 import { PageHeader, Section } from '../components/section'
-import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
+import { EmptyState, resolveEmpty } from '../components/states'
 import { type ItemFilters, useConnections, useItems } from '../lib/queries'
 import type { FilterKey } from '../lib/search'
 
@@ -74,7 +74,6 @@ export function ItemsList({
           const all = data.pages.flatMap((page) => page.data)
           const wanted = find.trim().toLowerCase()
           const items = wanted ? all.filter((item) => item.title.toLowerCase().includes(wanted)) : all
-          const allConnected = connections.data?.data.every((row) => row.state === 'connected') ?? false
           const kind = resolveEmpty(
             coverage,
             connections.data?.data.filter(
@@ -84,7 +83,6 @@ export function ItemsList({
           )
           return (
             <>
-              <CoverageNote coverage={coverage} />
               {all.length > 5 ? (
                 <div className="max-w-xs pb-2">
                   <label htmlFor={findId} className="sr-only">
@@ -102,7 +100,7 @@ export function ItemsList({
               ) : null}
               {all.length === 0 ? (
                 <EmptyState
-                  kind={kind === 'all-clear' && !allConnected ? 'partial' : kind}
+                  kind={kind}
                   onClear={filters.clear}
                   {...(clearTitle ? { clearTitle } : {})}
                 />

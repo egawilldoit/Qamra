@@ -39,7 +39,7 @@ type WorkDto = {
   projects: { projectId: string; name: string; seconds: number; previousSeconds: number; sharePercent: number }[]
   drilldown: { projectId: string; projectName: string | null; tasks: { taskId: string; title: string; seconds: number; estimateMinutes: number | null }[] } | null
   rhythm: number[][]
-  tasks: { completed: number; previousCompleted: number | null; blockedNow: number }
+  tasks: { completed: number; previousCompleted: number | null; blockedNow: number; currentCounts?: { inbox:number; today:number; blocked:number; done:number; doneToday:number } }
   estimates: { taskCount: number; estimateMinutes: number; actualMinutes: number; enoughData: boolean }
   staleProjects: { projectId: string; name: string; lastSessionDate: string | null; daysSince: number | null }[]
   staleAfterDays: number
@@ -399,9 +399,17 @@ function WorkTab() {
           {d.tasks.previousCompleted !== null ? <p>Previous period: {d.tasks.previousCompleted}</p> : null}
         </Metric>
         <Metric label="Tasks blocked now" value={d.tasks.blockedNow}>
-          <p>Current status, all projects</p>
+          <p>Current visible projects</p>
         </Metric>
       </div>
+      {d.tasks.currentCounts ? <Panel title="Current work lists">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Metric label="Inbox" value={d.tasks.currentCounts.inbox} />
+          <Metric label="Today" value={d.tasks.currentCounts.today} />
+          <Metric label="Blocked" value={d.tasks.currentCounts.blocked} />
+          <Metric label="Done (all time)" value={d.tasks.currentCounts.done} />
+        </div>
+      </Panel> : null}
       {t.totalSeconds === 0 ? <StateNote>No tracked time in this range.</StateNote> : null}
       {t.excludedOtherActorSeconds > 0 ? (
         <p className="text-xs text-ink-soft">{hours(t.excludedOtherActorSeconds)} tracked by agents or system sessions is not included.</p>

@@ -1,7 +1,7 @@
 import { ItemList } from '../components/item-row'
 import { Loaded, LoadMore } from '../components/loader'
 import { PageHeader, Section } from '../components/section'
-import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
+import { EmptyState, resolveEmpty } from '../components/states'
 import { useConnections, useItems } from '../lib/queries'
 
 const GROUPS = [
@@ -23,7 +23,6 @@ export function BotsView() {
           const items = data.pages.flatMap((page) => page.data)
           return (
             <div className="space-y-6">
-              <CoverageNote coverage={coverage} />
               {items.length === 0 ? (
                 <EmptyState kind={resolveEmpty(coverage, hermes)} only="Hermes" clearTitle="No bots seen." />
               ) : null}

@@ -18,7 +18,7 @@ import {
   type NativeTask,
 } from '../components/native'
 import { PageHeader, Section } from '../components/section'
-import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
+import { EmptyState, resolveEmpty } from '../components/states'
 import { NativeTimerPanel } from '../components/timer'
 import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow } from '../components/work-tasks'
 import { api } from '../lib/api'
@@ -164,7 +164,7 @@ export function ProjectsView() {
   const hasMore = filtered.length > visibleCount
 
   return (
-    <div className="mx-auto max-w-[820px] space-y-5">
+    <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
       <PageHeader title="Projects">
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={() => setAdding((v) => !v)}>
@@ -255,7 +255,6 @@ export function ProjectsView() {
         </div>
       ) : (
         <div className="space-y-3">
-          {query.data?.coverage ? <CoverageNote coverage={query.data.coverage} /> : null}
           <ul className="divide-y divide-line/60">
             {shown.map((item) => (
               <UnifiedProjectRow key={item.id} item={item} exact={query.data?.exact ?? true} />
@@ -336,7 +335,7 @@ function MappedProject({ id }: { id: string }) {
   const doneTasks = tasks.filter((t) => t.status === 'done')
 
   return (
-    <div className="mx-auto max-w-[840px] space-y-5">
+    <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link to="/projects" className="text-xs font-medium text-ink-soft no-underline hover:text-ink">
@@ -353,7 +352,7 @@ function MappedProject({ id }: { id: string }) {
           {nativeProject ? (
             <p className="mt-0.5 text-xs text-ink-soft tabular-nums">
               {nativeProject.tasks.open} open · {nativeProject.tasks.done} done
-              {nativeProject.trackedSeconds > 0 ? ' · ' + formatTracked(nativeProject.trackedSeconds) + ' tracked' : ''}
+              {nativeProject.trackedSeconds > 0 ? ' · ' + formatTracked(nativeProject.trackedSeconds) : ''}
             </p>
           ) : null}
         </div>
@@ -440,7 +439,6 @@ function MappedProject({ id }: { id: string }) {
         <Loaded query={cachedQuery}>
           {({ project, exact, attention, running, today: todayItems, outcomes, coverage }) => (
             <div className="space-y-6">
-              <CoverageNote coverage={coverage} />
               {coverage.length === 0 ? <EmptyState kind={resolveEmpty(coverage, connections)} /> : null}
               {attention.length > 0 ? (
                 <Section title="Needs me" count={{ value: project.attention, exact, units: {} }}>
@@ -502,7 +500,7 @@ export function ProjectView() {
   const { id = '' } = useParams({ strict: false }) as { id?: string }
   if (id !== 'unmapped') return <MappedProject key={id} id={id} />
   return (
-    <div className="mx-auto max-w-[840px] space-y-4">
+    <div className="mx-auto max-w-[var(--content-list-width)] space-y-4">
       <PageHeader title="Unmapped">{settingsLink}</PageHeader>
       <p className="max-w-[65ch] text-sm text-ink-soft">
         Work whose source project or bot has no Qamra project yet.

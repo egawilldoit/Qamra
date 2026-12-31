@@ -2,7 +2,7 @@ import { Filters, useFilters } from '../components/filters'
 import { OutcomeDays } from '../components/history'
 import { Loaded, LoadMore } from '../components/loader'
 import { PageHeader } from '../components/section'
-import { CoverageNote, EmptyState, resolveEmpty } from '../components/states'
+import { EmptyState, resolveEmpty } from '../components/states'
 import { useConnections, useOutcomes, useSettings } from '../lib/queries'
 
 const KEYS = ['project', 'source', 'state', 'delivery', 'date'] as const
@@ -30,7 +30,6 @@ export function CompletedView() {
           const coverage = data.pages[0]?.coverage ?? []
           return (
             <>
-              <CoverageNote coverage={coverage} />
               {outcomes.length > 0 ? (
                 <OutcomeDays outcomes={outcomes} zone={zone} />
               ) : (

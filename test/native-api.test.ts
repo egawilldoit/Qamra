@@ -159,7 +159,7 @@ test('today feed: planned, pinned and in progress tasks; sync switch', async () 
   await call('PATCH', '/api/native/tasks/' + donePast.body.id, { status: 'done' })
 
   const today = await call('GET', '/api/native/today')
-  assert.deepEqual(today.body.tasks.map((t: { title: string }) => t.title).sort(), ['Doing', 'Past plan', 'Pinned'])
+  assert.deepEqual(today.body.tasks.map((t: { title: string }) => t.title).sort(), ['Doing', 'Done earlier', 'Past plan', 'Pinned'])
   assert.equal(today.body.egaSyncEnabled, true)
 
   const off = await call('PUT', '/api/native/sync', { egaSyncEnabled: false })
@@ -246,4 +246,27 @@ test('area and subtask mutations bump the projection revision', async () => {
   before = rev()
   await call('DELETE', '/api/native/subtasks/' + sub)
   assert.ok(rev() > before)
+})
+
+test('native view totals and shared counts agree, excluding archived tasks and projects', async () => {
+  const {db,call}=setup()
+  const project=await call('POST','/api/native/projects',{name:'Count fixture'})
+  const id=project.body.id
+  for (const [title,status] of [['Open','todo'],['Blocked fixture','blocked'],['Done fixture','done']]) {
+    assert.equal((await call('POST','/api/native/tasks',{title,status,projectId:id})).status,201)
+  }
+  const archived=await call('POST','/api/native/tasks',{title:'Archived blocked',status:'blocked',projectId:id})
+  db.prepare('UPDATE tasks SET archived_at=? WHERE id=?').run(Date.now(),archived.body.id)
+  const hidden=await call('POST','/api/native/projects',{name:'Archived project'})
+  await call('POST','/api/native/tasks',{title:'Hidden blocked',status:'blocked',projectId:hidden.body.id})
+  await call('POST','/api/native/projects/'+hidden.body.id+'/archive')
+  const counts=await call('GET','/api/native/tasks/counts')
+  assert.equal(counts.body.blocked,1)
+  for (const view of ['inbox','today','upcoming','anytime','blocked','done']) {
+    const list=await call('GET','/api/native/tasks?view='+view+'&limit=50')
+    assert.equal(list.status,200)
+    assert.equal(list.body.total,counts.body[view],view)
+  }
+  const today=await call('GET','/api/native/today')
+  assert.equal(today.body.tasks.filter((task:{status:string})=>task.status!=='done').length,counts.body.today)
 })

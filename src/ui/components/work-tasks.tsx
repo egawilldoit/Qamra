@@ -39,6 +39,7 @@ export type TaskCountsDto = {
   anytime: number
   blocked: number
   done: number
+  doneToday: number
   todayTrackedSeconds: number
 }
 
@@ -245,7 +246,7 @@ export function WorkTaskRow({
         >
           {task.title}
         </span>
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink-soft">
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-sm text-ink-soft">
           {showProject && task.projectName ? (
             <span className="truncate max-w-[14rem]">{task.projectName}</span>
           ) : null}

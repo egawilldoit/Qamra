@@ -11,9 +11,9 @@ import { Loaded } from '../components/loader'
 import { Age } from '../components/moon-phase'
 import { useEgaSync, useNativeToday, type NativeTask } from '../components/native'
 import { formatHoursShort } from '../components/timer'
-import { Section } from '../components/section'
-import { CoverageNote } from '../components/states'
-import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow } from '../components/work-tasks'
+import { PageHeader, Section } from '../components/section'
+import { SkeletonRows } from '../components/states'
+import { InlineQuickAdd, TaskDetailDialog, WorkTaskRow, useNativeTaskCounts } from '../components/work-tasks'
 import { formatInstant, formatPlanDate, formatWeekdayDate } from '../lib/format'
 import { useOverview, useSettings, useToday } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
@@ -74,23 +74,22 @@ export function TodayView() {
   const search = useAppSearch()
   const setSearch = useSetSearch()
   const settings = useSettings().data
-  // Until settings are known, let the server pick its planning date instead of guessing a zone.
-  const serverToday = useNativeToday(undefined)
-  const today = settings ? localDate(Date.now(), settings.planningZone) : (serverToday.data?.date ?? '')
+  // The default request is already today in the server's planning zone. Do
+  // not fetch it again after settings resolve.
+  const nativeQuery = useNativeToday(search.date)
+  const today = settings ? localDate(Date.now(), settings.planningZone) : (nativeQuery.data?.date ?? '')
   const selectedDate = search.date ?? today
   const isActualToday = selectedDate === today
-  const dateReady = /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)
-  const requestDate = selectedDate || undefined
-
-  const nativeQuery = useNativeToday(requestDate)
+  const dateReady = Boolean(selectedDate)
+  const counts=useNativeTaskCounts().data
   const syncQuery = useEgaSync()
-  const egaSyncEnabled =
-    syncQuery.data?.egaSyncEnabled ?? nativeQuery.data?.egaSyncEnabled ?? serverToday.data?.egaSyncEnabled ?? true
-  const egaQuery = useToday(requestDate)
+  const egaSyncEnabled = syncQuery.data?.egaSyncEnabled ?? nativeQuery.data?.egaSyncEnabled ?? false
+  const egaQuery = useToday(search.date, egaSyncEnabled)
   const moneyQuery = useMoneySummary()
   const overview = useOverview().data
 
   const [selectedTask, setSelectedTask] = useState<NativeTask | null>(null)
+  const [showDone,setShowDone] = useState(false)
 
   const tasks = nativeQuery.data?.tasks ?? []
   const openTasks = tasks.filter((t) => t.status !== 'done' && t.status !== 'canceled' && t.status !== 'blocked')
@@ -108,21 +107,10 @@ export function TodayView() {
   const needsMe = overview?.attention.count.value ?? 0
 
   return (
-    <div className="mx-auto max-w-[780px] space-y-6">
-      {overview ? <CoverageNote coverage={overview.coverage} /> : null}
-      {/* Things-inspired Today Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Star aria-hidden="true" className="size-6 shrink-0 fill-warn/25 text-warn" strokeWidth={2} />
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-ink">
-              {isActualToday ? 'Today' : formatPlanDate(selectedDate)}
-            </h1>
-            <p className="text-xs text-ink-soft tabular-nums">
-              {formatWeekdayDate(selectedDate)}
-            </p>
-          </div>
-        </div>
+    <div className="mx-auto max-w-[var(--content-list-width)] space-y-6">
+      <PageHeader title={isActualToday?'Today':formatPlanDate(selectedDate)} description={formatWeekdayDate(selectedDate)}
+        icon={<Star aria-hidden="true" className="size-6 shrink-0 text-warn" />}
+        count={isActualToday?counts?.today:undefined}>
         <div className="flex items-center gap-1">
           <IconButton
             label="Previous day"
@@ -148,7 +136,7 @@ export function TodayView() {
             <ChevronRight aria-hidden="true" className="size-4" />
           </IconButton>
         </div>
-      </div>
+      </PageHeader>
 
       {/* Compact Daily Summary Strip: Hours, Money Left, Agents Needing You */}
       <div className="grid grid-cols-3 gap-2 min-[480px]:gap-2.5 [&>*]:min-w-0">
@@ -193,7 +181,7 @@ export function TodayView() {
             <span>Agents</span>
           </span>
           <span className={'mt-1 text-sm font-semibold min-[480px]:text-base tabular-nums ' + (needsMe > 0 ? 'text-warn' : 'text-ink')}>
-            {needsMe > 0 ? needsMe + ' need you' : 'All clear'}
+            {needsMe > 0 ? needsMe + ' need you' : overview?.attention.count.exact ? 'All clear' : 'No known alerts'}
           </span>
         </Link>
       </div>
@@ -215,11 +203,7 @@ export function TodayView() {
           <Button variant="quiet" size="sm" onClick={() => void nativeQuery.refetch()}>Try again</Button>
         </div>
       ) : nativeQuery.isLoading ? (
-        <div className="space-y-2 py-2">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-11 animate-pulse rounded-control bg-surface/70" />
-          ))}
-        </div>
+        <SkeletonRows rows={5} />
       ) : (
         <div className="space-y-6">
           {openTasks.length === 0 && blockedTasks.length === 0 && doneTasks.length === 0 ? (
@@ -252,14 +236,14 @@ export function TodayView() {
 
           {doneTasks.length > 0 ? (
             <section aria-label="Completed today" className="space-y-1.5">
-              <h2 className="px-2.5 text-xs font-semibold tracking-wide text-ink-soft uppercase">
+              <Button variant="quiet" size="sm" aria-expanded={showDone} onClick={()=>setShowDone(open=>!open)}>
                 Done today ({doneTasks.length})
-              </h2>
-              <ul className="divide-y divide-line/50 opacity-80">
+              </Button>
+              {showDone ? <ul className="divide-y divide-line/50">
                 {doneTasks.map((task) => (
                   <WorkTaskRow key={task.id} task={task} today={today} showProject onSelect={setSelectedTask} />
                 ))}
-              </ul>
+              </ul> : null}
             </section>
           ) : null}
         </div>

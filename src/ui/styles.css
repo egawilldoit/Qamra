@@ -7,6 +7,9 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
+  --content-list-width: 55rem;
+  --content-wide-width: 100%;
+  --ink-muted: var(--ink-soft);
   color-scheme: light;
   --ground: oklch(0.985 0.004 200);
   --sidebar: oklch(0.956 0.007 200);
@@ -72,7 +75,7 @@
   --color-rail-ink: var(--rail-ink);
   --color-new: var(--new);
   --color-ink: var(--ink);
-  --color-ink-soft: var(--ink-soft);
+  --color-ink-soft: var(--ink-muted);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);
