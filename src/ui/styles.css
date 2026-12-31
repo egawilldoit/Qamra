@@ -231,6 +231,10 @@ body[data-scroll-locked] {
   }
 }
 
+@media (max-width: 759px) {
+  .pb-nav-running { padding-bottom: calc(12.75rem + env(safe-area-inset-bottom)); }
+}
+
 /* Subtle micro-interactions inspired by Roost, Things 3, and Bench. */
 @keyframes dialog-in {
   from {

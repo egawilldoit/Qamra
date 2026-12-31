@@ -11,6 +11,7 @@ import { formatDuration, useNow } from '../lib/format'
 import { Button, IconButton, Select, TextArea, TextInput } from './button'
 import { useAnnounce } from './live-region'
 import { useIdempotencyKey } from '../lib/idempotency'
+import { STATUS_LABEL } from '../lib/task-status'
 
 export type TimerOutcome = 'done' | 'in_progress' | 'blocked' | 'no_change'
 
@@ -31,6 +32,8 @@ export type TimerSessionDto = {
 }
 
 export type TimerOverviewDto = {
+  projectId:string|null
+  byTask:{taskId:string;taskTitle:string;totalSeconds:number;sessionCount:number}[]
   running: TimerSessionDto | null
   today: string
   weekStart: string
@@ -54,10 +57,10 @@ export const timerKeys = {
   overview: ['native', 'timer'] as const,
 }
 
-export const useNativeTimer = () =>
+export const useNativeTimer = (projectId?:string) =>
   useQuery({
-    queryKey: timerKeys.overview,
-    queryFn: ({ signal }) => api<TimerOverviewDto>('/api/native/timer', { signal }),
+    queryKey: projectId?[...timerKeys.overview,'project',projectId]:timerKeys.overview,
+    queryFn: ({ signal }) => api<TimerOverviewDto>('/api/native/timer'+(projectId?'?projectId='+encodeURIComponent(projectId):''), { signal }),
   })
 
 function useTimerMutation<TInput>(fn: (input: TInput) => Promise<unknown>) {
@@ -206,18 +209,19 @@ export function StopTimerDialog({
 }
 
 type TimerPick={id:string;title:string;status:string;projectName:string|null}
-export function TimerPickerDialog({open,onOpenChange}:{open:boolean;onOpenChange:(open:boolean)=>void}){
+export function TimerPickerDialog({open,onOpenChange,projectId}:{open:boolean;onOpenChange:(open:boolean)=>void;projectId?:string}){
   const timer=useNativeTimer().data
+  const scopedTimer=useNativeTimer(projectId).data
   const [q,setQ]=useState(''),[term,setTerm]=useState('')
   const announce=useAnnounce()
   const keys=useIdempotencyKey()
   useEffect(()=>{const timeout=setTimeout(()=>setTerm(q.trim().slice(0,120)),200);return()=>clearTimeout(timeout)},[q])
   useEffect(()=>{if(!open){setQ('');setTerm('');keys.reset();start.reset()}},[open])
-  const tasks=useQuery({queryKey:['native','timer','picker',term],enabled:open,
-    queryFn:({signal})=>api<{data:TimerPick[]}>('/api/native/tasks?view=all_open&timerEligible=1&limit=12'+(term?'&q='+encodeURIComponent(term):''),{signal})})
+  const tasks=useQuery({queryKey:['native','timer','picker',projectId??null,term],enabled:open,
+    queryFn:({signal})=>api<{data:TimerPick[]}>('/api/native/tasks?view=all_open&timerEligible=1&limit=12'+(projectId?'&projectId='+encodeURIComponent(projectId):'')+(term?'&q='+encodeURIComponent(term):''),{signal})})
   const start=useTimerMutation((body:{taskId:string;switchIfRunning:boolean;idempotencyKey:string})=>api('/api/native/timer/start',{method:'POST',body}))
   const rows=term?tasks.data?.data??[]:[
-    ...(timer?.recentTasks??[]).filter(t=>!['done','canceled','blocked'].includes(t.taskStatus)).map(t=>({id:t.taskId,title:t.taskTitle,status:t.taskStatus,projectName:t.projectName})),
+    ...(scopedTimer?.recentTasks??[]).filter(t=>!['done','canceled','blocked'].includes(t.taskStatus)).map(t=>({id:t.taskId,title:t.taskTitle,status:t.taskStatus,projectName:t.projectName})),
     ...(tasks.data?.data??[])
   ]
   const seen=new Set<string>()
@@ -239,28 +243,16 @@ export function TimerPickerDialog({open,onOpenChange}:{open:boolean;onOpenChange
 }
 
 /** Running native timer shown in the app header; derives elapsed time locally from startedAt. */
-export function NativeTimerMark({ session }: { session: TimerSessionDto }) {
-  const [open, setOpen] = useState(false)
+export function NativeTimerMark({ session,onStop }: { session: TimerSessionDto;onStop:()=>void }) {
   const now = useNow(1000)
   const elapsed = Math.max(0, Math.floor((now - session.startedAt) / 1000))
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-control px-1.5 text-xs text-ink hover:bg-surface"
-        aria-label={'Stop timer for ' + session.taskTitle}
-      >
-        <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={2} />
-        <span className="hidden max-w-[9rem] truncate text-ink-soft min-[640px]:inline min-[960px]:max-w-[14rem]">
-          {session.taskTitle}
-        </span>
-        <span className="tabular-nums whitespace-nowrap font-medium text-ink">
-          {formatDuration(elapsed)}
-        </span>
-      </button>
-      <StopTimerDialog session={session} open={open} onOpenChange={setOpen} />
-    </>
+    <div className="flex min-h-12 w-full min-w-0 items-center gap-2 px-3 text-xs text-ink min-[760px]:min-h-11 min-[760px]:w-auto min-[760px]:px-1">
+      <Timer aria-hidden="true" className="size-3.5 shrink-0 text-accent" strokeWidth={2}/>
+      <span title={session.taskTitle} className="min-w-0 flex-1 truncate text-left font-medium min-[760px]:max-w-[9rem] min-[960px]:max-w-[14rem]">{session.taskTitle}</span>
+      <span className="tabular-nums whitespace-nowrap font-medium text-ink">{formatDuration(elapsed)}</span>
+      <Button variant="quiet" size="sm" aria-label={'Stop timer for '+session.taskTitle} onClick={onStop}>Stop</Button>
+    </div>
   )
 }
 
@@ -308,10 +300,9 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
           size="sm"
           onClick={() => setStopOpen(true)}
           aria-label={'Stop timer for ' + taskTitle}
-          className="max-[759px]:size-8 max-[759px]:min-h-8 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:bg-bubble/70 max-[759px]:px-0"
+          className="max-[759px]:size-11 max-[759px]:min-h-11 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:bg-bubble/70 max-[759px]:px-0"
         >
-          <Square aria-hidden="true" className="size-3.5 fill-current" />
-          <span className="hidden min-[760px]:inline">Stop</span>
+          <span className="inline-flex items-center gap-1.5"><Square aria-hidden="true" className="size-3.5 fill-current" /><span className="hidden min-[760px]:inline">Stop</span></span>
         </Button>
         <StopTimerDialog session={running} open={stopOpen} onOpenChange={setStopOpen} />
       </>
@@ -341,10 +332,9 @@ export function TaskTimerButton({ taskId, taskTitle }: { taskId: string; taskTit
         pending={start.isPending}
         onClick={handleStart}
         aria-label={(running ? 'Switch timer to ' : 'Start timer for ') + taskTitle}
-        className="max-[759px]:size-8 max-[759px]:min-h-8 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:px-0 max-[759px]:text-ink-soft"
+        className="max-[759px]:size-11 max-[759px]:min-h-11 max-[759px]:rounded-full max-[759px]:border-transparent max-[759px]:px-0 max-[759px]:text-ink-soft"
       >
-        <Play aria-hidden="true" className="size-3.5" />
-        <span className="hidden min-[760px]:inline">{running ? 'Switch' : 'Start'}</span>
+        <span className="inline-flex items-center gap-1.5"><Play aria-hidden="true" className="size-3.5" /><span className="hidden min-[760px]:inline">{running ? 'Switch' : 'Start'}</span></span>
       </Button>
       {start.isError ? (
         <span role="alert" className="max-w-48 text-xs text-warn">
@@ -492,15 +482,19 @@ function ManualSessionDialog({
 
 /** Main timer bar for Today: live clock, continue-last-task chips, manual entry, and history. */
 export function NativeTimerPanel({
-  availableTasks = [],
+  availableTasks = [],projectId,projectName,
 }: {
   availableTasks?: { id: string; title: string; projectName: string }[]
+  projectId?:string;projectName?:string
 }) {
-  const query = useNativeTimer()
+  const query = useNativeTimer(projectId)
+  const global=useNativeTimer().data
+  const [pickerOpen,setPickerOpen]=useState(false)
   const now = useNow(1000)
   const [stopOpen, setStopOpen] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  useEffect(()=>{setStopOpen(false)},[query.data?.running?.id])
   const announce = useAnnounce()
   const settings = useSettings()
   const zone = settings.data?.planningZone ?? 'Africa/Casablanca'
@@ -524,7 +518,7 @@ export function NativeTimerPanel({
   }
   if (!query.data) return null
 
-  const { running, today, weekStart, todaySeconds, weekSeconds, recentTasks, recentSessions, byProject } = query.data
+  const { running, today, weekStart, todaySeconds, weekSeconds, recentTasks, recentSessions, byProject,byTask } = query.data
   const elapsed = running ? Math.max(0, Math.floor((now - running.startedAt) / 1000)) : 0
   // A session is attributed to the local day it started on, so a timer left running
   // past midnight (or from an earlier day) must not inflate today's or this week's total.
@@ -554,24 +548,22 @@ export function NativeTimerPanel({
           ) : (
             <div className="flex items-center gap-2 text-sm text-ink-soft">
               <Clock aria-hidden="true" className="size-4 shrink-0" />
-              <span>No timer running</span>
+              <span>{projectId&&global?.running?"Timer running in "+global.running.projectName:"No timer running"}</span>
             </div>
           )}
           <p className="mt-1 flex flex-wrap gap-x-4 text-xs text-ink-soft tabular-nums">
-            <span>Today: {formatHoursShort(todaySeconds + liveToday)}</span>
+            <span>{projectId?projectName??'This project':'All projects'} · Today: {formatHoursShort(todaySeconds + liveToday)}</span>
             <span>This week: {formatHoursShort(weekSeconds + liveWeek)}</span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
             <Button size="sm" onClick={() => setStopOpen(true)}>
-              <Square aria-hidden="true" className="size-3.5 fill-current" />
-              Stop
+              <span className="inline-flex items-center gap-1.5"><Square aria-hidden="true" className="size-3.5 fill-current"/>Stop</span>
             </Button>
-          ) : null}
+          ) : <Button size="sm" onClick={()=>setPickerOpen(true)}><span className="inline-flex items-center gap-1.5"><Play aria-hidden="true" className="size-3.5"/>{global?.running?'Switch timer':'Start timer'}</span></Button>}
           <Button variant="quiet" size="sm" onClick={() => setManualOpen(true)}>
-            <Plus aria-hidden="true" className="size-3.5" />
-            Log time
+            <span className="inline-flex items-center gap-1.5"><Plus aria-hidden="true" className="size-3.5"/>Log time</span>
           </Button>
           <Button variant="quiet" size="sm" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
             {showHistory ? 'Hide history' : 'History'}
@@ -579,7 +571,7 @@ export function NativeTimerPanel({
         </div>
       </div>
 
-      {!running && recentTasks.length > 0 ? (
+      {!global?.running && recentTasks.length > 0 ? (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
           <span className="text-xs font-medium text-ink-soft">Continue:</span>
           {recentTasks.slice(0, 4).map((rt) => (
@@ -595,8 +587,7 @@ export function NativeTimerPanel({
                 )
               }
             >
-              <Play aria-hidden="true" className="size-3" />
-              <span className="max-w-[12rem] truncate">{rt.taskTitle}</span>
+              <span className="inline-flex max-w-full items-center gap-1.5"><Play aria-hidden="true" className="size-3 shrink-0" /><span className="max-w-[16rem] whitespace-normal break-words text-left" title={rt.taskTitle}>{rt.taskTitle}</span></span>
             </Button>
           ))}
           {start.isError ? (
@@ -609,7 +600,8 @@ export function NativeTimerPanel({
 
       {showHistory ? (
         <div className="mt-4 space-y-4 border-t border-line pt-4">
-          {byProject.length > 0 ? (
+          {projectId&&byTask.length>0?<div><h3 className="mb-1.5 text-xs font-semibold text-ink-soft">All-time by task (top 50)</h3><ul className="divide-y divide-line text-sm">{byTask.map(t=><li key={t.taskId} className="flex items-start justify-between gap-3 py-2"><span className="min-w-0 break-words">{t.taskTitle}</span><span className="shrink-0 tabular-nums text-ink-soft">{formatHoursShort(t.totalSeconds)}</span></li>)}</ul></div>:null}
+          {!projectId&&byProject.length > 0 ? (
             <div>
               <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-soft">
                 All-time by project
@@ -645,7 +637,7 @@ export function NativeTimerPanel({
                         <span>{s.projectName}</span>
                         <span>{s.localDate ?? ''}</span>
                         <span>{s.endedAt === null ? 'Running' : formatHoursShort(s.durationSeconds ?? 0)}</span>
-                        {s.outcome ? <span>· {s.outcome}</span> : null}
+                        {s.outcome ? <span>· {s.outcome==='no_change'?'No status change':STATUS_LABEL[s.outcome as keyof typeof STATUS_LABEL]??'Unknown outcome'}</span> : null}
                       </p>
                       {s.handoffNote ? <p className="mt-0.5 text-xs text-ink-soft">{s.handoffNote}</p> : null}
                     </div>
@@ -666,6 +658,7 @@ export function NativeTimerPanel({
       ) : null}
 
       {running ? <StopTimerDialog session={running} open={stopOpen} onOpenChange={setStopOpen} /> : null}
+      <TimerPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} projectId={projectId}/>
       <ManualSessionDialog
         open={manualOpen}
         onOpenChange={setManualOpen}

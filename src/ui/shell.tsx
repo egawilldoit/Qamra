@@ -19,6 +19,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Play,
   Search,
   Settings,
   Sun,
@@ -116,7 +117,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const reachable = useRevisionSync()
   const overview = useOverview()
   const connectionsQuery = useConnections()
-  const nativeTimer = useNativeTimer().data?.running ?? null
+  const nativeTimerQuery=useNativeTimer()
+  const nativeTimer=nativeTimerQuery.data?.running??null
   const egaSyncEnabled = useEgaSync().data?.egaSyncEnabled ?? true
   const settings = useSettings().data
   const updateSettings = useUpdateSettings()
@@ -315,7 +317,9 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 min-[760px]:gap-2">
-            {nativeTimer ? <NativeTimerMark session={nativeTimer} /> : egaTimer ? <TimerMark timer={egaTimer} /> : null}
+              {nativeTimer ? <div role="region" aria-label="Running timer" className="hidden min-[760px]:block"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></div> :
+              <Button variant="quiet" size="sm" disabled={!nativeTimerQuery.data} onClick={()=>setTimerPickerOpen(true)} aria-label="Start timer" title={nativeTimerQuery.isError?'Timer status unavailable':'Start timer'}><span className="inline-flex items-center gap-1.5"><Play aria-hidden="true" className="size-3.5 shrink-0"/><span>Start<span className="hidden min-[960px]:inline"> timer</span></span></span></Button>}
+            {!nativeTimer&&egaTimer?<TimerMark timer={egaTimer}/>:null}
 
             <button
               type="button"
@@ -364,18 +368,19 @@ export function Shell({ children }: { children: ReactNode }) {
           id="main"
           ref={mainRef}
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 pb-nav min-[760px]:px-7 min-[760px]:py-6"
+          className={cx("mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 pb-nav min-[760px]:px-7 min-[760px]:py-6",nativeTimer&&"pb-nav-running")}
         >
           {children}
         </main>
       </div>
 
+      {nativeTimer?<div role="region" aria-label="Running timer" className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-surface shadow-float min-[760px]:hidden"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></div>:null}
       {/* Phone Floating Action Button (+ for current space) */}
       <button
         type="button"
         onClick={() => setCreateOpen(true)}
         aria-label={SPACE_CREATE_LABEL[space]}
-        className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 flex size-13 items-center justify-center rounded-full bg-accent text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden"
+        className={cx("fixed right-4 z-30 flex size-13 items-center justify-center rounded-full bg-accent text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden",nativeTimer?"bottom-[calc(7.5rem+env(safe-area-inset-bottom))]":"bottom-[calc(4.5rem+env(safe-area-inset-bottom))]")}
       >
         <Plus aria-hidden="true" className="size-6" strokeWidth={2.3} />
       </button>
@@ -493,7 +498,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {/* Command Palette */}
       {paletteOpen||paletteVisited?<Suspense fallback={paletteOpen?<div role="status" className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 rounded-panel bg-surface p-3 shadow-overlay">Opening search…</div>:null}><Palette open={paletteOpen} onOpenChange={setPaletteOpen} running={Boolean(nativeTimer)} onQuickCreate={target=>{setQuickSpace(target);setCreateOpen(true)}} onTimerAction={kind=>kind==='start'?setTimerPickerOpen(true):setTimerStopOpen(true)}/></Suspense>:null}
       <TimerPickerDialog open={timerPickerOpen} onOpenChange={setTimerPickerOpen}/>
-      {nativeTimer?<StopTimerDialog session={nativeTimer} open={timerStopOpen} onOpenChange={setTimerStopOpen}/>:null}
+      {nativeTimer?<StopTimerDialog key={nativeTimer.id} session={nativeTimer} open={timerStopOpen} onOpenChange={setTimerStopOpen}/>:null}
 
       {/* Space-aware Quick Create */}
       <QuickCreateDialog
