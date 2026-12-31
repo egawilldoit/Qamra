@@ -109,10 +109,11 @@ function NewTaskForm({
     api('/api/native/tasks', { method: 'POST', body }),
   )
 
-  const effectiveProject = projectId || defaultProjectId || inbox?.id || ''
+  const requestedProject=projectId || defaultProjectId || inbox?.id || ''
+  const effectiveProject=projects.some(p=>p.id===requestedProject&&!p.archived)?requestedProject:''
   const projectName = (p: { isInbox: boolean; name: string }) => (p.isInbox ? 'Inbox' : p.name)
   const selectedProject = projects.find((p) => p.id === effectiveProject)
-  const selectable = projects.filter((p) => !p.archived || p.id === effectiveProject)
+  const selectable = projects.filter((p) => !p.archived)
   const q = projectQuery.trim().toLowerCase()
   const matches = q ? selectable.filter((p) => projectName(p).toLowerCase().includes(q)) : selectable
 
@@ -135,6 +136,7 @@ function NewTaskForm({
       setErr('Loading your planning time zone. Try again in a moment.')
       return
     }
+    if (requestedProject&&!effectiveProject) {setErr('That project is no longer available. Choose an active project.');setPanel('project');return}
     if (!title.trim()) {
       setErr('Give the task a title.')
       titleRef.current?.focus()
@@ -179,11 +181,11 @@ function NewTaskForm({
       <div className="flex flex-wrap gap-1.5">
         <PickerChip
           icon={<Inbox />}
-          label={selectedProject ? projectName(selectedProject) : 'Inbox'}
+          label={selectedProject ? projectName(selectedProject) : requestedProject?'Choose project':'Inbox'}
           active
           open={panel === 'project'}
           onClick={() => toggle('project')}
-          ariaLabel={'Project: ' + (selectedProject ? projectName(selectedProject) : 'Inbox')}
+          ariaLabel={'Project: ' + (selectedProject ? projectName(selectedProject) : requestedProject?'Choose project':'Inbox')}
         />
         <PickerChip
           icon={<Calendar />}

@@ -147,7 +147,7 @@ writeRoutes.put('/project-links/:id', async (c) => {
     .bind(id)
     .first<ProjectLinkRow>()
   if (!link) throw notFound()
-  if (projectId) await findProject(db, projectId)
+  if (projectId && (await findProject(db, projectId)).archived) throw invalid('That project is archived. Restore it first.')
   if (link.revision !== revision) throw conflict()
   const [updated] = await db.batch<ProjectLinkRow>([
     db
@@ -176,7 +176,7 @@ writeRoutes.put('/items/:id/project', async (c) => {
     .bind(id)
     .first<ItemRow>()
   if (!item) throw notFound()
-  if (projectId) await findProject(db, projectId)
+  if (projectId && (await findProject(db, projectId)).archived) throw invalid('That project is archived. Restore it first.')
   const nativeId = `${item.kind}:${item.native_key}`
   await db.batch([
     inherit

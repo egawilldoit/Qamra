@@ -103,8 +103,8 @@ const nativeKeys = {
   sync: ['native', 'sync'] as const,
 }
 
-export const useNativeProjects = () =>
-  useQuery({ queryKey: nativeKeys.projects, queryFn: ({ signal }) => api<NativeProjectsDto>('/api/native/projects', { signal }) })
+export const useNativeProjects = (includeArchived=false) =>
+  useQuery({ queryKey: includeArchived?[...nativeKeys.projects,'all']:nativeKeys.projects, queryFn: ({ signal }) => api<NativeProjectsDto>('/api/native/projects'+(includeArchived?'?includeArchived=1':''), { signal }) })
 
 export const useNativeProject = (id: string, enabled = true) =>
   useQuery({
