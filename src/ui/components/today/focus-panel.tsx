@@ -51,7 +51,7 @@ function StepMarks({ done, total }: { done: number; total: number }) {
   if (!total) return null
   return <Stack direction="horizontal" align="center" gap={2}>
     <Stack as="span" direction="horizontal" gap={1} aria-hidden="true">
-      {Array.from({ length: total }, (_, i) => <span key={i} className={'h-1.5 w-5 rounded-full ' + (i < done ? 'bg-accent' : 'bg-line-strong')} />)}
+      {Array.from({ length: total }, (_, i) => <span key={i} className={'h-1.5 w-5 rounded-full ' + (i < done ? 'bg-accent-fill' : 'bg-line-strong')} />)}
     </Stack>
     <Text size="xsm" color="secondary" hasTabularNumbers>{done} of {total} done</Text>
   </Stack>
@@ -208,7 +208,7 @@ function PlanChooser({ data, onClose }: { data: NativeTodayDto; onClose?: () => 
       {picks.map((task, i) => <li key={task.id} className="flex min-w-0 items-center gap-1">
         <button type="button" onClick={() => toggle(task)} className="group/pick flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-control px-2 py-1.5 text-start hover:bg-bubble/70">
           <span className="sr-only">Remove </span>
-          <Stack as="span" align="center" justify="center" className="size-6 shrink-0 rounded-full bg-accent text-xs font-semibold tabular-nums text-accent-ink">
+          <Stack as="span" align="center" justify="center" className="size-6 shrink-0 rounded-full bg-accent-fill text-xs font-semibold tabular-nums text-accent-ink">
             <span aria-hidden="true" className="group-hover/pick:hidden">{i + 1}</span><X aria-hidden="true" className="hidden size-3.5 group-hover/pick:block" />
           </Stack>
           <span className="line-clamp-2 min-w-0 flex-1 text-base font-medium leading-snug break-words text-ink">{task.title}</span>

@@ -14,7 +14,7 @@ function cx(...values: Array<string | false | null | undefined>): string {
 }
 
 const primaryLinkClass =
-  'inline-flex min-h-11 items-center justify-center rounded-control border border-transparent bg-accent px-4 text-base font-medium text-accent-ink no-underline transition-colors duration-[160ms] ease-out hover:bg-accent/90 active:translate-y-px'
+  'inline-flex min-h-11 items-center justify-center rounded-control border border-transparent bg-accent-fill px-4 text-base font-medium text-accent-ink no-underline transition-colors duration-[160ms] ease-out hover:bg-accent-fill-hover active:translate-y-px'
 
 export { resolveEmpty, type EmptyKind }
 

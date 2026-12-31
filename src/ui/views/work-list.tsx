@@ -63,7 +63,7 @@ const META: Record<Exclude<TaskViewKey, 'today' | 'all_open'>, ViewMeta> = {
     title: 'Done',
     subtitle: 'Completed tasks, newest first.',
     icon: CircleCheck,
-    iconClass: 'text-ok',
+    iconClass: 'text-accent',
     empty: 'No completed tasks yet.',
   },
 }

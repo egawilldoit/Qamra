@@ -759,7 +759,7 @@ export function applyThemePreference(theme: SettingsDto['theme']): void {
   }
   document.documentElement.setAttribute('data-theme', resolved)
   const themeColor = document.querySelector('meta[name="theme-color"]')
-  if (themeColor) themeColor.setAttribute('content', resolved === 'dark' ? '#0c2023' : '#12383b')
+  if (themeColor) themeColor.setAttribute('content', resolved === 'dark' ? '#0e0f11' : '#fbfbfc')
   try {
     window.localStorage.setItem('qamra-theme', theme)
   } catch {

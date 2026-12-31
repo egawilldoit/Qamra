@@ -271,7 +271,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="flex min-h-[100dvh] w-full bg-ground text-ink" data-timer-running={nativeTimer?'true':'false'}>
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-accent focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-ink"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-accent-fill focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-ink"
       >
         Skip to content
       </a>
@@ -332,7 +332,7 @@ export function Shell({ children }: { children: ReactNode }) {
             >
               <Search aria-hidden="true" className="size-3.5 shrink-0" />
               <span className="sr-only min-[900px]:not-sr-only min-[900px]:flex-1 min-[900px]:text-start">Search</span>{' '}
-              <kbd className="hidden rounded bg-bubble px-1.5 py-0.5 text-[10px] font-medium text-ink-soft min-[900px]:inline">
+              <kbd className="hidden rounded font-sans bg-bubble px-1.5 py-0.5 text-xs font-medium text-ink-soft min-[900px]:inline">
                 {shortcutHint(clientPlatform())}
               </kbd>
             </button>
@@ -344,7 +344,7 @@ export function Shell({ children }: { children: ReactNode }) {
               onClick={() => setCreateOpen(true)}
               aria-label={SPACE_CREATE_LABEL[space]}
               title={SPACE_CREATE_LABEL[space] + ' (N)'}
-              className="hidden h-8 items-center gap-1 rounded-control bg-accent px-2.5 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 min-[760px]:inline-flex"
+              className="hidden h-8 items-center gap-1 rounded-control bg-accent-fill px-2.5 text-xs font-medium text-accent-ink transition-colors hover:bg-accent-fill-hover min-[760px]:inline-flex"
             >
               <Plus aria-hidden="true" className="size-3.5" strokeWidth={2.2} />
               <span className="hidden min-[1020px]:inline">{SPACE_CREATE_LABEL[space]}</span>
@@ -383,7 +383,7 @@ export function Shell({ children }: { children: ReactNode }) {
         type="button"
         onClick={() => setCreateOpen(true)}
         aria-label={SPACE_CREATE_LABEL[space]}
-        className="qamra-phone-fab fixed right-4 z-30 flex size-[var(--phone-fab-size)] items-center justify-center rounded-full bg-accent text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden"
+        className="qamra-phone-fab fixed right-4 z-30 flex size-[var(--phone-fab-size)] items-center justify-center rounded-full bg-accent-fill text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden"
       >
         <Plus aria-hidden="true" className="size-6" strokeWidth={2.3} />
       </button>
@@ -402,7 +402,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setPhoneMoreOpen(true)}
                 className={cx(
-                  'flex min-h-[var(--phone-nav-height)] flex-col items-center justify-center gap-0.5 text-[11px] font-medium',
+                  'flex min-h-[var(--phone-nav-height)] flex-col items-center justify-center gap-0.5 text-xs font-medium',
                   active ? 'text-accent' : 'text-ink-soft',
                 )}
               >
@@ -418,7 +418,7 @@ export function Shell({ children }: { children: ReactNode }) {
               to={to!}
               aria-current={active ? 'page' : undefined}
               className={cx(
-                'relative flex min-h-[var(--phone-nav-height)] flex-col items-center justify-center gap-0.5 text-[11px] font-medium no-underline',
+                'relative flex min-h-[var(--phone-nav-height)] flex-col items-center justify-center gap-0.5 text-xs font-medium no-underline',
                 active ? 'text-accent' : 'text-ink-soft',
               )}
             >
@@ -427,7 +427,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 {badge && badge > 0 ? (
                   <span
                     aria-hidden="true"
-                    className="absolute -top-1 -right-2 flex min-w-[16px] items-center justify-center rounded-full bg-warn px-1 text-[10px] font-bold leading-4 tabular-nums text-ground dark:text-rail"
+                    className="absolute -top-1 -right-2 flex min-w-[16px] items-center justify-center rounded-full bg-warn px-1 text-xs font-bold leading-4 tabular-nums text-ground dark:text-rail"
                   >
                     {badge > 99 ? '99+' : badge}
                   </span>
