@@ -1,6 +1,7 @@
 import { expect,test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 test('workspace navigation, breadcrumbs, task links and history',async({page},testInfo)=>{
+  test.setTimeout(90_000)
   const phone=testInfo.project.name.startsWith('android')
   const screenshot=(name:string)=>page.screenshot({path:'e2e/__screenshots__/'+testInfo.project.name+'/phase2-'+name+'.png',animations:'disabled'})
   const audit=async(name:string)=>{
@@ -18,7 +19,7 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
     await audit('phone-drawer')
     await page.getByRole('button',{name:'Close navigation'}).click()
   }else{
-    const nav=page.getByRole('navigation',{name:'Workspace navigation'})
+    const nav=page.getByRole('complementary',{name:'Workspace sidebar'}).getByRole('navigation',{name:'Workspace navigation'})
     for(const label of ['Work','Money','Agents'])await expect(nav.getByRole('link',{name:new RegExp('^'+label+'(?: [0-9]+)?$')})).toBeVisible()
     await expect(nav.getByRole('link',{name:/^Projects \(\d+\)$/})).toBeVisible()
     await screenshot('work-sidebar')
@@ -37,6 +38,24 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
   await expect(drawer.getByRole('navigation',{name:'Task breadcrumb'}).getByText('Prepare morning plan',{exact:true})).toBeVisible()
   await screenshot('task')
   await audit('task')
+  // Synthetic local timer regression: nested native dialog must be operable
+  // above the modal task drawer; Escape must leave that drawer open.
+  await drawer.getByRole('button',{name:'Start timer for Prepare morning plan'}).click()
+  await expect(drawer.getByRole('button',{name:'Stop timer for Prepare morning plan'})).toBeVisible()
+  const stop=page.getByRole('dialog',{name:'Stop timer'})
+  await drawer.getByRole('button',{name:'Stop timer for Prepare morning plan'}).click()
+  await expect(stop.getByRole('button',{name:'Stop & save'})).toBeVisible()
+  const stopBox=await stop.boundingBox()
+  expect(stopBox&&stopBox.x>0&&stopBox.y>0).toBeTruthy()
+  await screenshot('nested-timer')
+  await audit('nested-timer')
+  await page.keyboard.press('Escape')
+  await expect(stop).toHaveCount(0)
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole('button',{name:'Stop timer for Prepare morning plan'}).click()
+  await stop.getByRole('button',{name:'Stop & save'}).click()
+  await expect(stop).toHaveCount(0)
+  await expect(drawer.getByRole('button',{name:'Start timer for Prepare morning plan'})).toBeVisible()
   await page.goBack()
   await expect(drawer).toHaveCount(0)
   await page.goto(url)
@@ -44,6 +63,13 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
   await page.getByRole('button',{name:'Close task details'}).click()
   await expect(page).not.toHaveURL(/task=/)
   await expect(drawer).toHaveCount(0)
+  // The global header timer still opens the same native stop form.
+  await page.getByRole('main').getByRole('button',{name:'Start timer for Prepare morning plan'}).click()
+  const headerStop=page.getByRole('banner').getByRole('button',{name:'Stop timer for Prepare morning plan'})
+  await headerStop.click()
+  await stop.getByRole('button',{name:'Stop & save'}).click()
+  await expect(stop).toHaveCount(0)
+  await expect(page.getByRole('main').getByRole('button',{name:'Start timer for Prepare morning plan'})).toBeVisible()
 
   await page.goto('/projects/e2e-project-0')
   await expect(page.getByRole('main').getByRole('heading',{name:'Qamra demo',exact:true})).toBeVisible()
@@ -51,11 +77,24 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
     const crumbs=page.getByRole('navigation',{name:'Breadcrumb'})
     await expect(crumbs.getByText('Qamra demo',{exact:true})).toBeVisible()
     await expect(crumbs.getByRole('link',{name:'Projects'})).toBeVisible()
-    const nav=page.getByRole('navigation',{name:'Workspace navigation'})
+    const nav=page.getByRole('complementary',{name:'Workspace sidebar'}).getByRole('navigation',{name:'Workspace navigation'})
     await expect(nav.getByRole('button',{name:'Pin Qamra demo'})).toBeVisible()
     await nav.getByRole('button',{name:'Pin Qamra demo'}).click()
     await page.reload()
     await expect(nav.getByRole('button',{name:'Unpin Qamra demo'})).toBeVisible()
+    // Both mounted sidebars must observe one list across breakpoint changes.
+    await page.setViewportSize({width:390,height:844})
+    await page.getByRole('button',{name:/open Work navigation/}).click()
+    const mobileNav=page.getByRole('dialog',{name:'Workspace navigation'}).getByRole('navigation',{name:'Workspace navigation'})
+    await mobileNav.getByRole('button',{name:'Pin Gym demo'}).click()
+    await expect(mobileNav.getByRole('button',{name:'Unpin Gym demo'})).toBeVisible()
+    await page.getByRole('button',{name:'Close navigation'}).click()
+    await expect(page.getByRole('dialog',{name:'Workspace navigation'})).toHaveCount(0)
+    await page.setViewportSize({width:1440,height:900})
+    await expect(nav.getByRole('button',{name:'Unpin Gym demo'})).toBeVisible()
+    await nav.getByRole('button',{name:'Unpin Qamra demo'}).click()
+    await expect(nav.getByRole('button',{name:'Unpin Gym demo'})).toBeVisible()
+    await nav.getByRole('button',{name:'Pin Qamra demo'}).click()
   }
   await expect(page.getByRole('main').getByRole('heading',{name:'Qamra demo',exact:true})).toBeVisible()
   await screenshot('project')
@@ -71,6 +110,12 @@ test('workspace navigation, breadcrumbs, task links and history',async({page},te
   await expect(drawer.getByRole('textbox',{name:'Title'})).toBeVisible()
   await page.getByRole('button',{name:'Close task details'}).click()
   await expect(page).not.toHaveURL(/task=/)
+  // A saved task URL can point to a different parent project after a move.
+  // The parent crumb identifies the route, not the task's own project.
+  await page.goto('/projects/e2e-project-1?task=e2e-task-0')
+  await expect(drawer.getByRole('navigation',{name:'Task breadcrumb'}).getByRole('link',{name:'Gym demo'})).toBeVisible()
+  await page.getByRole('button',{name:'Close task details'}).click()
+  await expect(page).toHaveURL(/projects\/e2e-project-1$/)
   await page.goto('/money')
   await expect(page.getByRole('main').getByRole('heading',{name:'Recent spending',exact:true})).toBeVisible()
   if(!phone)await expect(page.getByRole('navigation',{name:'Workspace navigation'}).getByRole('link',{name:'Spending',exact:true})).toBeVisible()

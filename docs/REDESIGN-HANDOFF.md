@@ -102,3 +102,22 @@ were tested with links/history. Local lab (desktop light/dark LCP 5188/3716 ms,
 Android 7732/4908 ms, CLS approximately zero; longest tasks 778/542/1441/1215
 ms). Initial JS/CSS gzip 370.26/69.93 kB. The local speed targets are not met;
 the final performance work remains open.
+
+Phase 2 review follow-up: shared reactive project IDs keep both mounted
+responsive sidebars synchronized, including breakpoint changes and persisted
+pins. A saved task URL can reference a different parent after the task moves;
+its breadcrumb uses the parent route's project query, not the task's current
+project. Stop timer now uses a native Astryx Dialog on top of the native
+task Drawer. The static centered layout compensates for the reset without
+weakening CSP. The synthetic local browser tests start and stop through both
+the task drawer and the global header, verify Escape closes only the nested
+dialog, check breakpoint pin updates, and verify mismatched parent links.
+
+Final review-fix verification: 68 unit tests, typecheck, build, 12/12 full
+matrix browser cases, 34 accessibility audits with zero serious/critical
+findings. Sixteen synthetic local timer requests succeeded (eight starts
+and eight stops across the four environments); no real bot or production
+interaction. Nested modal screenshots show centered, usable control on
+desktop and Android. Local LCP desktop light/dark 1468/1360 ms, Android
+4744/5236 ms, CLS 0, longest tasks 223/114/938/1215 ms. Initial JS/CSS gzip
+370.56/69.99 kB. Final performance targets still require optimization.

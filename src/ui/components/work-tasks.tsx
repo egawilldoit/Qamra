@@ -32,6 +32,7 @@ import {
   STATUS_LABEL,
   recurrenceLabel,
   useNativeProjects,
+  useNativeProject,
   type NativeSubtask,
   type NativeTask,
   type NativeTaskStatus,
@@ -330,6 +331,9 @@ export function TaskUrlDrawer(){
   const close=useCloseTask()
   const parentSearch=new URLSearchParams(Object.entries(search).filter((entry):entry is [string,string]=>entry[0]!=='task'&&typeof entry[1]==='string')).toString()
   const parentHref=pathname+(parentSearch?'?'+parentSearch:'')
+  const parentProjectId=pathname.startsWith('/projects/')?pathname.slice('/projects/'.length):undefined
+  const parentProject=useNativeProject(parentProjectId??'',Boolean(id&&parentProjectId&&parentProjectId!=='unmapped')).data?.project
+  const parentLabel=parentProjectId==='unmapped'?'Unmapped':parentProjectId?parentProject?.name??'Project':routeTitle(pathname,search)
   const live=useQuery({queryKey:['native','tasks','detail',id??''] as const,
     queryFn:({signal})=>api<NativeTask>('/api/native/tasks/'+enc(id??''),{signal}),
     enabled:Boolean(id),staleTime:0})
@@ -340,7 +344,7 @@ export function TaskUrlDrawer(){
         <div className="px-4 pt-3">
           <Breadcrumbs label="Task breadcrumb" variant="supporting">
             <BreadcrumbItem href="/" onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){event.preventDefault();void navigate({to:'/'})}}}>Work</BreadcrumbItem>
-            <BreadcrumbItem href={parentHref} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){event.preventDefault();close()}}}>{pathname.startsWith('/projects/')?live.data.projectName??'Project':routeTitle(pathname,search)}</BreadcrumbItem>
+            <BreadcrumbItem href={parentHref} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){event.preventDefault();close()}}}>{parentLabel}</BreadcrumbItem>
             <BreadcrumbItem isCurrent>{live.data.title}</BreadcrumbItem>
           </Breadcrumbs>
         </div>

@@ -522,3 +522,14 @@ button.chat-float:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* Tailwind reset removes native dialog margins. Preserve the native top layer
+   and give the stop dialog a centered, bounded static-CSP layout. */
+dialog.qamra-stop-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}

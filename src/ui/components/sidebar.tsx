@@ -28,7 +28,7 @@ import {
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import type { ItemDto } from '../../shared/api'
 import { useBotBusy } from '../lib/bot-chat'
-import { storeFlag, storedFlag, storeIds, storedIds } from '../lib/flags'
+import { storeFlag, storedFlag, useSharedIds } from '../lib/flags'
 import { formatElapsed, useNow } from '../lib/format'
 import { useItems, useOverview, useProjects, useUnread } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
@@ -310,13 +310,13 @@ function ProjectSidebar({onNavigate}:{onNavigate?:()=>void}) {
     unmapped && (Object.keys(unmapped.units).length > 0 || unmapped.attention > 0 || unmapped.running > 0),
   )
   const [filter, setFilter] = useState('')
-  const [pins,setPins]=useState(()=>storedIds('qamra-project-pins'))
-  const [recent,setRecent]=useState(()=>storedIds('qamra-project-recents'))
+  const [pins,setPins]=useSharedIds('qamra-project-pins')
+  const [recent,setRecent]=useSharedIds('qamra-project-recents')
   useEffect(()=>{
     const id=pathname.startsWith('/projects/')?pathname.slice('/projects/'.length):null
-    if(id&&id!=='unmapped'){setRecent(old=>{if(old[0]===id)return old;const next=[id,...old.filter(x=>x!==id)].slice(0,25);storeIds('qamra-project-recents',next);return next})}
-  },[pathname])
-  const togglePin=(id:string)=>setPins(old=>{const next=old.includes(id)?old.filter(x=>x!==id):[id,...old];storeIds('qamra-project-pins',next);return next})
+    if(id&&id!=='unmapped'){setRecent(old=>{if(old[0]===id)return old;const next=[id,...old.filter(x=>x!==id)].slice(0,25);return next})}
+  },[pathname,setRecent])
+  const togglePin=(id:string)=>setPins(old=>{const next=old.includes(id)?old.filter(x=>x!==id):[id,...old];return next})
 
   const activeProjects = useMemo(() => {
     const q = filter.trim().toLowerCase()
