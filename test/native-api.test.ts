@@ -339,3 +339,112 @@ test('expense exact displayed-label fallback ranks before newer partial matches'
   const rows=(await call('GET','/api/search?q=Exact%20coffee')).body.groups.expenses
   assert.equal(rows.length,8);assert.equal(rows[0].id,'exact-coffee')
 })
+
+test('bulk project archive and restore is atomic, revision-guarded and replay safe',async()=>{
+  const {db,call}=setup()
+  const make=async(name:string)=>(await call('POST','/api/native/projects',{name})).body
+  const a=await make('Cleanup A'),b=await make('Cleanup B')
+  const task=(await call('POST','/api/native/tasks',{title:'Cleanup task',projectId:a.id,focusPin:true})).body
+  const bulk={action:'archive',projects:[{id:a.id,revision:a.revision},{id:b.id,revision:b.revision}]}
+  const invalid=await call('POST','/api/native/projects/bulk',{...bulk,projects:[...bulk.projects,{id:'p_inbox',revision:1}]})
+  assert.equal(invalid.status,400)
+  assert.equal((await call('POST','/api/native/projects/bulk',{...bulk,projects:[bulk.projects[0],bulk.projects[0]]})).status,400)
+  assert.equal((await call('GET','/api/native/projects/'+a.id)).body.project.archived,false)
+  assert.equal((await call('POST','/api/native/projects/bulk',{...bulk,projects:[bulk.projects[0],{id:b.id,revision:b.revision+10}]})).status,409)
+  assert.equal((await call('GET','/api/native/projects/'+a.id)).body.project.archived,false)
+  const beforeRev=Number((db.prepare('SELECT projection_revision FROM settings WHERE id=1').get() as {projection_revision:number}).projection_revision)
+  const archived=await call('POST','/api/native/projects/bulk',bulk)
+  assert.equal(archived.status,200);assert.equal(archived.body.changed,2)
+  const afterRev=Number((db.prepare('SELECT projection_revision FROM settings WHERE id=1').get() as {projection_revision:number}).projection_revision)
+  assert.equal(afterRev,beforeRev+1)
+  const replay=await call('POST','/api/native/projects/bulk',{...bulk,projects:[...bulk.projects].reverse()})
+  assert.equal(replay.status,200);assert.equal(replay.body.changed,0)
+  assert.equal(Number((db.prepare('SELECT projection_revision FROM settings WHERE id=1').get() as {projection_revision:number}).projection_revision),afterRev)
+  assert.equal((db.prepare('SELECT revision FROM projects WHERE id=?').get(a.id) as {revision:number}).revision,a.revision+1)
+  assert.ok(!(await call('GET','/api/native/projects')).body.data.some((p:any)=>p.id===a.id))
+  assert.ok((await call('GET','/api/native/projects?includeArchived=1')).body.data.some((p:any)=>p.id===a.id&&p.archived))
+  assert.ok(!(await call('GET','/api/native/today')).body.tasks.some((t:any)=>t.id===task.id))
+  assert.equal((await call('GET','/api/search?q=Cleanup task')).body.groups.tasks.length,0)
+  assert.equal((await call('POST','/api/native/tasks',{title:'Should not create',projectId:a.id})).status,400)
+  const renamed=await call('PATCH','/api/native/tasks/'+task.id,{title:'Edited archived task',projectId:a.id,revision:task.revision})
+  assert.equal(renamed.status,200);assert.equal(renamed.body.title,'Edited archived task')
+  const elsewhere=(await call('POST','/api/native/tasks',{title:'Elsewhere'})).body
+  assert.equal((await call('PATCH','/api/native/tasks/'+elsewhere.id,{projectId:a.id,revision:elsewhere.revision})).status,400)
+  const restored=await call('POST','/api/native/projects/bulk',{action:'restore',projects:bulk.projects.map(p=>({...p,revision:p.revision+1}))})
+  assert.equal(restored.status,200);assert.equal(restored.body.changed,2)
+  assert.ok((await call('GET','/api/native/today')).body.tasks.some((t:any)=>t.id===task.id))
+  assert.equal((await call('POST','/api/native/projects/bulk',bulk)).status,409)
+})
+
+test('project merge moves all tasks, identities, current items and timer rollup atomically',async()=>{
+  const {db,call}=setup()
+  const a=(await call('POST','/api/native/projects',{name:'Merge source'})).body
+  const b=(await call('POST','/api/native/projects',{name:'Merge target'})).body
+  const t=(await call('POST','/api/native/tasks',{title:'Move me',projectId:a.id})).body
+  const hidden=(await call('POST','/api/native/tasks',{title:'Archived task',projectId:a.id})).body
+  db.prepare('UPDATE tasks SET archived_at=1 WHERE id=?').run(hidden.id)
+  db.prepare("UPDATE projects SET ega_project_id='ega-source' WHERE id=?").run(a.id)
+  db.prepare("INSERT INTO ega_project_map(ega_project_id,project_id,metadata_applied,imported_at) VALUES ('ega-source',?,1,1),('ega-secondary',?,1,1)").run(a.id,a.id)
+  db.prepare("INSERT INTO project_links(id,connection_id,identity_type,native_id,label,project_id) VALUES ('merge-link','hermes','hermes_bot','merge-bot','Bot',?)").run(a.id)
+  const now=Date.now(),day='2026-12-30'
+  db.prepare("INSERT INTO items(id,connection_id,kind,native_key,title,native_state,state,observed_at,digest,project_id) VALUES ('merge-item','hermes','bot','merge-bot','Merge bot','online','online',1,'fixture',?)").run(a.id)
+  db.prepare("INSERT INTO routine_blocks(id,title,kind,start_local_time,end_local_time,project_id,created_at,updated_at) VALUES ('merge-routine','Routine','core','09:00','10:00',?,?,?)").run(a.id,now,now)
+  db.prepare("INSERT INTO daily_work_blocks(id,local_date,title,kind,starts_at,ends_at,project_id,created_at,updated_at,routine_block_id) VALUES ('merge-block',?,'Block','core',?,?,?,?,?,'merge-routine')").run(day,now-600000,now,a.id,now,now)
+  db.prepare("INSERT INTO task_sessions(id,task_id,started_at,ended_at,duration_seconds,local_date,created_at,updated_at) VALUES ('merge-session',?,?,?,600,?,?,?)").run(t.id,now-600000,now,day,now,now)
+  db.prepare("UPDATE task_sessions SET work_block_id='merge-block' WHERE id='merge-session'").run()
+  db.prepare('INSERT INTO time_daily(local_date,project_id,total_seconds,session_count,updated_at) VALUES (?,?,600,1,?)').run(day,a.id,now)
+  const merge=(source:string,target:string,revision?:number)=>call('POST','/api/native/projects/'+source+'/merge',{targetId:target,...(revision?{revision}:{})})
+  assert.equal((await merge(a.id,a.id)).status,400)
+  assert.equal((await merge('p_inbox',b.id)).status,400)
+  assert.equal((await merge(a.id,'p_inbox')).status,400)
+  assert.equal((await merge(a.id,b.id,a.revision+9)).status,409)
+  assert.equal((await call('POST','/api/native/projects/'+a.id+'/merge',{targetId:b.id,targetRevision:b.revision+5})).status,409)
+  assert.equal((await call('GET','/api/native/tasks/'+t.id)).body.projectId,a.id)
+  const target=(await call('GET','/api/native/projects/'+b.id)).body.project
+  db.exec("CREATE TRIGGER fixture_fail_merge BEFORE UPDATE ON project_links WHEN OLD.id='merge-link' BEGIN SELECT RAISE(ABORT,'fixture merge failure'); END")
+  await assert.rejects(()=>merge(a.id,b.id),/fixture merge failure/)
+  assert.equal((await call('GET','/api/native/tasks/'+t.id)).body.projectId,a.id)
+  assert.equal((await call('GET','/api/native/projects/'+a.id)).body.project.archived,false)
+  db.exec('DROP TRIGGER fixture_fail_merge')
+  const result=await call('POST','/api/native/projects/'+a.id+'/merge',{targetId:b.id,revision:a.revision,targetRevision:target.revision})
+  assert.equal(result.status,200);assert.equal(result.body.targetId,b.id);assert.equal(result.body.movedTasks,2)
+  assert.equal((await call('GET','/api/native/projects/'+a.id)).body.project.archived,true)
+  assert.equal((await call('GET','/api/native/tasks/'+t.id)).body.projectId,b.id)
+  assert.equal((db.prepare('SELECT project_id FROM tasks WHERE id=?').get(hidden.id) as {project_id:string}).project_id,b.id)
+  assert.equal((db.prepare("SELECT task_id FROM task_sessions WHERE id='merge-session'").get() as {task_id:string}).task_id,t.id)
+  assert.equal((db.prepare("SELECT project_id FROM time_daily WHERE local_date=?").get(day) as {project_id:string}).project_id,b.id)
+  assert.equal((await call('GET','/api/native/projects/'+b.id)).body.project.trackedSeconds,600)
+  assert.equal((db.prepare("SELECT project_id FROM project_links WHERE id='merge-link'").get() as {project_id:string}).project_id,b.id)
+  assert.equal((db.prepare("SELECT project_id FROM items WHERE id='merge-item'").get() as {project_id:string}).project_id,b.id)
+  assert.equal((db.prepare("SELECT project_id FROM routine_blocks WHERE id='merge-routine'").get() as {project_id:string}).project_id,b.id)
+  assert.equal((db.prepare("SELECT project_id FROM daily_work_blocks WHERE id='merge-block'").get() as {project_id:string}).project_id,b.id)
+  assert.equal((db.prepare("SELECT work_block_id FROM task_sessions WHERE id='merge-session'").get() as {work_block_id:string}).work_block_id,'merge-block')
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM ega_project_map WHERE project_id=?').get(b.id) as {n:number}).n),2)
+  assert.equal((db.prepare('SELECT ega_project_id FROM projects WHERE id=?').get(b.id) as {ega_project_id:string}).ega_project_id,'ega-source')
+  assert.equal((db.prepare('SELECT ega_project_id FROM projects WHERE id=?').get(a.id) as {ega_project_id:null}).ega_project_id,null)
+  assert.equal((await merge(a.id,b.id)).status,409)
+})
+
+test('native project creation uses a stable retry identity',async()=>{
+  const {call}=setup()
+  const payload={name:'Retry project',idempotencyKey:'ui:12345678-1234-4321-a123-123456789abc'}
+  const a=await call('POST','/api/native/projects',payload),b=await call('POST','/api/native/projects',payload)
+  assert.equal(a.status,201);assert.equal(b.status,200);assert.equal(a.body.id,b.body.id)
+  const renamed=await call('PATCH','/api/native/projects/'+a.body.id,{name:'New name',status:'archived',revision:a.body.revision})
+  assert.equal(renamed.status,200)
+  const replay=await call('POST','/api/native/projects',payload)
+  assert.equal(replay.status,200);assert.equal(replay.body.name,'New name');assert.equal(replay.body.archived,true)
+  assert.equal((await call('POST','/api/native/projects',{...payload,name:'Different'})).status,409)
+  assert.equal((await call('POST','/api/native/projects',{...payload,name:'New name',status:'archived'})).status,400)
+})
+
+test('bulk no-op receipt conflicts after intervening rename even when archive state stays the same',async()=>{
+  const {call}=setup()
+  const p=(await call('POST','/api/native/projects',{name:'No-op restore'})).body
+  const payload={action:'restore',projects:[{id:p.id,revision:p.revision}]}
+  assert.equal((await call('POST','/api/native/projects/bulk',payload)).body.changed,0)
+  assert.equal((await call('POST','/api/native/projects/bulk',payload)).status,200)
+  const renamed=await call('PATCH','/api/native/projects/'+p.id,{name:'Renamed',revision:p.revision})
+  assert.equal(renamed.status,200)
+  assert.equal((await call('POST','/api/native/projects/bulk',payload)).status,409)
+})

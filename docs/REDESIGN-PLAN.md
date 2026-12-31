@@ -184,9 +184,12 @@ Each phase is one PR, shippable on its own. Order matters: later phases build on
   WHERE archived = 0 AND is_inbox = 0
     AND id IN (/* ids confirmed from the preview */);
   ```
+  In the same atomic D1 batch, immediately after the guarded archive UPDATE,
+  run `UPDATE settings SET projection_revision = projection_revision + 1 WHERE id = 1 AND changes() > 0;`
+  to invalidate open clients’ cached project lists. Prefer the cleanup API.
   Take a backup first (`scripts/backup-d1.sh`). Names come from the live screenshots and earlier cleanup notes; confirm each row before updating. Prefer the cleanup screen if the owner wants to choose.
 
-**Data/API.** Merge endpoint. No migration expected; if a merge audit table is wanted, add `0011_project_merge_log.sql` only if truly needed.
+**Data/API.** Merge endpoint. Review identified durable retry receipts as required: migration `0011_project_operation_receipts.sql` records immutable create fingerprints and committed bulk-operation revisions.
 
 **Acceptance**
 - Archived projects disappear from sidebar, pickers and search, and can be restored.
@@ -230,7 +233,7 @@ Each phase is one PR, shippable on its own. Order matters: later phases build on
 - Blocked rows show the reason and do not offer Start as the primary action; offer "Unblock".
 - Done list moves to Logbook (Phase 8), but add completion date and day grouping now if Logbook comes later.
 
-**Data/API.** Migration `0011_daily_plan.sql`:
+**Data/API.** Migration `0012_daily_plan.sql` (0011 reserved for Phase 5 durable receipts):
 - `tasks.someday INTEGER NOT NULL DEFAULT 0`
 - `tasks.evening INTEGER NOT NULL DEFAULT 0`
 - `tasks.today_pick_date TEXT` and `tasks.today_pick_rank INTEGER` (pick for a given day)
@@ -352,7 +355,7 @@ Phases
 3. Search: GET /api/search across tasks, projects, expenses, bots and sessions; palette with grouped results and actions.
 4. Timer: persistent top-bar timer and mobile now-playing, always-visible row Start, project-scoped Time tab, Continue without done tasks, readable outcome labels.
 5. Projects hygiene: cleanup screen with bulk archive and merge, hide archived projects everywhere. Provide the one-off SQL for the owner's agent; do not run it on production.
-6. Today as a daily plan: Now card, picks, Overdue: decide with bulk actions, This Evening, Someday, disjoint Anytime, morning plan, 18:00 shutdown. Migration 0011_daily_plan.sql.
+6. Today as a daily plan: Now card, picks, Overdue: decide with bulk actions, This Evening, Someday, disjoint Anytime, morning plan, 18:00 shutdown. Migration 0012_daily_plan.sql.
 7. Money: glossary terms, overdue bills, Spending grouped by day with totals and filters, one add control, Close day vs Close month, Budget/analytics consistency.
 8. Agents and Logbook: Agents landing shows Needs me, Working and bots; collapse routine runs; one Logbook with filters and redirects from /done, /completed, /activity.
 9. Visual polish and mobile.

@@ -228,3 +228,90 @@ derive from shared CSS dimensions and safe-area. Final local 74/74 units,
 sets reviewed. JS/CSS gzip 371.30/70.25 kB, palette 12.14 kB. LCP desktop
 1300/1900 ms, Android 6984/3972 ms; CLS near zero. Longest tasks
 147/196/1016/632 ms. Performance gate remains Phase 9.
+
+## Phase 5 — project hygiene without deletion
+
+Project settings has an active/archived/all cleanup view, local search,
+optional likely-test name filter (suggestion only), counts of open and
+done tasks, tracked time, and bounded selection. The native Astryx
+CheckboxInput, confirmation Dialog, Stack and text components
+provide a single-step archive/restore preview and an explicit target
+for merging one duplicate at a time. The Inbox is protected. Normal
+sidebar, task lists, global search and pickers hide archived projects;
+a deep-linked task can still identify its existing archived project.
+New task creation/moves and source assignments reject archived targets.
+Archive retains all task/session records; restore reopens the project.
+
+The authenticated bounded bulk endpoint validates each project revision,
+rejects duplicate IDs, and repeats its all-or-none guard inside D1 batch.
+A durable receipt records the original request and the committed project revisions.
+An exact retry with those unchanged revisions returns zero changed
+and does not bump the projection revision. A subsequent conflicting edit
+rejects it. Native project creation accepts an optional stable caller key;
+an identical retry returns the same project even after edits to it, not a duplicate.
+The immutable SHA-256 fingerprint rejects reuse with different create fields.
+
+Merge guards source/target revisions, live status, distinct IDs and Inbox
+protection inside one transaction. It moves all task IDs (including hidden
+tasks), current source links/items, EGA identity mappings and routine/work
+block project references, with task/session/work-block relationships intact.
+A source legacy EGA primary ID moves into an empty target primary slot;
+additional EGA identities remain in the map. Source archived, target
+revision advanced, time_daily rebuilt in the same batch. Past agent
+events/outcomes keep their original recorded project attribution. Restoring
+the empty source is not an undo of the merge. A stale/repeated merge refuses
+without data changes. Migration 0011_project_operation_receipts.sql adds
+a durable receipt table; no actual production cleanup or writes.
+
+Research: [Astryx](https://github.com/meta/astryx) CheckboxInput/Dialog
+contract for explicit selection and preview; [Linear archives](https://linear.app/docs/delete-archive-issues)
+retain a recoverable archive separate from active work; [Linear project docs](https://linear.app/docs/projects)
+for project organization; [Cloudflare D1 SQL statements](https://developers.cloudflare.com/d1/sql-api/sql-statements/)
+and [prepared statement binding](https://developers.cloudflare.com/d1/worker-api/prepared-statements/)
+for guarded atomic updates. The batch uses JSON selection binding to
+avoid one bind parameter per row. Actual production D1 CPU not measured.
+
+Owner cleanup is still a separate action, never executed by these phases.
+The read-only preview and exact-ID archive SQL are in REDESIGN-PLAN.md,
+Phase 5. Back up first, inspect every returned row, archive only reviewed
+IDs or use the new cleanup UI, then verify list/picker/time history.
+If applying the SQL, atomically bump settings.projection_revision with
+the archive so open clients refresh; prefer the authenticated cleanup API. Do
+not infer deletion authority from a test-like name.
+
+Phase 5 local verification: typecheck/build, 77 unit tests, all 24 real
+browser cases and 50 axe audits with zero serious/critical. Unit tests
+force a mid-merge SQLite trigger failure to prove task/source rollback,
+exercise stale revisions, idempotent bulk replay and stable create identity,
+and verify archived-task/session/work-block/source-identity preservation.
+Browser tests use real local D1: archive two synthetic QA projects,
+verify revision increases, Today/sidebar/picker/search exclusion,
+restore, then merge a disposable project and read back the moved task.
+12 phase-specific screenshots checked. Local LCP desktop 1160/1036 ms,
+Android 2412/3348 ms; CLS near zero; longest 156/86/431/559 ms.
+Initial JS/CSS gzip 371.77/70.26 kB, lazy project settings 7.61 kB.
+No production cleanup; Phase 9 performance gate remains open.
+
+Phase 5 pre-review hardening: the same stable project-creation retry helper
+now serves Projects, the native project section and Project settings.
+An actual local D1 commit with its HTTP response deliberately lost was
+retried in the Projects form; exactly one project ID remained. Cancelling
+the form resets the key for a new intent. Typecheck/build and 77 unit tests,
+24/24 browser journeys, 50 clean axe audits, 12 screenshots rechecked.
+JS/CSS gzip 371.86/70.26 kB; lazy settings 7.57 kB. Local LCP desktop
+1024/1572 ms, Android 2632/4140 ms; longest 148/242/498/612 ms; CLS near zero.
+
+Phase 5 review fixes: all nine inline findings addressed. The immutable
+operation receipts solve retries after a rename/restore and prevent
+incorrect acceptance after an intervening edit. Both source-link and
+item assignments recheck active destination inside their transaction.
+An existing archived-task link can be retained for a title edit, never
+chosen as a new destination. Project state labels are supporting Text,
+the confirmation height shares a CSS token, and unavailable selected
+project names no longer misidentify a different project.
+Final local verification: typecheck/build, 79/79 units, 24/24 browser
+journeys and 50 clean axe audits; 12 screenshots reviewed again.
+Desktop LCP light/dark 1508/1116 ms, Android 4512/3400 ms; near-zero CLS;
+longest tasks 205/193/999/586 ms. These are constrained local timings.
+Initial JS/CSS gzip 371.88/70.29 kB, lazy settings 7.58 kB.
+Migration 0011 was applied only in local synthetic D1. Phase 6 uses 0012.

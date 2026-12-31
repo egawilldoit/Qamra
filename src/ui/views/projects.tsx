@@ -1,5 +1,4 @@
 import { useOpenTask } from '../lib/task-navigation'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { FolderKanban, Plus, Search } from 'lucide-react'
 import { type FormEvent, useId, useMemo, useState } from 'react'
@@ -14,6 +13,7 @@ import {
   formatTracked,
   useNativeProject,
   useNativeProjects,
+  useNativeProjectCreate,
   type NativeProject,
   type NativeProjectStatus,
 } from '../components/native'
@@ -22,7 +22,6 @@ import { EmptyState, resolveEmpty } from '../components/states'
 import { ScopedHealthNote } from '../components/data-health'
 import { NativeTimerPanel } from '../components/timer'
 import { InlineQuickAdd, WorkTaskRow } from '../components/work-tasks'
-import { api } from '../lib/api'
 import { formatUnits } from '../lib/format'
 import { useConnections, useProject, useProjects, useSettings } from '../lib/queries'
 import { useAppSearch, useSetSearch } from '../lib/search'
@@ -89,7 +88,6 @@ function UnifiedProjectRow({ item, exact }: { item: UnifiedProject; exact: boole
 export function ProjectsView() {
   const query = useProjects()
   const nativeQuery = useNativeProjects()
-  const client = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -98,15 +96,7 @@ export function ProjectsView() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const inputId = useId()
 
-  const create = useMutation({
-    mutationFn: (value: string) => api('/api/native/projects', { method: 'POST', body: { name: value } }),
-    onSettled: () => {
-      // ['native'] includes ['native', 'analytics'] through prefix matching.
-      void client.invalidateQueries({ queryKey: ['native'] })
-      void client.invalidateQueries({ queryKey: ['projects'] })
-      void client.invalidateQueries({ queryKey: ['settings'] })
-    },
-  })
+  const create=useNativeProjectCreate()
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -168,7 +158,7 @@ export function ProjectsView() {
     <div className="mx-auto max-w-[var(--content-list-width)] space-y-5">
       <PageHeader title="Projects">
         <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => setAdding((v) => !v)}>
+          <Button size="sm" disabled={create.isPending} onClick={() => {if(adding){create.resetCreateKey();setName('');setErr(null)}setAdding(v=>!v)}}>
             <Plus aria-hidden="true" className="size-4" />
             New project
           </Button>
@@ -191,7 +181,7 @@ export function ProjectsView() {
           <Button type="submit" size="sm" disabled={create.isPending || !name.trim()}>
             {create.isPending ? 'Creating…' : 'Create'}
           </Button>
-          <Button type="button" size="sm" variant="quiet" onClick={() => setAdding(false)}>Cancel</Button>
+          <Button type="button" size="sm" variant="quiet" disabled={create.isPending} onClick={() => {create.resetCreateKey();setName('');setErr(null);setAdding(false)}}>Cancel</Button>
           {err ? <p role="alert" className="w-full text-xs text-danger">{err}</p> : null}
         </form>
       ) : null}

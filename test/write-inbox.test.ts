@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-function d1(db: DatabaseSync) {
+function d1(db: DatabaseSync, beforeBatch?:()=>void) {
   const statement = (sql: string, params: unknown[] = []) => ({
     bind: (...values: unknown[]) => statement(sql, values.map((v) => (v === undefined ? null : v))),
     first: async () => db.prepare(sql).get(...(params as never[])) ?? null,
@@ -24,6 +24,7 @@ function d1(db: DatabaseSync) {
   return {
     prepare: (sql: string) => statement(sql),
     batch: async (statements: { __sql: string; __params: unknown[] }[]) => {
+      beforeBatch?.()
       db.exec('BEGIN')
       try {
         const out = statements.map((s) => ({ results: db.prepare(s.__sql).all(...(s.__params as never[])), success: true, meta: {} }))
@@ -67,4 +68,34 @@ test('PUT /projects/:id cannot archive the Inbox project', async () => {
   assert.notEqual(response.status, 200)
   assert.ok(response.status >= 400)
   assert.equal((db.prepare('SELECT archived FROM projects WHERE id = ?').get(inbox.id) as { archived: number }).archived, 0)
+})
+
+test('both source assignment routes reject a destination archived after the precheck',async()=>{
+  const db=new DatabaseSync(':memory:')
+  db.exec('PRAGMA foreign_keys=ON')
+  const dir=new URL('../migrations/',import.meta.url)
+  for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL(file,dir),'utf8').replaceAll('--> statement-breakpoint',''))
+  db.exec("INSERT INTO projects(id,name) VALUES ('p_source','Source'),('p_target','Target')")
+  db.exec("UPDATE connections SET auth_state='connected' WHERE id='hermes'")
+  db.exec("INSERT INTO project_links(id,connection_id,identity_type,native_id,label,project_id) VALUES ('link','hermes','hermes_bot','example','Bot','p_target')")
+  db.exec("INSERT INTO items(id,connection_id,kind,native_key,title,native_state,state,observed_at,digest,project_id,container_key) VALUES ('fixture','hermes','bot','example','Bot','online','online',1,'fixture','p_target','example')")
+  const app=new Hono()
+  writeRoutes.onError((error,c)=>{if(error&&typeof error==='object'&&'status' in error)return c.json({error:error.message},(error as {status:number}).status);throw error})
+  app.route('/api',writeRoutes)
+  const call=async(path:string,payload:unknown, beforeBatch?:()=>void)=>{
+    const body=JSON.stringify(payload)
+    return app.request('http://qamra.test'+path,{method:'PUT',headers:{'content-type':'application/json','content-length':String(body.length)},body},{DB:d1(db,beforeBatch)})
+  }
+  const archive=()=>db.exec("UPDATE projects SET archived=1,status='archived',revision=revision+1 WHERE id='p_source'")
+  const reset=()=>db.exec("UPDATE projects SET archived=0,status='active' WHERE id='p_source'")
+  const link=()=>db.prepare("SELECT project_id,revision FROM project_links WHERE id='link'").get() as {project_id:string;revision:number}
+  const rev=link().revision
+  assert.equal((await call('/api/project-links/link',{projectId:'p_source',revision:rev},archive)).status,409)
+  assert.equal(link().project_id,'p_target');assert.equal(link().revision,rev)
+  reset()
+  assert.equal((await call('/api/items/fixture/project',{projectId:'p_source'},archive)).status,409)
+  assert.equal((db.prepare("SELECT project_id FROM items WHERE id='fixture'").get() as {project_id:string}).project_id,'p_target')
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM project_links WHERE identity_type='item'").get() as {n:number}).n,0)
+  assert.equal((await call('/api/items/fixture/project',{projectId:'p_source',inherit:true})).status,200)
+  assert.equal((await call('/api/project-links/link',{projectId:null,revision:rev})).status,200)
 })

@@ -4,6 +4,7 @@ import { all, bumpRevision, readSettings } from '../../db/rows'
 import { addDays, localDate, startOfLocalDay } from '../../domain/time'
 import { LIVE_TASKS, TASK_VIEWS, readTaskCounts, taskViewPredicate } from '../task-views'
 import { conflict, invalid, notFound } from '../errors'
+import { projectGuard, projectGuardFailed } from '../project-guard'
 import {
   TASK_RECURRENCE_RULES,
   buildRecurrence,
@@ -120,6 +121,7 @@ const areaUpdate = areaCreate.partial().extend({
 
 const projectCreate = z.strictObject({
   name: name.max(80),
+  idempotencyKey:z.string().regex(/^ui:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
   description: longText.optional(),
   areaId: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).nullable().optional(),
   status: z.enum(PROJECT_STATUSES).exclude(['archived']).optional(),
@@ -131,6 +133,13 @@ const projectUpdate = z.strictObject({
   status: z.enum(PROJECT_STATUSES).optional(),
   revision: revision.optional(),
 })
+
+const projectIdSchema=z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/)
+const projectBulk=z.strictObject({
+  action:z.enum(['archive','restore']),
+  projects:z.array(z.strictObject({id:projectIdSchema,revision})).min(1).max(80),
+})
+const projectMerge=z.strictObject({targetId:projectIdSchema,revision:revision.optional(),targetRevision:revision.optional()})
 
 const taskCreate = z.strictObject({
   title,
@@ -347,19 +356,46 @@ async function checkArea(db: D1Database, areaId: string | null | undefined) {
   if (!area) throw invalid('That area does not exist.')
 }
 
+async function requestFingerprint(value:unknown):Promise<string>{
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))
+  return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')
+}
+
+type ProjectReceipt={fingerprint:string;result_json:string}
+const readProjectReceipt=(db:D1Database,id:string)=>db.prepare('SELECT fingerprint,result_json FROM project_operation_receipts WHERE operation_id=?').bind(id).first<ProjectReceipt>()
+
 nativeRoutes.post('/native/projects', async (c) => {
   const input = await readBody(c, projectCreate)
   const db = c.env.DB
-  await checkArea(db, input.areaId)
   const now = Date.now()
+  const id=input.idempotencyKey?'p_'+input.idempotencyKey.slice(3).toLowerCase():newId('p')
+  const operationId=input.idempotencyKey?'create:'+input.idempotencyKey.toLowerCase():null
+  const fingerprint=await requestFingerprint([input.name,input.description??null,input.areaId??null,input.status??'active'])
+  const replay=async()=>{
+    if(!operationId)return null
+    const receipt=await readProjectReceipt(db,operationId)
+    if(!receipt)return null
+    if(receipt.fingerprint!==fingerprint)throw conflict()
+    const result=JSON.parse(receipt.result_json) as {projectId:string}
+    return (await loadProjectDetail(db,result.projectId)).project
+  }
+  const previous=await replay()
+  if(previous)return c.json(previous)
+  await checkArea(db, input.areaId)
   const [created] = await db.batch<NativeProjectRow>([
     db.prepare(
       'INSERT INTO projects (id, name, sort_order, description, area_id, status, created_at, updated_at)' +
-        ' VALUES (?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects), ?3, ?4, ?5, ?6, ?6) RETURNING *',
-    ).bind(newId('p'), input.name, input.description ?? null, input.areaId ?? null, input.status ?? 'active', now),
-    bumpRevision(db),
+        ' VALUES (?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects), ?3, ?4, ?5, ?6, ?6) ON CONFLICT(id) DO NOTHING RETURNING *',
+    ).bind(id, input.name, input.description ?? null, input.areaId ?? null, input.status ?? 'active', now),
+    ...(operationId?[db.prepare('INSERT INTO project_operation_receipts(operation_id,fingerprint,result_json,created_at) SELECT ?,?,?,? WHERE changes()>0').bind(operationId,fingerprint,JSON.stringify({projectId:id}),now)]:[]),
+    db.prepare('UPDATE settings SET projection_revision=projection_revision+1 WHERE id=1 AND changes()>0'),
   ])
-  return c.json((await loadProjectDetail(db, created!.results[0]!.id)).project, 201)
+  if(!created?.results[0]){
+    const existing=await replay()
+    if(!existing)throw conflict()
+    return c.json(existing)
+  }
+  return c.json((await loadProjectDetail(db,id)).project,201)
 })
 
 nativeRoutes.patch('/native/projects/:id', async (c) => {
@@ -406,9 +442,78 @@ nativeRoutes.post('/native/projects/:id/archive', async (c) => {
 
 // ------------------------------------------------------------------ tasks
 
+nativeRoutes.post('/native/projects/bulk',async c=>{
+  const {action,projects}=await readBody(c,projectBulk)
+  const db=c.env.DB,archived=action==='archive'?1:0
+  if(new Set(projects.map(p=>p.id)).size!==projects.length)throw invalid('Select each project only once.')
+  if(projects.some(p=>p.id===INBOX_ID))throw invalid('The Inbox project cannot be archived or restored.')
+  const selection=JSON.stringify([...projects].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0))
+  const fingerprint=await requestFingerprint([action,selection])
+  const operationId='bulk:'+fingerprint
+  const rows=await all<NativeProjectRow>(db.prepare("SELECT p.* FROM projects p JOIN json_each(?) j ON p.id=json_extract(j.value,'$.id')").bind(selection))
+  if(rows.length!==projects.length)throw notFound()
+  if(rows.some(p=>p.is_inbox))throw invalid('The Inbox project cannot be archived or restored.')
+  // A receipt records the exact committed revision of each project, including
+  // already-in-state rows. A rename/restore after that operation conflicts.
+  const replay=async()=>{
+    const found=await db.prepare("SELECT r.fingerprint,(SELECT COUNT(*) FROM json_each(r.result_json) j JOIN projects p ON p.id=j.key AND p.revision=j.value AND p.archived=?) AS n FROM project_operation_receipts r WHERE r.operation_id=?").bind(archived,operationId).first<{fingerprint:string;n:number}>()
+    if(found){if(found.fingerprint===fingerprint&&Number(found.n)===projects.length)return true;throw conflict()}
+    return false
+  }
+  const response=(changed:number)=>({action,changed,ids:projects.map(p=>p.id)})
+  if(await replay())return c.json(response(0))
+  const now=Date.now()
+  try{
+    const [,updated]=await db.batch<{id:string}>([
+      projectGuard(db,"NOT EXISTS(SELECT 1 FROM project_operation_receipts WHERE operation_id=?) AND (SELECT COUNT(*) FROM json_each(?) j JOIN projects p ON p.id=json_extract(j.value,'$.id') AND p.is_inbox=0 AND p.revision=json_extract(j.value,'$.revision'))=?",[operationId,selection,projects.length]),
+      db.prepare("UPDATE projects SET archived=?1,status=CASE WHEN ?1=1 THEN 'archived' WHEN status='archived' THEN 'active' ELSE status END,archived_at=CASE WHEN ?1=1 THEN COALESCE(archived_at,?2) ELSE NULL END,revision=revision+1,updated_at=?2 WHERE archived<>?1 AND is_inbox=0 AND EXISTS(SELECT 1 FROM json_each(?3) j WHERE projects.id=json_extract(j.value,'$.id') AND projects.revision=json_extract(j.value,'$.revision')) RETURNING id").bind(archived,now,selection),
+      db.prepare('UPDATE settings SET projection_revision=projection_revision+1 WHERE id=1 AND changes()>0'),
+      db.prepare("INSERT INTO project_operation_receipts(operation_id,fingerprint,result_json,created_at) SELECT ?,?,json_group_object(p.id,p.revision),? FROM projects p JOIN json_each(?) j ON p.id=json_extract(j.value,'$.id')").bind(operationId,fingerprint,now,selection),
+    ])
+    return c.json(response(updated?.results.length??0))
+  }catch(error){
+    if(projectGuardFailed(error)){if(await replay())return c.json(response(0));throw conflict()}
+    throw error
+  }
+})
+
+nativeRoutes.post('/native/projects/:id/merge',async c=>{
+  const sourceId=readId(c),{targetId,revision:expected,targetRevision}=await readBody(c,projectMerge)
+  if(sourceId===targetId)throw invalid('Choose a different target project.')
+  if(sourceId===INBOX_ID||targetId===INBOX_ID)throw invalid('The Inbox project cannot be merged.')
+  const db=c.env.DB,now=Date.now()
+  const [source,target]=await Promise.all([sourceId,targetId].map(id=>db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first<NativeProjectRow>()))
+  if(!source||!target)throw notFound()
+  if(source.is_inbox||target.is_inbox)throw invalid('The Inbox project cannot be merged.')
+  if(source.archived)throw conflict()
+  if(target.archived)throw invalid('Restore the target project before merging.')
+  if((expected!==undefined&&source.revision!==expected)||(targetRevision!==undefined&&target.revision!==targetRevision))throw conflict()
+  try{
+    const [,moved]=await db.batch<{n:number}>([
+      projectGuard(db,
+        "EXISTS(SELECT 1 FROM projects WHERE id=? AND revision=? AND archived=0 AND is_inbox=0) AND EXISTS(SELECT 1 FROM projects WHERE id=? AND revision=? AND archived=0 AND is_inbox=0) AND NOT EXISTS(SELECT 1 FROM ega_project_map m JOIN projects p ON p.ega_project_id=m.ega_project_id WHERE p.id=? AND m.project_id NOT IN (?,?))",
+        [sourceId,source.revision,targetId,target.revision,sourceId,sourceId,targetId]),
+      db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE project_id=?').bind(sourceId),
+      db.prepare('UPDATE tasks SET project_id=?,revision=revision+1,updated_at=? WHERE project_id=?').bind(targetId,now,sourceId),
+      db.prepare('UPDATE project_links SET project_id=?,revision=revision+1 WHERE project_id=?').bind(targetId,sourceId),
+      db.prepare('UPDATE items SET project_id=?,revision=revision+1 WHERE project_id=?').bind(targetId,sourceId),
+      db.prepare('UPDATE routine_blocks SET project_id=?,updated_at=? WHERE project_id=?').bind(targetId,now,sourceId),
+      db.prepare('UPDATE daily_work_blocks SET project_id=?,updated_at=? WHERE project_id=?').bind(targetId,now,sourceId),
+      db.prepare('INSERT OR IGNORE INTO ega_project_map(ega_project_id,project_id,metadata_applied,imported_at) SELECT ega_project_id,?,1,? FROM projects WHERE id=? AND ega_project_id IS NOT NULL').bind(targetId,now,sourceId),
+      db.prepare('UPDATE ega_project_map SET project_id=? WHERE project_id=?').bind(targetId,sourceId),
+      db.prepare("UPDATE projects SET archived=1,status='archived',archived_at=?,ega_project_id=NULL,revision=revision+1,updated_at=? WHERE id=?").bind(now,now,sourceId),
+      db.prepare('UPDATE projects SET ega_project_id=COALESCE(ega_project_id,?),revision=revision+1,updated_at=? WHERE id=?').bind(source.ega_project_id,now,targetId),
+      ...rollupStatements(db),
+      bumpRevision(db),
+    ])
+    return c.json({sourceId,targetId,movedTasks:Number(moved?.results[0]?.n??0),archived:true})
+  }catch(error){if(projectGuardFailed(error))throw conflict();throw error}
+})
+
 async function checkProject(db: D1Database, projectId: string) {
-  const project = await db.prepare('SELECT id FROM projects WHERE id = ?').bind(projectId).first()
+  const project = await db.prepare('SELECT id,archived FROM projects WHERE id = ?').bind(projectId).first<{id:string;archived:number}>()
   if (!project) throw invalid('That project does not exist.')
+  if(project.archived)throw invalid('That project is archived. Restore it first.')
 }
 
 nativeRoutes.get('/native/tasks/counts', async (c) => {
@@ -441,7 +546,7 @@ nativeRoutes.get('/native/tasks', async (c) => {
     where.push(rewritten)
   }
 
-  if (!q.includeArchived) where.push(q.view ? LIVE_TASKS : 't.archived_at IS NULL')
+  if (!q.includeArchived) where.push(LIVE_TASKS)
   if(q.timerEligible) where.push(LIVE_TASKS,"t.status IN ('todo','in_progress','review')")
   if (q.projectId) add('t.project_id = ?', q.projectId)
   if (q.status) add('t.status = ?', q.status)
@@ -517,7 +622,8 @@ nativeRoutes.post('/native/tasks', async (c) => {
   const now = Date.now()
   const status = input.status ?? 'todo'
   const id = newId('t')
-  await db.batch([
+  try{await db.batch([
+    projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[projectId]),
     db.prepare(
       'INSERT INTO tasks (id, project_id, title, description, status, priority, estimate_minutes, focus_pin, due_date, planned_for_date, completed_at, created_at, updated_at)' +
         ' VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)',
@@ -527,7 +633,7 @@ nativeRoutes.post('/native/tasks', async (c) => {
       status === 'done' ? now : null, now,
     ),
     bumpRevision(db),
-  ])
+  ])}catch(error){if(projectGuardFailed(error))throw conflict();throw error}
   return c.json(await loadTask(db, id), 201)
 })
 
@@ -537,7 +643,7 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
   const db = c.env.DB
   const current = await db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<TaskRow>()
   if (!current) throw notFound()
-  if (input.projectId) await checkProject(db, input.projectId)
+  if (input.projectId && input.projectId!==current.project_id) await checkProject(db, input.projectId)
   const start = input.startDate !== undefined ? input.startDate : current.start_date
   const due = input.dueDate !== undefined ? input.dueDate : current.due_date
   if (start && due && due < start) throw invalid('The due date is before the start date.')
@@ -558,7 +664,10 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
     recurrenceJson = JSON.stringify(built)
   }
   const completing = status === 'done' && current.status !== 'done'
-  const [updated] = await db.batch<TaskRow>([
+  const moveGuard=input.projectId&&input.projectId!==current.project_id?[projectGuard(db,'EXISTS(SELECT 1 FROM projects WHERE id=? AND archived=0)',[input.projectId])]:[]
+  let result:D1Result<TaskRow>[]
+  try{result=await db.batch<TaskRow>([
+    ...moveGuard,
     db.prepare(
       'UPDATE tasks SET title = COALESCE(?1, title), project_id = COALESCE(?2, project_id),' +
         ' description = CASE WHEN ?3 = 1 THEN ?4 ELSE description END, status = ?5, priority = COALESCE(?6, priority),' +
@@ -590,8 +699,8 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
     ...(completing ? recurrenceStatements(db, id, recurrenceJson, now, newId('t')) : []),
     ...rollupStatements(db),
     bumpRevision(db),
-  ])
-  if (!updated?.results[0]) throw conflict()
+  ])}catch(error){if(projectGuardFailed(error))throw conflict();throw error}
+  if (!result[moveGuard.length]?.results[0]) throw conflict()
   return c.json(await loadTask(db, id))
 })
 
