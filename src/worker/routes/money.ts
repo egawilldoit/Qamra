@@ -283,24 +283,27 @@ type ObligationStateEvent = { state?: string; to?: string; effectiveDate?: strin
 /**
  * State of an obligation as of `cutoff`, following EGA House money_outstanding_commitments_minor
  * with the cutoff included. Returns null when the obligation did not exist yet.
+ * With `startOfDay`, changes made on the cutoff day itself are left out.
  */
 function obligationStateAt(
   ob: { state: string; state_effective_date: string; state_history: string; created_at: number },
   cutoff: string,
   period: { start_date: string; timezone: string },
+  startOfDay = false,
 ): string | null {
+  const reached = (date: string) => (startOfDay ? date < cutoff : date <= cutoff)
   const history = parseJsonSafe<ObligationStateEvent[]>(ob.state_history, [])
   if (Array.isArray(history) && history.length > 0) {
     const events = history
       .map((e, i) => ({ state: e.state ?? e.to ?? 'pending', date: e.effectiveDate ?? e.date ?? '', version: e.version ?? i }))
-      .filter((e) => e.date !== '' && e.date <= cutoff)
+      .filter((e) => e.date !== '' && reached(e.date))
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.version - b.version))
     return events.length > 0 ? events[events.length - 1]!.state : 'pending'
   }
   const created = localDate(ob.created_at, period.timezone)
   if (created > cutoff) return null
   if (created === cutoff && !(cutoff === period.start_date && ob.state === 'pending')) return null
-  if (ob.state === 'pending' || ob.state_effective_date <= cutoff) return ob.state
+  if (ob.state === 'pending' || reached(ob.state_effective_date)) return ob.state
   return 'pending'
 }
 
@@ -476,9 +479,7 @@ async function commitmentsAt(db: D1Database, period: PeriodRow, cutoff: string, 
   let total = 0
   for (const ob of rows) {
     // On the first day of a period there is no previous day inside it; use the state at the start of that day.
-    const state = firstDay
-      ? obligationStateAt(ob, cutoff, period)
-      : obligationStateAt(ob, cutoff, period)
+    const state = obligationStateAt(ob, cutoff, period, firstDay)
     if (state === 'pending') total += Number(ob.amount_minor)
   }
   return total

@@ -154,7 +154,8 @@ test('money domain math matches EGA House formulas on centime fixtures', () => {
   assert.equal(ro.choices.length, 2)
 })
 
-test('money API: period, movements, obligations pay/undo, caps, day close and rollover', async () => {
+test('money API: period, movements, obligations pay/undo, caps, day close and rollover', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-29T12:00:00Z') })
   const { call } = setup()
 
   const p = await call('POST', '/api/native/money/periods', {
@@ -413,22 +414,26 @@ test('money API: booking dates stay in the period, opening movements are refused
   assert.equal((db.prepare('SELECT state FROM money_obligations WHERE id = ?').get(bill.body.id) as { state: string }).state, 'paid')
 })
 
-test('money API: paying a fixed bill today does not raise the start-of-day daily reference', async () => {
-  const { db, call } = setup()
-  const today = new Date().toISOString().slice(0, 10)
-  const monthStart = today.slice(0, 7) + '-01'
-  const [y, m] = today.split('-').map(Number)
-  const monthEnd = new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10)
-  const p = await call('POST', '/api/native/money/periods', { startDate: monthStart, endDate: monthEnd, openingAmountMinor: 100_000 })
-  assert.equal(p.status, 201, JSON.stringify(p.body))
-  const bill = await call('POST', '/api/native/money/obligations', { periodId: p.body.id, description: 'Rent', amountMinor: 25_000, dueDate: today, purpose: 'fixed' })
-  assert.equal(bill.status, 201, JSON.stringify(bill.body))
-  // The bill existed before today, so it is part of today's start-of-day commitments.
-  db.prepare('UPDATE money_obligations SET created_at = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, bill.body.id)
-  const before = await call('GET', '/api/native/money/summary')
-  const paid = await call('POST', '/api/native/money/obligations/' + bill.body.id + '/pay', { version: bill.body.version, paidDate: today })
-  assert.equal(paid.status, 200, JSON.stringify(paid.body))
-  const after = await call('GET', '/api/native/money/summary')
-  assert.equal(before.body.dailyAllowance.available, true)
-  assert.equal(after.body.dailyAllowance.referenceMinor, before.body.dailyAllowance.referenceMinor)
-})
+// The first day of a period has no day before it, so it follows its own rule.
+for (const day of ['2026-12-01', '2026-12-15']) {
+  test('money API: paying a fixed bill today does not raise the start-of-day daily reference (' + day + ')', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(day + 'T12:00:00Z') })
+    const { db, call } = setup()
+    const today = new Date().toISOString().slice(0, 10)
+    const monthStart = today.slice(0, 7) + '-01'
+    const [y, m] = today.split('-').map(Number)
+    const monthEnd = new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10)
+    const p = await call('POST', '/api/native/money/periods', { startDate: monthStart, endDate: monthEnd, openingAmountMinor: 100_000 })
+    assert.equal(p.status, 201, JSON.stringify(p.body))
+    const bill = await call('POST', '/api/native/money/obligations', { periodId: p.body.id, description: 'Rent', amountMinor: 25_000, dueDate: today, purpose: 'fixed' })
+    assert.equal(bill.status, 201, JSON.stringify(bill.body))
+    // The bill existed before today, so it is part of today's start-of-day commitments.
+    db.prepare('UPDATE money_obligations SET created_at = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, bill.body.id)
+    const before = await call('GET', '/api/native/money/summary')
+    const paid = await call('POST', '/api/native/money/obligations/' + bill.body.id + '/pay', { version: bill.body.version, paidDate: today })
+    assert.equal(paid.status, 200, JSON.stringify(paid.body))
+    const after = await call('GET', '/api/native/money/summary')
+    assert.equal(before.body.dailyAllowance.available, true)
+    assert.equal(after.body.dailyAllowance.referenceMinor, before.body.dailyAllowance.referenceMinor)
+  })
+}
