@@ -24,7 +24,8 @@
     }
   ],
   // "vpc_services": [{ "binding": "HERMES_VPC", "service_id": "<vpc service id>" }],
-  "triggers": { "crons": ["* * * * *"] },
+  // The second trigger is Google Calendar. Its text must match CALENDAR_CRON in src/worker/index.ts.
+  "triggers": { "crons": ["* * * * *", "*/2 * * * *"] },
   "observability": {
     "enabled": true,
     // Invocation logs would record request URLs.
@@ -36,10 +37,12 @@
     "ACCESS_AUD": "",
     "EGA_MCP_URL": "",
     "T3_MCP_URL": "",
+    // Optional Google Calendar: the client ID of your own OAuth client.
+    "GOOGLE_CLIENT_ID": "",
     "HERMES_MCP_URL": "http://hermes-gateway.internal/mcp",
     // Optional Web Push (VAPID). Push stays disabled until all three values are set.
     "VAPID_PUBLIC_KEY": "",
     "VAPID_SUBJECT": "mailto:you@example.com"
   }
-  // Secrets: OWNER_EMAIL, GRANT_KEYS, HERMES_GATEWAY_TOKEN, VAPID_PRIVATE_KEY (optional, for Web Push)
+  // Secrets: OWNER_EMAIL, GRANT_KEYS, HERMES_GATEWAY_TOKEN, VAPID_PRIVATE_KEY (optional, for Web Push), GOOGLE_CLIENT_SECRET (optional, for Google Calendar)
 }

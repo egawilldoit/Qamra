@@ -26,6 +26,7 @@ Browser ── Cloudflare Access ── Worker ── D1
              cron, every minute ──┼── EGA House MCP   (OAuth, public HTTPS)
                                   ├── T3 Code MCP     (OAuth, public HTTPS)
                                   └── Hermes gateway  (Workers VPC, loopback on the host)
+             cron, every 2 min ───── Google Calendar MCP (OAuth, optional)
 ```
 
 - One Worker serves the API and the static files. It verifies the signed Access token on **every** request, static files included. A missing setting denies everyone.
@@ -88,6 +89,7 @@ You need Node 22.19 or later, pnpm, and a Cloudflare zone with Zero Trust turned
    - `GRANT_KEYS`: `{"1":"<base64 of 32 random bytes>"}`. It encrypts stored grants. To rotate, add a higher number and keep the old one.
    - `HERMES_GATEWAY_TOKEN`: at least 32 random characters, the same as on the gateway.
    - `VAPID_PRIVATE_KEY` (optional): base64url P-256 private key for Web Push notifications.
+   - `GOOGLE_CLIENT_SECRET` (optional): see [Google Calendar](#google-calendar).
 8. **Connect.** Open Settings, then Connections. Nothing syncs until you connect a source. On the consent page allow changes if you want to act from Qamra. With read-only access the dashboard still works and the buttons stay hidden.
 
 ### T3 Code endpoint
@@ -106,6 +108,27 @@ Run `t3 mcp url` on the machine that runs T3 Code and set the result as `T3_MCP_
 
 An empty incident list does not prove health. Hermes evaluates alerts elsewhere, and Qamra never triggers that.
 
+
+### Google Calendar
+
+Optional. Your events appear in Today and Upcoming, and every Qamra task with a day becomes an all-day event in one calendar you choose. Qamra talks to [Google's own Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server).
+
+1. In the Google Cloud console create an OAuth client with the redirect URI `<APP_ORIGIN>/api/oauth/google/callback`. Google's [personal-use setup](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=web&isAgent=true) is the short way: it turns on the APIs, and access does not expire. To do it by hand:
+   - Turn on the Google Calendar API and the Calendar MCP API.
+   - Choose the type **Web application** and tick **Use this client for an AI-powered agent**. Without it Google refuses the calendar requests.
+   - For an external app in **Testing**, add yourself as a test user. Google then ends the access after seven days, so publish the app or use the personal setup if the sync must keep running.
+2. Set `GOOGLE_CLIENT_ID` in `wrangler.local.jsonc`, keep both cron triggers from the example file, and store the secret: `pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET --config wrangler.local.jsonc`
+3. Apply the migrations and deploy.
+4. In Google Calendar create a calendar named **Qamra**. Google's server cannot create one for you.
+5. In Qamra open Settings, then Connections, and press **Connect** under Google Calendar. Allow both permissions.
+
+What the sync does:
+
+- It runs about every five minutes, and within about two minutes of a task change. It covers the last 7 and the next 60 days.
+- Renaming, moving, finishing or canceling a task updates its event. Moving the event to another day moves the task. If both moved, Qamra wins.
+- An hour you give a task's event in Google is kept. An event you delete in Google stays deleted until the task gets another day.
+- Events that Qamra did not create are only read. Task events send no mail, ring no reminder and block no time.
+- Disconnecting removes the cached events and the stored access. Events already in Google stay there.
 
 ### Phone app (PWA) and Web Push notifications
 

@@ -265,7 +265,8 @@ function classifyToolError(payload: unknown, text: string | undefined): Connecto
     if (code === 'RATE_LIMITED') return new ConnectorError('rate_limited', Date.now() + 60_000)
   }
   const failure = new ConnectorError('tool_error')
-  failure.detail = safeDetail(reported, text)
+  // Google answers in prose, so a missing record is recognised by its words.
+  failure.detail = text && /\b(?:not found|notFound|NOT_FOUND|has been deleted)\b/.test(text.slice(0, 2_000)) ? 'not_found' : safeDetail(reported, text)
   return failure
 }
 

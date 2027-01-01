@@ -4,12 +4,17 @@ import { ConnectorError } from './errors'
 export class Budget {
   calls = 0
   bytes = 0
-  constructor(
-    readonly maxCalls: number,
-    readonly maxBytes: number,
-    readonly deadline: number,
-    readonly callTimeoutMs: number,
-  ) {}
+  // Plain fields, so the test runner can load this file without compiling it.
+  readonly maxCalls: number
+  readonly maxBytes: number
+  readonly deadline: number
+  readonly callTimeoutMs: number
+  constructor(maxCalls: number, maxBytes: number, deadline: number, callTimeoutMs: number) {
+    this.maxCalls = maxCalls
+    this.maxBytes = maxBytes
+    this.deadline = deadline
+    this.callTimeoutMs = callTimeoutMs
+  }
 
   startCall(): AbortSignal {
     const remaining = this.deadline - Date.now()

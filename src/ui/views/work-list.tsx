@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { formatWeekdayDate,useNow } from '../lib/format'
 import { addDays, localDate } from '../../domain/time'
 import { Button } from '../components/button'
+import { EventList, useCalendarEvents } from '../components/calendar'
 import { PageHeader } from '../components/section'
 import { SkeletonRows } from '../components/states'
 import { Heading } from '@astryxdesign/core/Heading'
@@ -88,6 +89,18 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
       : view === 'upcoming' ? (task.plannedForDate && task.plannedForDate > today ? task.plannedForDate : [task.startDate, task.dueDate].filter((d): d is string => !!d && d > today).sort()[0] ?? '') : ''
   const days = new Map<string, typeof tasks>()
   for (const task of tasks) { const day = dayOf(task); days.set(day, [...(days.get(day) ?? []), task]) }
+  // Events join the days that are loaded. Later days wait for "Load more", so the order never lies.
+  const agenda = useCalendarEvents(addDays(today, 1), addDays(today, 30), view === 'upcoming').data
+  const events = new Map<string, NonNullable<typeof agenda>['data']>()
+  if (agenda && view === 'upcoming' && !q.trim() && !query.isLoading) {
+    const last = query.hasNextPage ? [...days.keys()].at(-1) ?? '' : '9999'
+    for (const event of agenda.data) {
+      const day = event.firstDate > today ? event.firstDate : addDays(today, 1)
+      if (day <= last) events.set(day, [...(events.get(day) ?? []), event])
+    }
+    for (const day of events.keys()) if (!days.has(day)) days.set(day, [])
+  }
+  const ordered = view === 'upcoming' ? [...days.entries()].sort(([a], [b]) => (a || '9999').localeCompare(b || '9999')) : [...days.entries()]
   const dayName = (day: string) => !day ? 'No date' : day === today ? 'Today' : day === addDays(today, 1) ? 'Tomorrow' : day === addDays(today, -1) ? 'Yesterday' : formatWeekdayDate(day)
 
   return (
@@ -109,7 +122,7 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
         </div>
       ) : query.isLoading ? (
         <SkeletonRows rows={5} />
-      ) : tasks.length === 0 ? (
+      ) : tasks.length === 0 && events.size === 0 ? (
         <div className="rounded-panel border border-dashed border-line px-5 py-8 text-center">
           <p className="text-sm font-medium text-ink">
             {q.trim() ? 'No tasks match “' + q.trim() + '”.' : meta.empty}
@@ -118,11 +131,12 @@ function WorkListView({ view }: { view: Exclude<TaskViewKey, 'today' | 'all_open
       ) : (
         <div className="space-y-3">
           {BY_PROJECT.includes(view) ? <ProjectTaskGroups tasks={tasks} today={today} label={meta.title + ' tasks'} initial={Infinity} />
-            : Array.from(days.entries()).map(([day, rows]) => <section key={day} className="space-y-1">
-              {view === 'inbox' ? null : <Stack direction="horizontal" align="center" gap={2} paddingInline={2} paddingBlockStart={2}><Heading level={2} className="text-sm font-semibold text-ink">{dayName(day)}</Heading><Text size="sm" color="secondary" hasTabularNumbers>{rows.length}</Text></Stack>}
-              <ul aria-label={meta.title + ' tasks' + (day ? ' ' + day : '')}>
+            : ordered.map(([day, rows]) => <section key={day} className="space-y-1">
+              {view === 'inbox' ? null : <Stack direction="horizontal" align="center" gap={2} paddingInline={2} paddingBlockStart={2}><Heading level={2} className="text-sm font-semibold text-ink">{dayName(day)}</Heading>{rows.length ? <Text size="sm" color="secondary" hasTabularNumbers>{rows.length}</Text> : null}</Stack>}
+              {agenda && events.has(day) ? <EventList events={events.get(day) ?? []} day={day} zone={agenda.zone} label={'Calendar events ' + day} /> : null}
+              {rows.length ? <ul aria-label={meta.title + ' tasks' + (day ? ' ' + day : '')}>
                 {rows.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={view !== 'inbox'} />)}
-              </ul>
+              </ul> : null}
             </section>)}
 
           {query.hasNextPage ? (

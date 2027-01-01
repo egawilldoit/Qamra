@@ -9,6 +9,7 @@ import { addDays, localDate } from '../../domain/time'
 import type { PlanBlock } from '../../domain/types'
 import type { TodayDto } from '../../shared/api'
 import { Button, IconButton } from '../components/button'
+import { DayAgenda } from '../components/calendar'
 import { ItemList } from '../components/item-row'
 import { Loaded } from '../components/loader'
 import { Age } from '../components/moon-phase'
@@ -147,6 +148,7 @@ export function TodayView() {
     {header}
     {stale}
     <Text color="secondary">{selectedDate<today?'Open tasks that still belong to this day, and what you finished on it.':'Tasks planned, starting or due on this day.'}</Text>
+    <DayAgenda day={selectedDate}/>
     {quickAdd}
     {picks.length+also.length+evening.length+done.length===0?<Text color="secondary">Nothing on this day.</Text>:null}
     <DaySection title="Picked for this day" rows={picks} date={today}/>
@@ -170,6 +172,7 @@ export function TodayView() {
       <Stack className="qamra-day-grid">
         <Stack gap={6} className="min-w-0">
           <FocusPanel data={data} onShutdown={()=>setShutdownOpen(true)}/>
+          <DayAgenda day={today}/>
           {rest.length?<Section title={running&&!picks.some(t=>t.id===running.taskId)?'Today’s plan':'After that'}>
             <ol aria-label="Picks in order">{rest.map(task=><TaskRow key={task.id} task={task} today={today} position={picks.indexOf(task)+1}/>)}</ol>
           </Section>:null}

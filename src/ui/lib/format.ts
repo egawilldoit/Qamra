@@ -212,6 +212,7 @@ export const ERROR_TEXT: Record<string, string> = {
   forbidden: 'The source denied access. Check the account permissions and reconnect.',
   contract_mismatch:
     'The source response did not match the expected format. The connector may need an update.',
+  too_many_events: 'The calendar for your tasks holds too many events, so new tasks are not added. Choose one that only Qamra uses.',
   tool_error: 'A source tool failed. Try again later.',
   response_too_large:
     'The source response was too large. Reduce what it returns or try again later.',

@@ -460,3 +460,31 @@ export type ItemDetailDto = ItemActionsDto & {
   projectOverride: boolean
   history: EventDto[]
 }
+
+// ------------------------------------------------------------- Google Calendar
+
+export type CalendarAccountDto = {
+  configured: boolean
+  state: 'disconnected' | 'connected' | 'expired'
+  calendars: { id: string; name: string; shown: boolean }[]
+  /** Where tasks with a day are written. Null keeps tasks out of Google. */
+  taskCalendarId: string | null
+  taskCount: number
+  lastSuccessAt: number | null
+  errorCode: string | null
+}
+export type CalendarEventDto = {
+  /** An event id is unique only within its calendar. */
+  calendarId: string
+  id: string
+  /** Null while titles are turned off in Settings. */
+  title: string | null
+  allDay: boolean
+  startsAt: number | null
+  endsAt: number | null
+  firstDate: string
+  lastDate: string
+  url: string | null
+  taskId: string | null
+}
+export type CalendarEventsDto = { zone: string; state: CalendarAccountDto['state']; data: CalendarEventDto[] }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { SOURCE_LABEL } from '../../domain/labels'
 import type { ConnectionDto } from '../../shared/api'
 import { Button } from '../components/button'
+import { CalendarConnection } from '../components/calendar'
 import { ConfirmDialog } from '../components/confirm'
 import { useAnnounce } from '../components/live-region'
 import { Loaded } from '../components/loader'
@@ -225,6 +226,8 @@ function Connection({ connection, zone }: { connection: ConnectionDto; zone: str
   )
 }
 
+const sourceName = (id: ConnectionDto['id'] | 'google') => (id === 'google' ? 'Google Calendar' : SOURCE_LABEL[id])
+
 export function ConnectionsView() {
   const query = useConnections()
   const zone = useSettings().data?.ownerZone ?? 'UTC'
@@ -240,18 +243,19 @@ export function ConnectionsView() {
       <PageHeader title="Connections" />
       {result.connected ? (
         <p role="status" className="pb-2 font-medium">
-          {SOURCE_LABEL[result.connected]} is connected. The first sync starts within a minute.
+          {sourceName(result.connected)} is connected. The first sync starts within a minute.
         </p>
       ) : null}
       {result.failed ? (
         <p role="alert" className="pb-2 text-danger">
-          {SOURCE_LABEL[result.failed]} was not connected.{' '}
+          {sourceName(result.failed)} was not connected.{' '}
           {result.reason && ERROR_TEXT[result.reason] ? errorText(result.reason) : 'Start again from Connect.'}
         </p>
       ) : null}
+      <CalendarConnection />
       <Loaded query={query}>
         {({ data }) => (
-          <div className="divide-y divide-line">
+          <div className="divide-y divide-line border-t border-line">
             {data.map((connection) => (
               <Connection key={connection.id} connection={connection} zone={zone} />
             ))}

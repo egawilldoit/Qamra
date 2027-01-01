@@ -56,10 +56,12 @@ async function claimScopes(db: D1Database, only?: Provider): Promise<DueScope[]>
 /** One MCP session per source and pass, replaced once if its token is refused. */
 class ClientPool {
   readonly #clients = new Map<Provider, Promise<{ client: McpClient; token: string }>>()
-  constructor(
-    readonly env: Env,
-    readonly budget: Budget,
-  ) {}
+  readonly env: Env
+  readonly budget: Budget
+  constructor(env: Env, budget: Budget) {
+    this.env = env
+    this.budget = budget
+  }
 
   get(provider: Provider): Promise<{ client: McpClient; token: string }> {
     const current = this.#clients.get(provider)
