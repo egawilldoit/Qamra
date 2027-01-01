@@ -336,11 +336,13 @@ writeRoutes.patch('/settings', async (c) => {
   if (policyChanged) {
     // The new epoch discards any pass that started under the old policy.
     statements.push(db.prepare('UPDATE connections SET epoch = epoch + 1'))
+    statements.push(db.prepare('UPDATE calendar_account SET lease_token = NULL, lease_until = 0, next_attempt_at = 0 WHERE id = 1'))
     statements.push(
       ...(input.titlePolicy === 'alias'
         ? [
             db.prepare('UPDATE items SET title = NULL WHERE title IS NOT NULL'),
             db.prepare('UPDATE project_links SET label = NULL WHERE label IS NOT NULL'),
+            db.prepare('UPDATE calendar_events SET title = NULL WHERE title IS NOT NULL'),
           ]
         : [
             db

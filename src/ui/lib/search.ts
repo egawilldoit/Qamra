@@ -15,6 +15,10 @@ import { isPlanDate } from '../../domain/time'
 const TABS = ['work', 'money', 'tasks', 'agents', 'time'] as const
 const MONEY_SECTIONS = ['overview', 'movements', 'obligations', 'budget', 'close'] as const
 
+/** Google Calendar signs in like the sources do, but holds no agent work. */
+const CONNECTION_SOURCES = [...PROVIDERS, 'google'] as const
+type ConnectionSource = (typeof CONNECTION_SOURCES)[number]
+
 export type SearchTab = (typeof TABS)[number]
 export type SearchMoneySection = (typeof MONEY_SECTIONS)[number]
 
@@ -35,8 +39,8 @@ export type Search = {
   date?: string
   tab?: SearchTab
   section?: SearchMoneySection
-  connected?: Provider
-  failed?: Provider
+  connected?: ConnectionSource
+  failed?: ConnectionSource
   reason?: string
 }
 export type FilterKey = 'project' | 'source' | 'kind' | 'state' | 'delivery' | 'date'
@@ -62,8 +66,8 @@ export function parseSearch(raw: Record<string, unknown>): Search {
     date: typeof raw.date === 'string' && isPlanDate(raw.date) ? raw.date : undefined,
     tab: oneOf(TABS, raw.tab),
     section: oneOf(MONEY_SECTIONS, raw.section),
-    connected: oneOf(PROVIDERS, raw.connected),
-    failed: oneOf(PROVIDERS, raw.failed),
+    connected: oneOf(CONNECTION_SOURCES, raw.connected),
+    failed: oneOf(CONNECTION_SOURCES, raw.failed),
     reason: matching(/^[a-z_]{1,40}$/, raw.reason),
   }
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined)) as Search

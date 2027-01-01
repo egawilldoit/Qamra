@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import type { ErrorDto } from '../shared/api'
 import { requireOwner, requireSameOrigin } from './access'
+import { completeCalendarCallback, requestCalendarSync, syncCalendar } from './calendar'
 import { completeCallback, connectError } from './connections'
 import type { Env } from './env'
 import { ApiError, notFound } from './errors'
 import { type AppEnv, readProvider } from './routes/input'
 import { analyticsRoutes } from './routes/analytics'
+import { calendarRoutes } from './routes/calendar'
 import { moneyRoutes } from './routes/money'
 import { nativeRoutes } from './routes/native'
 import { searchRoutes } from './routes/search'
@@ -49,6 +51,9 @@ function withSecurityHeaders(response: Response, isPrivate: boolean): Response {
   return secured
 }
 
+/** Must match the second trigger in the Wrangler configuration. */
+const CALENDAR_CRON = '*/2 * * * *'
+
 const app = new Hono<AppEnv>()
 
 app.onError((error, c) => {
@@ -86,6 +91,23 @@ app.use('/api/*', async (c, next) => {
   c.res = withSecurityHeaders(c.res, true)
 })
 
+/** A task or project change reaches Google Calendar on the next calendar tick instead of the next full interval. */
+app.use('/api/native/*', async (c, next) => {
+  await next()
+  if (c.req.method !== 'GET' && c.res.ok && /\/native\/(?:tasks|projects|day-plan)/.test(c.req.path)) c.executionCtx.waitUntil(requestCalendarSync(c.env.DB))
+})
+
+app.get('/api/oauth/google/callback', async (c) => {
+  let result = 'connected=google'
+  try {
+    await completeCalendarCallback(c.env, c.get('subject'), new URL(c.req.url).searchParams)
+    c.executionCtx.waitUntil(syncCalendar(c.env))
+  } catch (error) {
+    result = `failed=google&reason=${connectError(error).code}`
+  }
+  return c.redirect(`/settings/connections?${result}`, 303)
+})
+
 app.get('/api/oauth/:provider/callback', async (c) => {
   const provider = readProvider(c, 'provider')
   let result = `connected=${provider}`
@@ -102,6 +124,7 @@ app.get('/api/oauth/:provider/callback', async (c) => {
 app.route('/api', readRoutes)
 app.route('/api', writeRoutes)
 app.route('/api', nativeRoutes)
+app.route('/api', calendarRoutes)
 app.route('/api', searchRoutes)
 app.route('/api', timerRoutes)
 app.route('/api', moneyRoutes)
@@ -124,6 +147,11 @@ app.get('*', async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(controller, env) {
+    // Its own trigger, so the calendar never shares a request or CPU allowance with the other sources.
+    if (controller.cron === CALENDAR_CRON) {
+      await syncCalendar(env)
+      return
+    }
     const minute = new Date(controller.scheduledTime).getUTCMinutes()
     if (minute === 17) await cleanup(env.DB)
     else await runPass(env)

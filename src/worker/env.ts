@@ -27,6 +27,10 @@ export type Env = {
   /** Secret. Bearer token shared with the Hermes gateway only. */
   HERMES_GATEWAY_TOKEN?: string
 
+  /** Google Calendar. Both come from the owner's own OAuth client; the second is a secret. */
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
+
   /** Web Push VAPID configuration. Push stays disabled unless all three are valid. */
   VAPID_PUBLIC_KEY?: string
   /** Secret. Base64url-encoded 32-byte P-256 private key. */
