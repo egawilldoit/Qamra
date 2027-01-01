@@ -99,7 +99,7 @@ export function planSync(input: {
     if (link.removed) {
       // Remembered until its day is over, also while the task is finished or put aside, so reopening it brings nothing back.
       if (!task || link.eventDate < today) ops.push(forget)
-      else if (task.day !== link.eventDate && wanted(task)) ops.push(make(task))
+      else if (complete && task.day !== link.eventDate && wanted(task)) ops.push(make(task))
       continue
     }
     if (!task || !task.live || task.day === null) {

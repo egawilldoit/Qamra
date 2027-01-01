@@ -481,6 +481,9 @@ test('planning rules: incomplete lists prove nothing, and copies are ignored', (
   assert.deepEqual(plan({ remote: [] }), ['check'])
   assert.deepEqual(plan({ remote: [], complete: false }), [])
   assert.deepEqual(plan({ remote: [], links: [], complete: false }), [])
+  const deleted = { ...link, removed: true, eventDate: day(2) }
+  assert.deepEqual(plan({ remote: [], links: [deleted] }), ['create'])
+  assert.deepEqual(plan({ remote: [], links: [deleted], complete: false }), [])
   assert.deepEqual(plan({ remote: [event, { ...event, id: 'copy', date: day(4) }] }), [])
   assert.deepEqual(plan({ remote: [{ ...event, title: 'My name for it' }] }), [], 'a name given in Google stays')
   assert.deepEqual(plan({ tasks: [] }), ['delete'])
