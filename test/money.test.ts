@@ -415,7 +415,7 @@ test('money API: booking dates stay in the period, opening movements are refused
 })
 
 // The first day of a period has no day before it, so it follows its own rule.
-for (const day of ['2026-12-01', '2026-12-15']) {
+for (const [day, reference] of [['2026-12-01', 2_419], ['2026-12-15', 4_411]] as const) {
   test('money API: paying a fixed bill today does not raise the start-of-day daily reference (' + day + ')', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse(day + 'T12:00:00Z') })
     const { db, call } = setup()
@@ -434,6 +434,19 @@ for (const day of ['2026-12-01', '2026-12-15']) {
     assert.equal(paid.status, 200, JSON.stringify(paid.body))
     const after = await call('GET', '/api/native/money/summary')
     assert.equal(before.body.dailyAllowance.available, true)
-    assert.equal(after.body.dailyAllowance.referenceMinor, before.body.dailyAllowance.referenceMinor)
+    assert.equal(before.body.dailyAllowance.referenceMinor, reference)
+    assert.equal(after.body.dailyAllowance.referenceMinor, reference)
   })
 }
+
+test('money API: a bill made later does not change the reference of an earlier day, even when its payment is backdated', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T12:00:00Z') })
+  const { call } = setup()
+  const p = await call('POST', '/api/native/money/periods', { startDate: '2026-12-01', endDate: '2026-12-31', openingAmountMinor: 100_000 })
+  const bill = await call('POST', '/api/native/money/obligations', { periodId: p.body.id, description: 'Rent', amountMinor: 25_000, dueDate: '2026-12-20', purpose: 'fixed' })
+  const first = async () => (await call('GET', '/api/native/money/summary?date=2026-12-01')).body.dailyAllowance.referenceMinor
+  assert.equal(await first(), 3_225)
+  const paid = await call('POST', '/api/native/money/obligations/' + bill.body.id + '/pay', { version: bill.body.version, paidDate: '2026-12-01' })
+  assert.equal(paid.status, 200, JSON.stringify(paid.body))
+  assert.equal(await first(), 3_225)
+})

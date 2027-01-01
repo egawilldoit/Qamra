@@ -113,7 +113,10 @@ An empty incident list does not prove health. Hermes evaluates alerts elsewhere,
 
 Optional. Your events appear in Today and Upcoming, and every Qamra task with a day becomes an all-day event in one calendar you choose. Qamra talks to [Google's own Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server).
 
-1. In the Google Cloud console create an OAuth client of type **Web application** for your own account, with the redirect URI `<APP_ORIGIN>/api/oauth/google/callback`, and turn on the Calendar API and the Calendar MCP API.
+1. In the Google Cloud console create an OAuth client with the redirect URI `<APP_ORIGIN>/api/oauth/google/callback`. Google's [personal-use setup](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=web&isAgent=true) is the short way: it turns on the APIs, and access does not expire. To do it by hand:
+   - Turn on the Google Calendar API and the Calendar MCP API.
+   - Choose the type **Web application** and tick **Use this client for an AI-powered agent**. Without it Google refuses the calendar requests.
+   - For an external app in **Testing**, add yourself as a test user. Google then ends the access after seven days, so publish the app or use the personal setup if the sync must keep running.
 2. Set `GOOGLE_CLIENT_ID` in `wrangler.local.jsonc`, keep both cron triggers from the example file, and store the secret: `pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET --config wrangler.local.jsonc`
 3. Apply the migrations and deploy.
 4. In Google Calendar create a calendar named **Qamra**. Google's server cannot create one for you.

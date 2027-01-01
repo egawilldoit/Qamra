@@ -14,6 +14,8 @@ CREATE TABLE calendar_account (
   pending_nonce TEXT,
   pending_key_version INTEGER,
   pending_expires_at INTEGER,
+  -- The sign-in Google is answering right now. Connect and Disconnect clear it, so an older answer cannot be stored.
+  completing_hash TEXT,
   -- [{ id, name, shown, syncedAt }]
   calendars TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(calendars)),
   calendars_at INTEGER NOT NULL DEFAULT 0,
@@ -23,9 +25,13 @@ CREATE TABLE calendar_account (
   failures INTEGER NOT NULL DEFAULT 0,
   next_attempt_at INTEGER NOT NULL DEFAULT 0,
   lease_token TEXT,
-  lease_until INTEGER NOT NULL DEFAULT 0
+  lease_until INTEGER NOT NULL DEFAULT 0,
+  -- Goes up when a choice changes. A running pass keeps its lease, but may no longer store what it read.
+  epoch INTEGER NOT NULL DEFAULT 1,
+  -- Written into every event Qamra creates. A link to a task alone never makes an event Qamra's.
+  event_tag TEXT NOT NULL
 );
-INSERT INTO calendar_account (id) VALUES (1);
+INSERT INTO calendar_account (id, event_tag) VALUES (1, lower(hex(randomblob(8))));
 
 CREATE TABLE calendar_events (
   calendar_id TEXT NOT NULL,
@@ -47,7 +53,7 @@ CREATE INDEX calendar_events_last_date ON calendar_events (last_date);
 CREATE TABLE calendar_task_links (
   task_id TEXT PRIMARY KEY NOT NULL,
   calendar_id TEXT NOT NULL,
-  -- NULL while the event is being created. A crash in between is repaired from the event's link back to the task.
+  -- NULL while the event is being created. A crash in between is repaired from the sync ID in the event.
   event_id TEXT,
   event_date TEXT NOT NULL,
   event_title TEXT NOT NULL,

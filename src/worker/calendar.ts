@@ -1,12 +1,12 @@
 import { ConnectorError, toFailure } from '../connectors/errors'
 import {
-  type CalendarEvent, type CalendarGrant, GoogleCalendar, type IssuedCalendarGrant,
-  asRemote, authorizeUrl, calendarGrant, exchangeCode, refreshCalendarGrant, revokeCalendarGrant,
+  type CalendarEvent, type CalendarGrant, type CalendarList, GoogleCalendar, type IssuedCalendarGrant,
+  asRemote, authorizeUrl, calendarGrant, exchangeCode, isGone, refreshCalendarGrant, revokeCalendarGrant,
 } from '../connectors/google/calendar'
 import { Budget } from '../connectors/http'
 import { base64url } from '../connectors/oauth'
 import { all, bumpRevision, readSettings } from '../db/rows'
-import { SYNC_AHEAD_DAYS, SYNC_BACK_DAYS, type SyncOp, type SyncTask, type TaskLink, planSync } from '../domain/calendar'
+import { SYNC_AHEAD_DAYS, SYNC_BACK_DAYS, type SyncOp, type SyncTask, type TaskLink, eventTitle, planSync } from '../domain/calendar'
 import { addDays, localDate } from '../domain/time'
 import { open, seal, sha256 } from './crypto'
 import type { Env } from './env'
@@ -29,10 +29,11 @@ export type AccountRow = {
   state: 'disconnected' | 'connected' | 'expired'
   ciphertext: string | null; nonce: string | null; key_version: number | null; expires_at: number | null
   pending_hash: string | null; pending_owner_hash: string | null; pending_ciphertext: string | null
-  pending_nonce: string | null; pending_key_version: number | null; pending_expires_at: number | null
+  pending_nonce: string | null; pending_key_version: number | null; pending_expires_at: number | null; completing_hash: string | null
   calendars: string; calendars_at: number; task_calendar_id: string | null
   last_success_at: number | null; error_code: string | null; failures: number
   next_attempt_at: number; lease_token: string | null; lease_until: number
+  epoch: number; event_tag: string
 }
 
 export const readAccount = async (db: D1Database): Promise<AccountRow> => {
@@ -65,7 +66,7 @@ export async function connectCalendar(env: Env, subject: string): Promise<string
   const sealed = await seal(env.GRANT_KEYS ?? '', 'calendar:pending:' + hash, { verifier })
   await env.DB.prepare(
     `UPDATE calendar_account SET pending_hash = ?1, pending_owner_hash = ?2, pending_ciphertext = ?3,
-       pending_nonce = ?4, pending_key_version = ?5, pending_expires_at = ?6 WHERE id = 1`,
+       pending_nonce = ?4, pending_key_version = ?5, pending_expires_at = ?6, completing_hash = NULL WHERE id = 1`,
   ).bind(hash, await sha256(subject), sealed.ciphertext, sealed.nonce, sealed.key_version, Date.now() + SESSION_MS).run()
   return url
 }
@@ -80,7 +81,7 @@ export async function completeCalendarCallback(env: Env, subject: string, query:
   const row = await readAccount(db)
   const used = await db.prepare(
     `UPDATE calendar_account SET pending_hash = NULL, pending_owner_hash = NULL, pending_ciphertext = NULL,
-       pending_nonce = NULL, pending_key_version = NULL, pending_expires_at = NULL
+       pending_nonce = NULL, pending_key_version = NULL, pending_expires_at = NULL, completing_hash = ?1
      WHERE id = 1 AND pending_hash = ?1 RETURNING id`,
   ).bind(hash).first()
   if (!used || row.pending_hash !== hash || (row.pending_expires_at ?? 0) <= Date.now() || row.pending_owner_hash !== (await sha256(subject))) {
@@ -95,19 +96,30 @@ export async function completeCalendarCallback(env: Env, subject: string, query:
 
   // Nothing is stored until Google has answered with this account's calendars.
   const settings = await readSettings(db)
-  const google = new GoogleCalendar(issued.grant.accessToken, newBudget(), settings.planning_zone, env.APP_ORIGIN ?? '')
+  const google = new GoogleCalendar(issued.grant.accessToken, newBudget(), { zone: settings.planning_zone, origin: env.APP_ORIGIN ?? '', tag: row.event_tag })
   const listed = await google.calendars().finally(() => google.close())
   const calendars = mergeCalendars(storedCalendars(row), listed)
-  const kept = listed.find(({ id }) => id === row.task_calendar_id) ?? listed.find(({ name }) => name.trim().toLowerCase() === 'qamra')
-  await db.batch([
+  const kept = calendars.find(({ id }) => id === row.task_calendar_id) ?? calendars.find(isQamra)
+  const statements = [
+    projectGuard(db, 'EXISTS(SELECT 1 FROM calendar_account WHERE id = 1 AND completing_hash = ?)', [hash]),
     db.prepare(
       `UPDATE calendar_account SET state = 'connected', calendars = ?1, calendars_at = ?2, task_calendar_id = ?3,
-         error_code = NULL, failures = 0, next_attempt_at = 0, lease_token = NULL, lease_until = 0 WHERE id = 1`,
+         error_code = NULL, failures = 0, next_attempt_at = 0, completing_hash = NULL, epoch = epoch + 1 WHERE id = 1`,
     ).bind(JSON.stringify(calendars), Date.now(), kept?.id ?? null),
     await grantStatement(env, issued),
     bumpRevision(db),
-  ])
+  ]
+  try {
+    await db.batch(statements)
+  } catch (error) {
+    if (!projectGuardFailed(error)) throw error
+    // Disconnected, or started again, while Google was answering.
+    if ((await readAccount(db)).state === 'disconnected') await revokeCalendarGrant(issued.grant)
+    throw new ConnectorError('forbidden')
+  }
 }
+
+const isQamra = (calendar: { name: string }) => calendar.name.trim().toLowerCase() === 'qamra'
 
 async function grantStatement(env: Env, issued: IssuedCalendarGrant) {
   const sealed = await seal(env.GRANT_KEYS ?? '', GRANT_CONTEXT, issued.grant)
@@ -120,17 +132,19 @@ async function readGrant(env: Env, row: AccountRow): Promise<CalendarGrant> {
   return calendarGrant.parse(await open(env.GRANT_KEYS ?? '', GRANT_CONTEXT, { ciphertext: row.ciphertext, nonce: row.nonce, key_version: row.key_version }))
 }
 
-/** Google's own holiday and birthday calendars start hidden. */
-function mergeCalendars(before: StoredCalendar[], listed: { id: string; name: string }[]): StoredCalendar[] {
+/** Google's own holiday and birthday calendars start hidden. Only a complete list proves that a calendar is gone. */
+function mergeCalendars(before: StoredCalendar[], { calendars: listed, complete }: CalendarList): StoredCalendar[] {
   const known = new Map(before.map((calendar) => [calendar.id, calendar]))
-  let room = LIMITS.shown - listed.filter(({ id }) => known.get(id)?.shown).length
-  return listed.map(({ id, name }) => {
+  const found = new Set(listed.map(({ id }) => id))
+  const unlisted = complete ? [] : before.filter(({ id }) => !found.has(id))
+  let room = LIMITS.shown - unlisted.filter(({ shown }) => shown).length - listed.filter(({ id }) => known.get(id)?.shown).length
+  return listed.map(({ id, name }): StoredCalendar => {
     const old = known.get(id)
     if (old) return { ...old, name }
     const shown = !id.endsWith('@group.v.calendar.google.com') && room > 0
     if (shown) room -= 1
     return { id, name, shown, syncedAt: 0 }
-  })
+  }).concat(unlisted)
 }
 
 /** Local access ends first. Events already in Google stay there. */
@@ -146,7 +160,7 @@ export async function disconnectCalendar(env: Env): Promise<{ revokedAtSource: b
     db.prepare(
       `UPDATE calendar_account SET state = 'disconnected', ciphertext = NULL, nonce = NULL, key_version = NULL, expires_at = NULL,
          pending_hash = NULL, pending_owner_hash = NULL, pending_ciphertext = NULL, pending_nonce = NULL,
-         pending_key_version = NULL, pending_expires_at = NULL, calendars = '[]', calendars_at = 0, task_calendar_id = NULL,
+         pending_key_version = NULL, pending_expires_at = NULL, completing_hash = NULL, epoch = epoch + 1, calendars = '[]', calendars_at = 0, task_calendar_id = NULL,
          last_success_at = NULL, error_code = NULL, failures = 0, lease_token = NULL, lease_until = 0 WHERE id = 1`,
     ),
     db.prepare('DELETE FROM calendar_events'),
@@ -169,8 +183,8 @@ export async function chooseCalendars(env: Env, input: { shownIds?: string[] | u
   const next = calendars.map((calendar) => (shown ? { ...calendar, shown: shown.has(calendar.id), syncedAt: shown.has(calendar.id) && !calendar.shown ? 0 : calendar.syncedAt } : calendar))
   const taskCalendarId = input.taskCalendarId === undefined ? row.task_calendar_id : input.taskCalendarId
   await db.batch([
-    // A pass that started with the old choice may not store its result.
-    db.prepare('UPDATE calendar_account SET calendars = ?1, task_calendar_id = ?2, next_attempt_at = 0, lease_token = NULL, lease_until = 0 WHERE id = 1')
+    // A pass that started with the old choice finishes its writes alone, but may not store what it read.
+    db.prepare('UPDATE calendar_account SET calendars = ?1, task_calendar_id = ?2, next_attempt_at = 0, epoch = epoch + 1 WHERE id = 1')
       .bind(JSON.stringify(next), taskCalendarId),
     db.prepare('DELETE FROM calendar_events WHERE calendar_id NOT IN (SELECT value FROM json_each(?1))')
       .bind(JSON.stringify([...next.filter((calendar) => calendar.shown).map(({ id }) => id), ...(taskCalendarId ? [taskCalendarId] : [])])),
@@ -198,10 +212,13 @@ export async function syncCalendar(env: Env, options: { now?: boolean } = {}): P
   let failure: ConnectorError | null = null
   let report = { written: 0, moved: 0, failed: 0, more: false }
   try {
-    report = await runPass(env, row, token)
+    report = await runPass(env, row, token, options.now ?? false)
+    if (report.failed) failure = new ConnectorError('tool_error')
   } catch (error) {
     failure = projectGuardFailed(error) ? new ConnectorError('lease_lost') : toFailure(error)
     if (failure.code !== 'lease_lost') await recordFailure(db, row, token, failure)
+    // A choice changed meanwhile: start over with it on the next tick.
+    else await db.prepare('UPDATE calendar_account SET lease_token = NULL, lease_until = 0, next_attempt_at = 0 WHERE id = 1 AND lease_token = ?1').bind(token).run()
   }
   // Counts only. Calendar names and titles never reach the log.
   console.log(JSON.stringify({ event: 'calendar_sync', outcome: failure?.code ?? 'ok', detail: failure?.detail, duration_ms: Date.now() - startedAt, ...report }))
@@ -228,17 +245,21 @@ const isExpiring = (row: AccountRow) => (row.expires_at ?? 0) - REFRESH_MARGIN_M
 const leaseGuard = (db: D1Database, token: string) =>
   projectGuard(db, 'EXISTS(SELECT 1 FROM calendar_account WHERE id = 1 AND lease_token = ?)', [token])
 
+/** Also fails once the owner changed a choice, signed in again or hid titles. */
+const choiceGuard = (db: D1Database, token: string, epoch: number) =>
+  projectGuard(db, 'EXISTS(SELECT 1 FROM calendar_account WHERE id = 1 AND lease_token = ? AND epoch = ?)', [token, epoch])
+
 /** The lease means one pass at a time renews the token. */
 async function usableGrant(env: Env, row: AccountRow, token: string): Promise<CalendarGrant> {
   const client = requireClient(env)
   const grant = await readGrant(env, row)
   if (!isExpiring(row)) return grant
   const issued = await refreshCalendarGrant(client, grant)
-  await env.DB.batch([leaseGuard(env.DB, token), await grantStatement(env, issued)])
+  await env.DB.batch([choiceGuard(env.DB, token, row.epoch), await grantStatement(env, issued)])
   return issued.grant
 }
 
-async function runPass(env: Env, row: AccountRow, token: string) {
+async function runPass(env: Env, row: AccountRow, token: string, asked: boolean) {
   const db = env.DB
   const settings = await readSettings(db)
   const zone = settings.planning_zone
@@ -246,21 +267,28 @@ async function runPass(env: Env, row: AccountRow, token: string) {
   const from = addDays(today, -SYNC_BACK_DAYS)
   const to = addDays(today, SYNC_AHEAD_DAYS + 1)
   const grant = await usableGrant(env, row, token)
-  const google = new GoogleCalendar(grant.accessToken, newBudget(), zone, env.APP_ORIGIN ?? '')
+  const google = new GoogleCalendar(grant.accessToken, newBudget(), { zone, origin: env.APP_ORIGIN ?? '', tag: row.event_tag })
   try {
     let calendars = storedCalendars(row)
-    // Also after a failure: a calendar deleted in Google is the likely reason.
-    const listed = row.calendars_at + CALENDAR_LIST_MS <= Date.now() || row.failures > 0 ? await google.calendars() : null
+    // Also when asked, to find a calendar just made, and after a failure: a calendar deleted in Google is the likely reason.
+    const listed = asked || row.calendars_at + CALENDAR_LIST_MS <= Date.now() || row.failures > 0 ? await google.calendars() : null
     if (listed) calendars = mergeCalendars(calendars, listed)
     const report = { written: 0, moved: 0, failed: 0, more: false }
-    const taskCalendar = calendars.some(({ id }) => id === row.task_calendar_id) ? row.task_calendar_id : null
+    const known = new Set(storedCalendars(row).map(({ id }) => id))
+    // A new calendar named Qamra is taken at once. One the owner has already passed over is not.
+    const taskCalendar = (row.task_calendar_id === null
+      ? calendars.find((calendar) => !known.has(calendar.id) && isQamra(calendar))
+      : calendars.find(({ id }) => id === row.task_calendar_id))?.id ?? null
     const cached: { calendarId: string; events: CalendarEvent[]; complete: boolean }[] = []
     const shown = new Set(calendars.filter((calendar) => calendar.shown).map(({ id }) => id))
 
     const hasLinks = taskCalendar !== null || (await db.prepare('SELECT 1 FROM calendar_task_links LIMIT 1').first()) !== null
+    let problem: string | null = null
     if (hasLinks) {
       const remote = taskCalendar ? await google.events(taskCalendar, from, to, LIMITS.pages) : { events: [], complete: true }
-      await syncTasks({ db, google, token, today, zone, taskCalendar, ...remote, report })
+      await syncTasks({ db, google, token, today, taskCalendar, ...remote, report })
+      // Said out loud, because nothing new is written while the list is cut short.
+      if (!remote.complete) problem = 'too_many_events'
       // A task is already in Qamra's lists. Here it appears only once it has an hour.
       if (taskCalendar) cached.push({ calendarId: taskCalendar, complete: remote.complete, events: remote.events.filter((event) => (event.taskId ? !event.allDay : shown.has(taskCalendar))) })
     }
@@ -273,17 +301,18 @@ async function runPass(env: Env, row: AccountRow, token: string) {
     const changes = await cacheStatements(db, cached, settings.title_policy === 'titles', from)
     const lost = listed ? storedCalendars(row).filter(({ id }) => !calendars.some((calendar) => calendar.id === id)).map(({ id }) => id) : []
     if (lost.length) changes.push(db.prepare('DELETE FROM calendar_events WHERE calendar_id IN (SELECT value FROM json_each(?1))').bind(JSON.stringify(lost)))
+    if (report.failed) problem = 'tool_error'
     const waiting = calendars.some((calendar) => calendar.shown && calendar.id !== taskCalendar && calendar.syncedAt === 0)
     await db.batch([
-      leaseGuard(db, token),
+      choiceGuard(db, token, row.epoch),
       ...changes,
       db.prepare(
         `UPDATE calendar_account SET calendars = ?1, calendars_at = CASE WHEN ?2 = 1 THEN ?3 ELSE calendars_at END, last_success_at = ?3,
            error_code = ?4, failures = 0, task_calendar_id = ?6, next_attempt_at = CASE WHEN ?5 = 1 THEN 0 ELSE next_attempt_at END,
            lease_token = NULL, lease_until = 0 WHERE id = 1`,
-      ).bind(JSON.stringify(calendars), listed ? 1 : 0, Date.now(), report.failed ? 'tool_error' : null, (report.more && !report.failed) || waiting ? 1 : 0, taskCalendar),
+      ).bind(JSON.stringify(calendars), listed ? 1 : 0, Date.now(), problem, (report.more && !report.failed) || waiting ? 1 : 0, taskCalendar),
       // The pages poll this number, so it moves only when they would show something else.
-      ...(changes.length || report.moved || row.last_success_at === null || row.error_code !== (report.failed ? 'tool_error' : null) ? [bumpRevision(db)] : []),
+      ...(changes.length || report.moved || row.last_success_at === null || row.error_code !== problem || listed ? [bumpRevision(db)] : []),
     ])
     return report
   } finally {
@@ -336,7 +365,7 @@ async function cacheStatements(db: D1Database, read: { calendarId: string; event
 type LinkRow = { task_id: string; calendar_id: string; event_id: string | null; event_date: string; event_title: string; removed: number }
 
 async function syncTasks(input: {
-  db: D1Database; google: GoogleCalendar; token: string; today: string; zone: string; taskCalendar: string | null
+  db: D1Database; google: GoogleCalendar; token: string; today: string; taskCalendar: string | null
   events: CalendarEvent[]; complete: boolean
   report: { written: number; moved: number; failed: number; more: boolean }
 }) {
@@ -359,7 +388,7 @@ async function syncTasks(input: {
     today, tasks, complete: input.complete, remote: input.events.map(asRemote),
     // No calendar for tasks means every link belongs to one that is no longer chosen.
     links, calendarId: taskCalendar ?? '',
-  }).filter((op) => taskCalendar !== null || op.kind === 'delete' || op.kind === 'forget')
+  }).filter((op) => taskCalendar !== null || op.kind === 'delete' || op.kind === 'recover' || op.kind === 'forget')
 
   const free = ops.filter((op) => op.kind === 'adopt' || op.kind === 'forget').slice(0, LIMITS.adopts)
   const calls = ops.filter((op) => op.kind !== 'adopt' && op.kind !== 'forget')
@@ -429,16 +458,35 @@ async function syncTasks(input: {
         }
         const task = tasks.find(({ id }) => id === op.taskId)
         const link = links.find(({ taskId }) => taskId === op.taskId)
-        if (!task || !link || task.done || task.day === null) return
-        if (task.day !== link.eventDate) {
-          // Both moved. Qamra wins, as it does for events in the list.
-          await google.update(calendarId, op.eventId, { date: task.day, time: event.time })
-          report.written += 1
-          saved.push({ taskId: op.taskId, eventId: op.eventId, date: task.day, title: link.eventTitle })
-        } else if (event.firstDate !== link.eventDate) {
+        if (!task || !link || task.day === null) return
+        const planned = task.done || task.day === link.eventDate ? null : task.day
+        if (!task.done && planned === null) {
           // Moved further than one pass reads. The task follows here too.
-          await moveTask(op.taskId, task.revision, event.firstDate)
+          if (event.firstDate !== link.eventDate) await moveTask(op.taskId, task.revision, event.firstDate)
+          return
         }
+        // Finished, or moved on both sides. Qamra wins, as it does for events in the list.
+        const title = eventTitle(task)
+        if (planned || title !== link.eventTitle) {
+          await google.update(calendarId, op.eventId, { ...(title === link.eventTitle ? {} : { title }), ...(planned ? { date: planned } : {}), time: event.time })
+          report.written += 1
+        }
+        saved.push({ taskId: op.taskId, eventId: op.eventId, date: planned ?? event.firstDate, title })
+        return
+      }
+      case 'recover': {
+        try {
+          const { events } = await google.events(op.calendarId, op.date, addDays(op.date, 1), 1)
+          const event = events.find(({ taskId }) => taskId === op.taskId)
+          if (event) {
+            await google.remove(op.calendarId, event.id)
+            report.written += 1
+          }
+        } catch (error) {
+          // The old calendar itself is gone.
+          if (!isGone(error)) throw error
+        }
+        forgotten.push(op.taskId)
         return
       }
       case 'move':

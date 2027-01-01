@@ -74,6 +74,7 @@ test('calendar events beside tasks, and the Google Calendar connection',async({p
   await google.getByRole('button',{name:'Disconnect'}).click()
   await page.getByRole('button',{name:'Disconnect',exact:true}).last().click()
   await expect(google.getByText('Not connected')).toBeVisible()
+  expect((await (await request.get(`/api/calendar/events?from=${day(0)}&to=${day(7)}`)).json()).data).toEqual([])
   await page.goto('/')
   await expect(page.getByRole('heading',{level:1,name:'Today'})).toBeVisible()
   await expect(agenda).toHaveCount(0)

@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Hono } from 'hono'
 import { readEvent } from '../src/connectors/google/calendar.ts'
-import { planSync, taskIdIn, type RemoteEvent, type SyncTask, type TaskLink } from '../src/domain/calendar.ts'
-import { addDays, localDate } from '../src/domain/time.ts'
+import { planSync, syncId, taskIdIn, type RemoteEvent, type SyncTask, type TaskLink } from '../src/domain/calendar.ts'
+import { addDays, localDate, zonedParts } from '../src/domain/time.ts'
 import { calendarRoutes } from '../src/worker/routes/calendar.ts'
 import { completeCalendarCallback, requestCalendarSync, syncCalendar } from '../src/worker/calendar.ts'
 import { ApiError } from '../src/worker/errors.ts'
@@ -53,6 +53,10 @@ class FakeGoogle {
   loseCreateAnswers = false
   /** Events the list leaves out although they exist. */
   hidden = new Set<string>()
+  /** Runs while Google is working on a call, before it answers. */
+  during: ((tool: string) => Promise<void>) | null = null
+  rejectCreates = false
+  calendarPages = 1
   #next = 1
   of(calendar: string) { if (!this.events.has(calendar)) this.events.set(calendar, new Map()); return this.events.get(calendar)! }
   get tasks() { return this.of('qamra@group.calendar.google.com') }
@@ -82,14 +86,21 @@ class FakeGoogle {
     const span = () => args.allDay
       ? { start: { date: args.startTime.slice(0, 10) }, end: { date: args.endTime.slice(0, 10) } }
       : { start: { dateTime: args.startTime + '+01:00' }, end: { dateTime: args.startTime + '+01:00' } }
+    await this.during?.(name)
     switch (name) {
-      case 'list_calendars': return answer({ calendars: this.calendars })
+      case 'list_calendars': {
+        const size = Math.ceil(this.calendars.length / this.calendarPages), at = Number(args.pageToken ?? 0)
+        return answer({ calendars: this.calendars.slice(at * size, (at + 1) * size), ...(at + 1 < this.calendarPages ? { nextPageToken: String(at + 1) } : {}) })
+      }
       case 'list_events': {
         const first = (e: GoogleEvent) => e.start.date ?? e.start.dateTime!.slice(0, 10)
-        return answer({ events: [...events.values()].filter((e) => !this.hidden.has(e.id) && e.status !== 'cancelled' && first(e) >= args.startTime.slice(0, 10) && first(e) < args.endTime.slice(0, 10)) })
+        const found = [...events.values()].filter((e) => !this.hidden.has(e.id) && e.status !== 'cancelled' && first(e) >= args.startTime.slice(0, 10) && first(e) < args.endTime.slice(0, 10))
+        const at = Number(args.pageToken ?? 0)
+        return answer({ events: found.slice(at, at + args.pageSize), ...(found.length > at + args.pageSize ? { nextPageToken: String(at + args.pageSize) } : {}) })
       }
       case 'get_event': { const event = events.get(args.eventId); return event ? answer(event) : missing() }
       case 'create_event': {
+        if (this.rejectCreates) return Response.json({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text: 'Refused' }] } })
         const id = 'g' + this.#next++
         events.set(id, { id, summary: args.summary, description: args.description, ...span() })
         return this.loseCreateAnswers ? new Response('', { status: 502 }) : answer(events.get(id))
@@ -240,7 +251,8 @@ test('an hour given in Google is kept when the day changes, and shows in Qamra',
   await sync()
   const update = google.writes().at(-1)!.args
   assert.equal(update.allDay, undefined)
-  assert.match(update.startTime, new RegExp('^' + day(3) + 'T\\d\\d:00:00$'))
+  const { hour } = zonedParts(Date.parse(day(1) + 'T14:00:00+01:00'), ZONE)
+  assert.equal(update.startTime, day(3) + 'T' + String(hour).padStart(2, '0') + ':00:00')
 })
 
 test('an event deleted in Google stays deleted until the task gets another day', async (t) => {
@@ -251,6 +263,9 @@ test('an event deleted in Google stays deleted until the task gets another day',
   await sync(); await sync()
   assert.equal(google.tasks.size, 0)
   assert.equal(get("SELECT planned_for_date p FROM tasks WHERE id='a'").p, day(1), 'the task itself is untouched')
+  db.exec("UPDATE tasks SET status='done' WHERE id='a'"); await sync()
+  db.exec("UPDATE tasks SET status='todo' WHERE id='a'"); await sync()
+  assert.equal(google.tasks.size, 0, 'finishing and reopening does not bring it back')
   db.exec(`UPDATE tasks SET planned_for_date='${day(2)}' WHERE id='a'`)
   await sync()
   assert.equal(google.tasks.size, 1)
@@ -291,6 +306,103 @@ test('a lost answer or a new sign-in never makes a second event', async (t) => {
   assert.equal(get('SELECT COUNT(*) n FROM calendar_task_links').n, 0)
   await signIn(); await sync(); await sync()
   assert.equal(google.tasks.size, 1)
+})
+
+test('a link to a task does not make the owner’s event Qamra’s', async (t) => {
+  const { google, task, sync, db } = await setup(t)
+  google.tasks.set('own', { id: 'own', summary: 'External appointment', description: 'See ' + ORIGIN + '/?task=a', start: { date: day(1) }, end: { date: day(2) } })
+  task('a')
+  await sync(); await sync()
+  db.exec("UPDATE tasks SET status='canceled' WHERE id='a'")
+  await sync()
+  assert.deepEqual([...google.tasks.values()].map((e) => e.summary), ['External appointment'])
+})
+
+test('a choice or policy change during a create makes no second event and hides titles', async (t) => {
+  const { google, task, sync, call, env, db, get } = await setup(t)
+  google.of('me@example.com').set('m1', { id: 'm1', summary: 'Dentist', start: { date: day(1) }, end: { date: day(2) } })
+  task('a')
+  google.during = async (tool) => {
+    if (tool !== 'create_event') return
+    google.during = null
+    db.exec("UPDATE settings SET title_policy='alias'")
+    assert.equal((await call('PATCH', '/api/calendar', { shownIds: ['me@example.com'] })).status, 200)
+    assert.equal(await syncCalendar(env, { now: true }), 'idle', 'one writer at a time')
+  }
+  await sync()
+  assert.equal(get('SELECT COUNT(*) n FROM calendar_events WHERE title IS NOT NULL').n, 0)
+  assert.equal(get('SELECT event_id e FROM calendar_task_links').e, 'g1')
+  await syncCalendar(env); await syncCalendar(env)
+  assert.equal(google.tasks.size, 1)
+  assert.deepEqual({ ...get('SELECT COUNT(*) n, COUNT(title) titles FROM calendar_events') }, { n: 1, titles: 0 })
+})
+
+test('a lost create is cleaned up when another calendar is chosen', async (t) => {
+  const { google, task, sync, call, db } = await setup(t)
+  task('a')
+  google.loseCreateAnswers = true
+  await sync()
+  google.loseCreateAnswers = false
+  assert.equal(google.tasks.size, 1)
+  await call('PATCH', '/api/calendar', { taskCalendarId: 'me@example.com' })
+  db.exec('UPDATE calendar_account SET next_attempt_at = 0')
+  await sync(); await sync()
+  assert.equal(google.tasks.size, 0)
+  assert.equal(google.of('me@example.com').size, 1)
+})
+
+test('Disconnect wins over a sign-in that Google is still answering', async (t) => {
+  const { google, call, signIn, get } = await setup(t, { connect: false })
+  google.during = async () => { google.during = null; await call('POST', '/api/calendar/disconnect') }
+  await assert.rejects(signIn(), { code: 'forbidden' })
+  assert.deepEqual({ ...get('SELECT state, ciphertext FROM calendar_account') }, { state: 'disconnected', ciphertext: null })
+})
+
+test('calendars on later pages are found, and a new one named Qamra is used after Sync now', async (t) => {
+  const { google, task, sync, call, signIn } = await setup(t, { connect: false })
+  const made = google.calendars.splice(1, 1)[0]!
+  await signIn()
+  task('a')
+  await sync()
+  assert.equal(google.tasks.size, 0)
+  google.calendars.push(made)
+  google.calendarPages = 3
+  assert.deepEqual((await call('POST', '/api/calendar/sync')).body, { ok: true, busy: false })
+  assert.equal((await call('GET', '/api/calendar')).body.taskCalendarId, made.id)
+  assert.equal(google.tasks.size, 1)
+  google.calendarPages = 4; google.calendars.unshift({ id: 'x', summary: 'X' })
+  await call('POST', '/api/calendar/sync')
+  assert.equal((await call('GET', '/api/calendar')).body.taskCalendarId, made.id, 'a cut-short list proves nothing')
+  assert.equal(google.tasks.size, 1)
+  await call('PATCH', '/api/calendar', { taskCalendarId: null })
+  await call('POST', '/api/calendar/sync')
+  assert.equal((await call('GET', '/api/calendar')).body.taskCalendarId, null, 'Nowhere stays chosen')
+})
+
+test('refused writes and an overfull calendar are reported', async (t) => {
+  const { google, task, call } = await setup(t)
+  task('a')
+  google.rejectCreates = true
+  assert.deepEqual((await call('POST', '/api/calendar/sync')).body, { ok: false, busy: false })
+  assert.equal((await call('GET', '/api/calendar')).body.errorCode, 'tool_error')
+  google.rejectCreates = false
+  for (let i = 0; i < 1251; i += 1) google.tasks.set('x' + i, { id: 'x' + i, summary: 'X', start: { date: day(2) }, end: { date: day(3) } })
+  await call('POST', '/api/calendar/sync')
+  assert.equal((await call('GET', '/api/calendar')).body.errorCode, 'too_many_events')
+})
+
+test('a task finished after its event moved far away is still marked', async (t) => {
+  const { google, task, sync, db } = await setup(t)
+  task('a')
+  await sync()
+  const event = [...google.tasks.values()][0]!
+  event.start = { date: day(200) }; event.end = { date: day(201) }
+  db.exec("UPDATE tasks SET status='done' WHERE id='a'")
+  await sync()
+  assert.deepEqual([event.summary, event.start.date], ['✓ Task a', day(200)])
+  const calls = google.calls.filter(({ tool }) => tool === 'get_event').length
+  await sync()
+  assert.equal(google.calls.filter(({ tool }) => tool === 'get_event').length, calls, 'looked up once')
 })
 
 test('the owner’s own events are shown and never written', async (t) => {
@@ -379,6 +491,8 @@ test('events are placed on days in the planning zone', () => {
   const midnight = at({ dateTime: '2027-01-05T22:00:00+01:00' }, { dateTime: '2027-01-06T00:00:00+01:00' })
   assert.equal(midnight.firstDate, midnight.lastDate)
   assert.equal(readEvent({ id: 'e', status: 'cancelled', start: { date: '2027-01-05' } }, ZONE, ORIGIN), null)
-  assert.equal(taskIdIn('Planned in Qamra: ' + ORIGIN + '/?task=t_1-2</a>', ORIGIN), 't_1-2')
-  assert.equal(taskIdIn('https://evil.test/?task=t_1', ORIGIN), null)
+  const tag = '0123456789abcdef'
+  assert.equal(taskIdIn('Planned in Qamra<br>' + syncId('t_1-2.b', tag) + '</p>', tag), 't_1-2.b')
+  assert.equal(taskIdIn(ORIGIN + '/?task=t_1', tag), null)
+  assert.equal(taskIdIn(syncId('t_1', 'fedcba9876543210'), tag), null)
 })

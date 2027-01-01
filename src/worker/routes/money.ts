@@ -291,6 +291,7 @@ function obligationStateAt(
   period: { start_date: string; timezone: string },
   startOfDay = false,
 ): string | null {
+  const created = localDate(ob.created_at, period.timezone)
   const reached = (date: string) => (startOfDay ? date < cutoff : date <= cutoff)
   const history = parseJsonSafe<ObligationStateEvent[]>(ob.state_history, [])
   if (Array.isArray(history) && history.length > 0) {
@@ -298,9 +299,10 @@ function obligationStateAt(
       .map((e, i) => ({ state: e.state ?? e.to ?? 'pending', date: e.effectiveDate ?? e.date ?? '', version: e.version ?? i }))
       .filter((e) => e.date !== '' && reached(e.date))
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.version - b.version))
-    return events.length > 0 ? events[events.length - 1]!.state : 'pending'
+    if (events.length > 0) return events[events.length - 1]!.state
+    // Nothing had happened to it yet, so it counts only if it was there.
+    return created > cutoff ? null : 'pending'
   }
-  const created = localDate(ob.created_at, period.timezone)
   if (created > cutoff) return null
   if (created === cutoff && !(cutoff === period.start_date && ob.state === 'pending')) return null
   if (ob.state === 'pending' || reached(ob.state_effective_date)) return ob.state

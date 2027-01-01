@@ -31,7 +31,7 @@ export type RemoteEvent = {
   date: string
   /** Local start time as HH:MM:SS, or null for an all-day event. */
   time: string | null
-  /** The task this event links back to. */
+  /** The task Qamra created this event for. */
   taskId: string | null
 }
 
@@ -45,16 +45,20 @@ export type SyncOp =
   | { kind: 'move'; taskId: string; revision: number; date: string }
   /** Not in the list. Only Google can say whether it was deleted or moved far away. */
   | { kind: 'check'; taskId: string; eventId: string }
+  /** Another calendar was chosen while the answer to a create was lost. Its event, if any, goes first. */
+  | { kind: 'recover'; taskId: string; calendarId: string; date: string }
   | { kind: 'forget'; taskId: string }
 
 export const eventTitle = (task: Pick<SyncTask, 'title' | 'done'>) => (task.done ? DONE_MARK : '') + task.title
 
-/** The id inside a link such as https://qamra.example/?task=t_1, kept in the event's description. */
-export function taskIdIn(description: string | undefined, origin: string): string | null {
-  if (!description || !origin) return null
-  const at = description.indexOf(origin + '/?task=')
-  if (at < 0) return null
-  return /^[A-Za-z0-9_.-]{1,80}/.exec(description.slice(at + origin.length + 7))?.[0] ?? null
+/**
+ * Proof that Qamra created the event, kept in its description. The tag is random and appears nowhere else,
+ * so an event of the owner's that links to a task is never taken for one of these.
+ */
+export const syncId = (taskId: string, tag: string) => `Sync ID: ${taskId}.${tag}`
+export function taskIdIn(description: string | undefined, tag: string): string | null {
+  if (!description || !/^[0-9a-f]{8,}$/.test(tag)) return null
+  return new RegExp(`Sync ID: ([A-Za-z0-9_.-]{1,80})\\.${tag}(?![A-Za-z0-9])`).exec(description)?.[1] ?? null
 }
 
 export function planSync(input: {
@@ -88,13 +92,20 @@ export function planSync(input: {
 
     if (link.calendarId !== calendarId) {
       // Another calendar was chosen. Days that are over keep their history there.
-      ops.push(eventId && !link.removed && link.eventDate >= today ? { kind: 'delete', taskId, calendarId: link.calendarId, eventId } : forget)
+      if (link.removed || link.eventDate < today) ops.push(forget)
+      else ops.push(eventId ? { kind: 'delete', taskId, calendarId: link.calendarId, eventId } : { kind: 'recover', taskId, calendarId: link.calendarId, date: link.eventDate })
+      continue
+    }
+    if (link.removed) {
+      // Remembered until its day is over, also while the task is finished or put aside, so reopening it brings nothing back.
+      if (!task || link.eventDate < today) ops.push(forget)
+      else if (task.day !== link.eventDate && wanted(task)) ops.push(make(task))
       continue
     }
     if (!task || !task.live || task.day === null) {
       const existing = eventId ?? byTask.get(taskId)?.id
       // A finished task that is archived later stays in the calendar as what was done.
-      const keep = !existing || link.removed || link.eventTitle.startsWith(DONE_MARK)
+      const keep = !existing || link.eventTitle.startsWith(DONE_MARK)
       ops.push(keep ? forget : { kind: 'delete', taskId, calendarId, eventId: existing })
       continue
     }
@@ -103,11 +114,6 @@ export function planSync(input: {
       if (found) ops.push(adopt(taskId, found))
       else if (wanted(task)) { if (complete) ops.push(make(task)) }
       else ops.push(forget)
-      continue
-    }
-    if (link.removed) {
-      if (task.done) ops.push(forget)
-      else if (task.day !== link.eventDate && wanted(task)) ops.push(make(task))
       continue
     }
 

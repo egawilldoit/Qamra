@@ -35,8 +35,8 @@ calendarRoutes.get('/calendar/events', async (c) => {
     readSettings(db),
     readAccount(db),
     all<Omit<CalendarEventDto, 'allDay'> & { allDay: number }>(db.prepare(
-      `SELECT event_id AS id, title, all_day AS allDay, starts_at AS startsAt, ends_at AS endsAt, first_date AS firstDate, last_date AS lastDate, url, task_id AS taskId
-       FROM calendar_events WHERE last_date >= ?1 AND first_date <= ?2 ORDER BY first_date, all_day DESC, starts_at, event_id LIMIT 500`,
+      `SELECT calendar_id AS calendarId, event_id AS id, title, all_day AS allDay, starts_at AS startsAt, ends_at AS endsAt, first_date AS firstDate, last_date AS lastDate, url, task_id AS taskId
+       FROM calendar_events WHERE last_date >= ?1 AND first_date <= ?2 ORDER BY first_date, all_day DESC, starts_at, calendar_id, event_id LIMIT 500`,
     ).bind(from, to)),
   ])
   return c.json({ zone: settings.planning_zone, state: account.state, data: data.map((event) => ({ ...event, allDay: event.allDay === 1 })) } satisfies CalendarEventsDto)

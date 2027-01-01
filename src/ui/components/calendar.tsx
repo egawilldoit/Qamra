@@ -48,7 +48,7 @@ export function EventList({ events, day, zone, label }: { events: CalendarEventD
       <Text as="span" size="sm" color={running ? 'accent' : 'secondary'} hasTabularNumbers className="w-24 shrink-0">{running ? 'Now' : when(event, day, zone)}</Text>
       <Text as="span" color={over ? 'secondary' : 'primary'} maxLines={2} className="min-w-0 flex-1">{event.title || 'Busy'}</Text>
     </>
-    return <li key={event.id}>
+    return <li key={JSON.stringify([event.calendarId, event.id])}>
       {event.taskId ? <button type="button" className={ROW} onClick={() => setSearch({ task: event.taskId ?? undefined })}>{body}</button>
         : event.url ? <a href={event.url} target="_blank" rel="noreferrer" className={ROW}>{body}<ExternalLink aria-label="Opens Google Calendar" className="size-3.5 shrink-0 text-ink-soft" /></a>
           : <Stack as="span" direction="horizontal" className={ROW}>{body}</Stack>}
@@ -58,7 +58,8 @@ export function EventList({ events, day, zone, label }: { events: CalendarEventD
 
 /** What already has a time today. It stays out of the way when there is nothing. */
 export function DayAgenda({ day }: { day: string }) {
-  const data = useCalendarEvents(day, day).data
+  const { data, error, refetch } = useCalendarEvents(day, day)
+  if (!data && error) return <Section title="Calendar"><ErrorState error={error} onRetry={() => void refetch()} /></Section>
   if (!data || data.data.length === 0) return null
   return <Section title="Calendar"><EventList events={data.data} day={day} zone={data.zone} label="Calendar events" /></Section>
 }
@@ -70,7 +71,7 @@ const STATE_TEXT = { disconnected: 'Not connected', connected: 'Connected', expi
 function useCalendarAction<T>(path: string, method: 'POST' | 'PATCH') {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (body?: T) => api<{ authorizeUrl?: string; busy?: boolean }>('/api/calendar' + path, { method, ...(body === undefined ? {} : { body }) }),
+    mutationFn: (body?: T) => api<{ authorizeUrl?: string; ok?: boolean; busy?: boolean }>('/api/calendar' + path, { method, ...(body === undefined ? {} : { body }) }),
     onSettled: () => client.invalidateQueries({ queryKey: KEY }),
   })
 }
@@ -121,7 +122,7 @@ function Account({ account }: { account: CalendarAccountDto }) {
     {connected ? <Choices account={account} /> : null}
     <Stack direction="horizontal" wrap="wrap" gap={2}>
       {connected
-        ? <Button variant="quiet" size="sm" pending={sync.isPending} onClick={() => sync.mutate(undefined, { onSuccess: ({ busy }) => announce(busy ? 'A sync is already running' : 'Google Calendar synced') })}>Sync now</Button>
+        ? <Button variant="quiet" size="sm" pending={sync.isPending} onClick={() => sync.mutate(undefined, { onSuccess: ({ ok, busy }) => announce(busy ? 'A sync is already running' : ok ? 'Google Calendar synced' : 'The sync did not finish') })}>Sync now</Button>
         : <Button size="sm" pending={connect.isPending} disabled={!account.configured} onClick={() => connect.mutate(undefined, { onSuccess: ({ authorizeUrl }) => { if (authorizeUrl) window.location.assign(authorizeUrl) } })}>{account.state === 'expired' ? 'Connect again' : 'Connect'}</Button>}
       {account.state !== 'disconnected' ? <Button variant="quiet" size="sm" onClick={() => setConfirming(true)}>Disconnect</Button> : null}
     </Stack>

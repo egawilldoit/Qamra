@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { RemoteEvent } from '../../domain/calendar'
-import { taskIdIn } from '../../domain/calendar'
+import { syncId, taskIdIn } from '../../domain/calendar'
 import { addDays, localDate, zonedParts } from '../../domain/time'
 import { ConnectorError } from '../errors'
 import { type Budget, readText } from '../http'
@@ -139,13 +139,13 @@ const isDay = (value: string | undefined): value is string => !!value && /^\d{4}
 const pad = (value: number) => String(value).padStart(2, '0')
 
 /** Null for what cannot be placed on a day, and for canceled events. */
-export function readEvent(raw: z.infer<typeof eventSchema>, zone: string, origin: string): CalendarEvent | null {
+export function readEvent(raw: z.infer<typeof eventSchema>, zone: string, tag: string): CalendarEvent | null {
   if (raw.status === 'cancelled' || !raw.start) return null
   const base = {
     id: raw.id,
     title: (raw.summary ?? '').trim().slice(0, 300),
     url: raw.htmlLink?.startsWith('https://') ? raw.htmlLink : null,
-    taskId: taskIdIn(raw.description, origin),
+    taskId: taskIdIn(raw.description, tag),
   }
   if (isDay(raw.start.date)) {
     // Google's last day of an all-day event is the day after it.
@@ -165,15 +165,19 @@ export function readEvent(raw: z.infer<typeof eventSchema>, zone: string, origin
   }
 }
 
+export type CalendarList = { calendars: { id: string; name: string }[]; complete: boolean }
+
 export const asRemote = (event: CalendarEvent): RemoteEvent => ({ id: event.id, title: event.title, date: event.firstDate, time: event.time, taskId: event.taskId })
 
 export class GoogleCalendar {
   readonly #mcp: McpClient
   readonly zone: string
   readonly origin: string
-  constructor(token: string, budget: Budget, zone: string, origin: string) {
-    this.zone = zone
-    this.origin = origin
+  readonly tag: string
+  constructor(token: string, budget: Budget, options: { zone: string; origin: string; tag: string }) {
+    this.zone = options.zone
+    this.origin = options.origin
+    this.tag = options.tag
     this.#mcp = new McpClient({ url: MCP_URL, era: 'session', fetcher: (request) => fetch(request), bearer: token, allowedTools: TOOLS, budget })
   }
 
@@ -183,9 +187,17 @@ export class GoogleCalendar {
     return parsed.data
   }
 
-  async calendars(): Promise<{ id: string; name: string }[]> {
-    const page = await this.#call(calendarPage, 'list_calendars', { pageSize: 100 })
-    return page.calendars.map(({ id, summary }) => ({ id, name: (summary ?? id).slice(0, 200) }))
+  /** When incomplete, a calendar that is missing here may still exist. */
+  async calendars(): Promise<CalendarList> {
+    const calendars: CalendarList['calendars'] = []
+    let pageToken: string | undefined
+    for (let page = 0; page < 3; page += 1) {
+      const result = await this.#call(calendarPage, 'list_calendars', { pageSize: 250, ...(pageToken ? { pageToken } : {}) })
+      calendars.push(...result.calendars.map(({ id, summary }) => ({ id, name: (summary ?? id).slice(0, 200) })))
+      pageToken = result.nextPageToken || undefined
+      if (!pageToken) return { calendars, complete: true }
+    }
+    return { calendars, complete: false }
   }
 
   /** From the start of one day to the start of another, in the planning zone. */
@@ -195,10 +207,10 @@ export class GoogleCalendar {
     for (let page = 0; page < maxPages; page += 1) {
       const result = await this.#call(eventPage, 'list_events', {
         calendarId, startTime: from + 'T00:00:00', endTime: to + 'T00:00:00', timeZone: this.zone,
-        orderBy: 'startTime', pageSize: 100, ...(pageToken ? { pageToken } : {}),
+        orderBy: 'startTime', pageSize: 250, ...(pageToken ? { pageToken } : {}),
       })
       for (const raw of result.events) {
-        const event = readEvent(raw, this.zone, this.origin)
+        const event = readEvent(raw, this.zone, this.tag)
         if (event) events.push(event)
       }
       pageToken = result.nextPageToken || undefined
@@ -210,7 +222,7 @@ export class GoogleCalendar {
   /** Null when the event is gone. */
   async event(calendarId: string, eventId: string): Promise<CalendarEvent | null> {
     try {
-      return readEvent(await this.#call(eventSchema, 'get_event', { calendarId, eventId }), this.zone, this.origin)
+      return readEvent(await this.#call(eventSchema, 'get_event', { calendarId, eventId }), this.zone, this.tag)
     } catch (error) {
       if (isGone(error)) return null
       throw error
@@ -220,7 +232,7 @@ export class GoogleCalendar {
   async create(calendarId: string, task: { id: string; title: string; date: string }): Promise<string> {
     const { id } = await this.#call(z.object({ id: z.string().min(1) }), 'create_event', {
       calendarId, summary: task.title, allDay: true, ...this.#day(task.date),
-      description: 'Planned in Qamra: ' + this.origin + '/?task=' + task.id,
+      description: 'Planned in Qamra: ' + this.origin + '/?task=' + task.id + '\n' + syncId(task.id, this.tag),
       // A plan for the day, not an appointment: it blocks no time, rings nothing and mails nobody.
       availability: 'AVAILABILITY_FREE', useDefaultReminders: false, notificationLevel: 'NONE',
     })
@@ -254,4 +266,4 @@ export class GoogleCalendar {
   #day = (date: string) => ({ startTime: date + 'T00:00:00', endTime: addDays(date, 1) + 'T00:00:00', timeZone: this.zone })
 }
 
-const isGone = (error: unknown) => error instanceof ConnectorError && error.code === 'tool_error' && error.detail === 'not_found'
+export const isGone = (error: unknown) => error instanceof ConnectorError && error.code === 'tool_error' && error.detail === 'not_found'

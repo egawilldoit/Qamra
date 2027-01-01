@@ -474,6 +474,8 @@ export type CalendarAccountDto = {
   errorCode: string | null
 }
 export type CalendarEventDto = {
+  /** An event id is unique only within its calendar. */
+  calendarId: string
   id: string
   /** Null while titles are turned off in Settings. */
   title: string | null
