@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { SOURCE_LABEL } from '../../domain/labels'
 import type { ConnectionDto } from '../../shared/api'
 import { Button } from '../components/button'
-import { CalendarConnection } from '../components/calendar'
+import { CalendarConnection, CalendarFeed } from '../components/calendar'
 import { ConfirmDialog } from '../components/confirm'
 import { useAnnounce } from '../components/live-region'
 import { Loaded } from '../components/loader'
@@ -252,6 +252,7 @@ export function ConnectionsView() {
           {result.reason && ERROR_TEXT[result.reason] ? errorText(result.reason) : 'Start again from Connect.'}
         </p>
       ) : null}
+      <CalendarFeed />
       <CalendarConnection />
       <Loaded query={query}>
         {({ data }) => (

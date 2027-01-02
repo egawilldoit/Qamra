@@ -3,9 +3,13 @@ import { ExternalLink } from 'lucide-react'
 import { useId, useState } from 'react'
 import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList'
 import { Heading } from '@astryxdesign/core/Heading'
+import { useClipboard } from '@astryxdesign/core/hooks'
+import { Link } from '@astryxdesign/core/Link'
+import { List, ListItem } from '@astryxdesign/core/List'
 import { Stack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
-import type { CalendarAccountDto, CalendarEventDto, CalendarEventsDto } from '../../shared/api'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import type { CalendarAccountDto, CalendarEventDto, CalendarEventsDto, CalendarFeedDto } from '../../shared/api'
 import { api } from '../lib/api'
 import { errorText, formatAge, formatClock, plural, useNow } from '../lib/format'
 import { useSetSearch } from '../lib/search'
@@ -64,7 +68,69 @@ export function DayAgenda({ day }: { day: string }) {
   return <Section title="Calendar"><EventList events={data.data} day={day} zone={data.zone} label="Calendar events" /></Section>
 }
 
-// ----------------------------------------------------------------- connection
+// ------------------------------------------------------------------- the link
+
+const FEED_KEY = [...KEY, 'feed'] as const
+
+function FeedLink({ feed }: { feed: CalendarFeedDto }) {
+  const [confirming, setConfirming] = useState<'replace' | 'off' | null>(null)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const client = useQueryClient()
+  const announce = useAnnounce()
+  const { copy, isCopied } = useClipboard({ announce: 'Link copied' })
+  const change = useMutation({
+    mutationFn: (to: 'on' | 'replace' | 'off') => api<CalendarFeedDto>('/api/calendar/feed', to === 'off' ? { method: 'DELETE' } : { method: 'POST', body: { replace: to === 'replace' } }),
+    // A read that started before the change must not bring the old link back.
+    onMutate: () => client.cancelQueries({ queryKey: FEED_KEY }),
+    onSuccess: (next) => client.setQueryData<CalendarFeedDto>(FEED_KEY, next),
+  })
+  const { url } = feed
+  return <Stack gap={3}>
+    <Stack direction="horizontal" justify="between" align="center" gap={2}>
+      <Heading level={2} id="calendar-feed" weight="semibold">Google Calendar</Heading>
+      <Text size="sm" color="secondary">{feed.on ? 'Link on' : 'Off'}</Text>
+    </Stack>
+    <Text as="p" size="sm" color="secondary">Every task with a date appears in Google Calendar. Copy one private link and paste it there once.</Text>
+    {!feed.on ? <Stack direction="horizontal"><Button size="sm" pending={change.isPending} onClick={() => change.mutate('on', { onSuccess: () => announce('Calendar link is on') })}>Get my link</Button></Stack> : <>
+      {url ? <Stack gap={2} className="max-w-xl">
+        <TextInput type="url" label="Your private link" value={url} isReadOnly width="100%" />
+        <Stack direction="horizontal"><Button size="sm" onClick={() => void copy(url).then((done) => setCopyFailed(!done))}>{isCopied ? 'Copied' : 'Copy link'}</Button></Stack>
+        {copyFailed ? <Text as="p" size="sm" className="text-danger">The browser did not allow copying. Select the link above and copy it.</Text> : null}
+      </Stack> : <Text as="p" size="sm" className="text-warn">The link still works, but Qamra can no longer show it. Make a new one to copy it again.</Text>}
+      <List listStyle="decimal" density="compact" header={<Text weight="medium">Add it once, on a computer</Text>}>
+        <ListItem label={<Text>Open <Link href="https://calendar.google.com/" isExternalLink>Google Calendar</Link>.</Text>} />
+        <ListItem label={<Text>On the left, next to “Other calendars”, press + and then “From URL”.</Text>} />
+        <ListItem label={<Text>Paste the link and press “Add calendar”. If Google offers to make the calendar public, leave that off.</Text>} />
+      </List>
+      <Stack gap={1} className="max-w-xl">
+        <Text as="p" size="sm" color="secondary">This goes one way: changes you make in Google do not come back to Qamra. Google decides when to look for changes, and that can take hours, sometimes more than a day.</Text>
+        <Text as="p" size="sm" color="secondary">Anyone with the link can read your task titles and dates, and nothing else. Keep it to yourself.</Text>
+      </Stack>
+      <Stack direction="horizontal" wrap="wrap" gap={2}>
+        <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'replace'} onClick={() => setConfirming('replace')}>Make a new link</Button>
+        <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'off'} onClick={() => setConfirming('off')}>Turn off</Button>
+      </Stack>
+    </>}
+    {change.isError ? <ErrorState error={change.error} /> : null}
+    <ConfirmDialog open={confirming === 'replace'} onOpenChange={(open) => setConfirming(open ? 'replace' : null)} title="Make a new link?" confirmLabel="Make a new link"
+      description="The old link stops working at once. In Google Calendar, remove the old Qamra calendar and add the new link."
+      onConfirm={() => change.mutate('replace', { onSuccess: () => announce('New calendar link made') })} />
+    <ConfirmDialog open={confirming === 'off'} onOpenChange={(open) => setConfirming(open ? 'off' : null)} title="Turn off the link?" confirmLabel="Turn off"
+      description="The link stops working at once. Google may keep showing the last tasks it read until you remove the Qamra calendar there."
+      onConfirm={() => change.mutate('off', { onSuccess: () => announce('Calendar link is off') })} />
+  </Stack>
+}
+
+export function CalendarFeed() {
+  const query = useQuery({
+    queryKey: FEED_KEY,
+    queryFn: ({ signal }) => api<CalendarFeedDto>('/api/calendar/feed', { signal }),
+    staleTime: 10_000,
+  })
+  return <section aria-labelledby="calendar-feed" className="py-6"><Loaded query={query}>{(feed) => <FeedLink feed={feed} />}</Loaded></section>
+}
+
+// -------------------------------------------------------------- two-way sync
 
 const STATE_TEXT = { disconnected: 'Not connected', connected: 'Connected', expired: 'Sign in again' } as const
 
@@ -108,11 +174,10 @@ function Account({ account }: { account: CalendarAccountDto }) {
   const error = connect.error ?? sync.error ?? disconnect.error
   return <Stack gap={3}>
     <Stack direction="horizontal" justify="between" align="center" gap={2}>
-      <Heading level={2} id="connection-google" weight="semibold">Google Calendar</Heading>
+      <Heading level={2} id="connection-google" weight="semibold">Google Calendar two-way sync</Heading>
       <Text size="sm" weight={account.state === 'expired' ? 'medium' : 'normal'} color="secondary" className={account.state === 'expired' ? 'text-warn' : undefined}>{STATE_TEXT[account.state]}</Text>
     </Stack>
-    {!account.configured ? <Text as="p" size="sm" color="secondary">This deployment has no Google client yet. The setup guide in the repository explains how to add it.</Text>
-      : connected ? <Stack gap={1}>
+    {connected ? <Stack gap={1}>
         <Text as="p" size="sm" color="secondary">
           {account.lastSuccessAt === null ? 'The first sync is running.' : `Synced ${formatAge(account.lastSuccessAt, now)} ago. ${plural(account.taskCount, 'task', 'tasks')} in Google.`}
         </Text>
@@ -123,7 +188,7 @@ function Account({ account }: { account: CalendarAccountDto }) {
     <Stack direction="horizontal" wrap="wrap" gap={2}>
       {connected
         ? <Button variant="quiet" size="sm" pending={sync.isPending} onClick={() => sync.mutate(undefined, { onSuccess: ({ ok, busy }) => announce(busy ? 'A sync is already running' : ok ? 'Google Calendar synced' : 'The sync did not finish') })}>Sync now</Button>
-        : <Button size="sm" pending={connect.isPending} disabled={!account.configured} onClick={() => connect.mutate(undefined, { onSuccess: ({ authorizeUrl }) => { if (authorizeUrl) window.location.assign(authorizeUrl) } })}>{account.state === 'expired' ? 'Connect again' : 'Connect'}</Button>}
+        : <Button size="sm" pending={connect.isPending} onClick={() => connect.mutate(undefined, { onSuccess: ({ authorizeUrl }) => { if (authorizeUrl) window.location.assign(authorizeUrl) } })}>{account.state === 'expired' ? 'Connect again' : 'Connect'}</Button>}
       {account.state !== 'disconnected' ? <Button variant="quiet" size="sm" onClick={() => setConfirming(true)}>Disconnect</Button> : null}
     </Stack>
     {error ? <ErrorState error={error} /> : null}
@@ -139,5 +204,7 @@ export function CalendarConnection() {
     queryFn: ({ signal }) => api<CalendarAccountDto>('/api/calendar', { signal }),
     staleTime: 10_000,
   })
+  // Setting it up needs a Google client. Without one the link above is the way, so this stays out of sight.
+  if (query.data ? !query.data.configured && query.data.state === 'disconnected' : !query.isError) return null
   return <section aria-labelledby="connection-google" className="py-6"><Loaded query={query}>{(account) => <Account account={account} />}</Loaded></section>
 }

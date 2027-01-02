@@ -1,9 +1,10 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { CalendarAccountDto, CalendarEventDto, CalendarEventsDto } from '../../shared/api'
+import type { CalendarAccountDto, CalendarEventDto, CalendarEventsDto, CalendarFeedDto } from '../../shared/api'
 import { all, readSettings } from '../../db/rows'
 import { daysBetween } from '../../domain/time'
 import { calendarConfigured, chooseCalendars, connectCalendar, disconnectCalendar, readAccount, storedCalendars, syncCalendar } from '../calendar'
+import { createFeed, readFeed, removeFeed } from '../calendar-feed'
 import { connectError } from '../connections'
 import { ApiError, invalid } from '../errors'
 import { type AppEnv, planDate, readBody, readQuery } from './input'
@@ -40,6 +41,18 @@ calendarRoutes.get('/calendar/events', async (c) => {
     ).bind(from, to)),
   ])
   return c.json({ zone: settings.planning_zone, state: account.state, data: data.map((event) => ({ ...event, allDay: event.allDay === 1 })) } satisfies CalendarEventsDto)
+})
+
+calendarRoutes.get('/calendar/feed', async (c) => c.json((await readFeed(c.env)) satisfies CalendarFeedDto))
+
+calendarRoutes.post('/calendar/feed', async (c) => {
+  await createFeed(c.env, (await readBody(c, z.strictObject({ replace: z.boolean() }))).replace)
+  return c.json((await readFeed(c.env)) satisfies CalendarFeedDto)
+})
+
+calendarRoutes.delete('/calendar/feed', async (c) => {
+  await removeFeed(c.env)
+  return c.json({ on: false, url: null } satisfies CalendarFeedDto)
 })
 
 calendarRoutes.post('/calendar/connect', async (c) => {

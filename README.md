@@ -29,7 +29,7 @@ Browser ── Cloudflare Access ── Worker ── D1
              cron, every 2 min ───── Google Calendar MCP (OAuth, optional)
 ```
 
-- One Worker serves the API and the static files. It verifies the signed Access token on **every** request, static files included. A missing setting denies everyone.
+- One Worker serves the API and the static files. It verifies the signed Access token on **every** request, static files included. A missing setting denies everyone. The one exception is the private [calendar link](#calendar-link), which answers only under `/calendar-feed/`.
 - A cron trigger claims at most five due scopes per minute with a lease, reads them, and commits items, history and the cursor in one guarded D1 transaction. Lists never call a source. Opening a task or a thread reads that one item live.
 - Each source has a fixed list of read operations and a separate one of actions. Any other tool name is refused before a request is made. An action's client gets only the operations it needs.
 - A bot's answer streams from Hermes through the gateway and the Worker to the page, which resumes after the last event if the connection drops. Hermes keeps the conversation. A permission can be given once or refused, never for longer.
@@ -89,7 +89,7 @@ You need Node 22.19 or later, pnpm, and a Cloudflare zone with Zero Trust turned
    - `GRANT_KEYS`: `{"1":"<base64 of 32 random bytes>"}`. It encrypts stored grants. To rotate, add a higher number and keep the old one.
    - `HERMES_GATEWAY_TOKEN`: at least 32 random characters, the same as on the gateway.
    - `VAPID_PRIVATE_KEY` (optional): base64url P-256 private key for Web Push notifications.
-   - `GOOGLE_CLIENT_SECRET` (optional): see [Google Calendar](#google-calendar).
+   - `GOOGLE_CLIENT_SECRET` (optional): see [Google Calendar two-way sync](#google-calendar-two-way-sync).
 8. **Connect.** Open Settings, then Connections. Nothing syncs until you connect a source. On the consent page allow changes if you want to act from Qamra. With read-only access the dashboard still works and the buttons stay hidden.
 
 ### T3 Code endpoint
@@ -109,9 +109,22 @@ Run `t3 mcp url` on the machine that runs T3 Code and set the result as `T3_MCP_
 An empty incident list does not prove health. Hermes evaluates alerts elsewhere, and Qamra never triggers that.
 
 
-### Google Calendar
+### Calendar link
 
-Optional. Your events appear in Today and Upcoming, and every Qamra task with a day becomes an all-day event in one calendar you choose. Qamra talks to [Google's own Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server).
+The simple way to see your tasks in Google Calendar. It needs no Google client and no keys. Every task with a date becomes an all-day event, because a task in Qamra has a day and no hour.
+
+1. Let Google past the sign-in for this one path. In Zero Trust open **Access controls → Applications**, edit the Qamra application, and under **Destinations → Public path overrides → Manage public paths** add the pattern `/calendar-feed/*` for its hostname. Press **Apply**, then **Save**. See [Cloudflare's guide](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
+2. In Qamra open Settings, then Connections, and press **Get my link**. It needs `GRANT_KEYS`.
+3. On a computer open Google Calendar. Next to **Other calendars** press **+**, choose **From URL**, paste the link and press **Add calendar**.
+
+- It goes one way. Google decides when it reads the link again, which can take hours or more than a day.
+- The link holds 256 random bits and gives only task titles and dates. Any other address under that path gets a plain 404. **Make a new link** and **Turn off** end the old link at once.
+- Canceled, archived and Someday tasks are left out, and finished ones are marked ✓. One answer holds at most 500 tasks: open ones first, then the latest finished ones.
+- Keep `invocation_logs` off, as in the example configuration. Those logs would record the link.
+
+### Google Calendar two-way sync
+
+Optional, and not needed for the link above. Use one of the two, or each task appears twice. Settings shows this only once `GOOGLE_CLIENT_ID` and its secret are set. Your events appear in Today and Upcoming, and every Qamra task with a day becomes an all-day event in one calendar you choose. Qamra talks to [Google's own Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server).
 
 1. In the Google Cloud console create an OAuth client with the redirect URI `<APP_ORIGIN>/api/oauth/google/callback`. Google's [personal-use setup](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=web&isAgent=true) is the short way: it turns on the APIs, and access does not expire. To do it by hand:
    - Turn on the Google Calendar API and the Calendar MCP API.
@@ -120,7 +133,7 @@ Optional. Your events appear in Today and Upcoming, and every Qamra task with a 
 2. Set `GOOGLE_CLIENT_ID` in `wrangler.local.jsonc`, keep both cron triggers from the example file, and store the secret: `pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET --config wrangler.local.jsonc`
 3. Apply the migrations and deploy.
 4. In Google Calendar create a calendar named **Qamra**. Google's server cannot create one for you.
-5. In Qamra open Settings, then Connections, and press **Connect** under Google Calendar. Allow both permissions.
+5. In Qamra open Settings, then Connections, and press **Connect** under Google Calendar two-way sync. Allow both permissions.
 
 What the sync does:
 
