@@ -9,7 +9,7 @@ import type {
   ActivityDto,
   ConnectionDto,
   ItemDetailDto,
-  ItemDto,
+  ItemsDto,
   ListDto,
   OutcomeDto,
   OverviewDto,
@@ -42,6 +42,7 @@ import {
   listOutcomes,
   loadView,
   missingPins,
+  readFamily,
   readPlan,
   unitCounts,
 } from '../queries'
@@ -214,7 +215,8 @@ readRoutes.get('/items', async (c) => {
       ...(query.source ? { source: query.source } : {}),
     }),
     nextCursor: page.nextCursor,
-  } satisfies ListDto<ItemDto>)
+    ...(query.family ? { family: await readFamily(view, page.data) } : {}),
+  } satisfies ItemsDto)
 })
 
 readRoutes.get('/items/:id', async (c) => {

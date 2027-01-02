@@ -20,6 +20,7 @@ export const itemQuery = z.object({
   source: z.enum(PROVIDERS).optional(),
   kind: z.enum(ITEM_KINDS).optional(),
   state: z.enum(ITEM_STATES).optional(),
+  family: z.literal('1').optional(),
   cursor,
   limit,
 })

@@ -83,6 +83,10 @@ export type ListDto<T> = {
   nextCursor: string | null
 }
 
+/** Which thread started which. `starters` holds the ones the list itself leaves out, also when they ended. */
+export type FamilyDto = { parentOf: Record<string, string>; starters: ItemDto[] }
+export type ItemsDto = ListDto<ItemDto> & { family?: FamilyDto }
+
 export type PlanRowDto = { block: PlanBlock; position: number; item: ItemDto }
 export type TodayDto = {
   revision: number

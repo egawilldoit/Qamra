@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { t3ThreadVerdict } from '../../domain/status'
-import type { Observation } from '../../domain/types'
+import { AGENTS, type Observation } from '../../domain/types'
 import { type ActionTarget, type ItemAction, requireDone } from '../actions'
 import { type ConnectorDefinition, instant, parsePayload, parseRows } from '../contract'
 import type { McpClient } from '../mcp'
@@ -22,6 +22,7 @@ const threadRow = z.object({
   waitingForInput: z.boolean().optional(),
   blockedOnThreadWait: z.boolean().optional(),
   pendingBackgroundTasks: z.array(z.unknown()).optional(),
+  providerInstanceId: z.string().nullish(),
   parentThreadId: z.string().nullable(),
   relationshipToParent: z.enum(['fork', 'subagent']).nullable(),
   movedTo: z.object({ environmentId: z.string() }).optional(),
@@ -39,7 +40,7 @@ const projectRow = z
     return z.NEVER
   })
 
-function toObservation(row: z.infer<typeof threadRow>): Observation {
+export function toObservation(row: z.infer<typeof threadRow>): Observation {
   const verdict = t3ThreadVerdict({
     status: row.status,
     ...(row.waitingForInput === undefined ? {} : { waitingForInput: row.waitingForInput }),
@@ -48,8 +49,12 @@ function toObservation(row: z.infer<typeof threadRow>): Observation {
     relationship: row.relationshipToParent,
   })
   const updatedAt = instant(row.updatedAt)
+  // The owner can name an instance, so only the known agent in that name is kept.
+  const instance = row.providerInstanceId?.toLowerCase() ?? ''
+  const agent = AGENTS.find((name) => instance.startsWith(name))
   return {
     ...verdict,
+    ...(agent ? { evidence: { ...verdict.evidence, agent } } : {}),
     kind: 'thread',
     nativeKey: row.threadId,
     parentKey: row.relationshipToParent === 'subagent' ? row.parentThreadId : null,

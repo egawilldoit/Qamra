@@ -17,6 +17,7 @@ import type {
   CreateDto,
   ItemDetailDto,
   ItemDto,
+  ItemsDto,
   ListDto,
   OutcomeDto,
   OverviewDto,
@@ -85,6 +86,7 @@ export type ItemFilters = {
   source?: Provider
   kind?: ItemKind
   state?: ItemState
+  family?: '1'
   limit?: number
 }
 
@@ -159,7 +161,7 @@ export function useItems(filters: ItemFilters = {}) {
   return useInfiniteQuery({
     queryKey: queryKeys.items(filters),
     queryFn: ({ pageParam, signal }) =>
-      api<ListDto<ItemDto>>(
+      api<ItemsDto>(
         withQuery('/api/items', cleaned, { cursor: pageParam }),
         { signal },
       ),
