@@ -164,4 +164,4 @@ Because mobile browsers freeze background tabs, Qamra watches for new items in *
 - **Code:** `pnpm exec wrangler rollback --config wrangler.local.jsonc`
 - **Data:** [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) restores any minute of the last 7 days on the free plan.
 - **Stop reading a source:** use Disconnect in Settings. Also revoke the grant at the source.
-- **Take it offline:** remove the custom domain, or remove the Allow policy from the Access application. If Web Push is configured, also delete `VAPID_PRIVATE_KEY` (`pnpm exec wrangler secret delete VAPID_PRIVATE_KEY --config wrangler.local.jsonc`) or remove the cron trigger so background pushes stop too.
+- **Take it offline:** remove the custom domain. Or turn off the calendar link, or remove its `/calendar-feed/*` override, and then remove the Allow policy from the Access application. The policy alone does not stop the link. If Web Push is configured, also delete `VAPID_PRIVATE_KEY` (`pnpm exec wrangler secret delete VAPID_PRIVATE_KEY --config wrangler.local.jsonc`) or remove the cron trigger so background pushes stop too.

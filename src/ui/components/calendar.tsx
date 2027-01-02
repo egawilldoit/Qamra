@@ -72,18 +72,23 @@ export function DayAgenda({ day }: { day: string }) {
 
 const FEED_KEY = [...KEY, 'feed'] as const
 
-function FeedLink({ feed }: { feed: CalendarFeedDto }) {
-  const [confirming, setConfirming] = useState<'replace' | 'off' | null>(null)
-  const [copyFailed, setCopyFailed] = useState(false)
+function useFeedChange() {
   const client = useQueryClient()
-  const announce = useAnnounce()
-  const { copy, isCopied } = useClipboard({ announce: 'Link copied' })
-  const change = useMutation({
+  return useMutation({
     mutationFn: (to: 'on' | 'replace' | 'off') => api<CalendarFeedDto>('/api/calendar/feed', to === 'off' ? { method: 'DELETE' } : { method: 'POST', body: { replace: to === 'replace' } }),
     // A read that started before the change must not bring the old link back.
     onMutate: () => client.cancelQueries({ queryKey: FEED_KEY }),
     onSuccess: (next) => client.setQueryData<CalendarFeedDto>(FEED_KEY, next),
+    // The change may have happened although its answer was lost. Drop the link and ask again, so a dead one is never copied.
+    onError: () => client.resetQueries({ queryKey: FEED_KEY }),
   })
+}
+
+function FeedLink({ feed, change }: { feed: CalendarFeedDto; change: ReturnType<typeof useFeedChange> }) {
+  const [confirming, setConfirming] = useState<'replace' | 'off' | null>(null)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const announce = useAnnounce()
+  const { copy, isCopied } = useClipboard({ announce: 'Link copied' })
   const { url } = feed
   return <Stack gap={3}>
     <Stack direction="horizontal" justify="between" align="center" gap={2}>
@@ -104,14 +109,14 @@ function FeedLink({ feed }: { feed: CalendarFeedDto }) {
       </List>
       <Stack gap={1} className="max-w-xl">
         <Text as="p" size="sm" color="secondary">This goes one way: changes you make in Google do not come back to Qamra. Google decides when to look for changes, and that can take hours, sometimes more than a day.</Text>
+        <Text as="p" size="sm" color="secondary">Canceled, archived and Someday tasks are left out. The link holds up to 500 tasks, open ones first.</Text>
         <Text as="p" size="sm" color="secondary">Anyone with the link can read your task titles and dates, and nothing else. Keep it to yourself.</Text>
       </Stack>
       <Stack direction="horizontal" wrap="wrap" gap={2}>
-        <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'replace'} onClick={() => setConfirming('replace')}>Make a new link</Button>
-        <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'off'} onClick={() => setConfirming('off')}>Turn off</Button>
+        <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'replace'} disabled={change.isPending} onClick={() => setConfirming('replace')}>Make a new link</Button>
+        <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'off'} disabled={change.isPending} onClick={() => setConfirming('off')}>Turn off</Button>
       </Stack>
     </>}
-    {change.isError ? <ErrorState error={change.error} /> : null}
     <ConfirmDialog open={confirming === 'replace'} onOpenChange={(open) => setConfirming(open ? 'replace' : null)} title="Make a new link?" confirmLabel="Make a new link"
       description="The old link stops working at once. In Google Calendar, remove the old Qamra calendar and add the new link."
       onConfirm={() => change.mutate('replace', { onSuccess: () => announce('New calendar link made') })} />
@@ -122,12 +127,13 @@ function FeedLink({ feed }: { feed: CalendarFeedDto }) {
 }
 
 export function CalendarFeed() {
+  const change = useFeedChange()
   const query = useQuery({
     queryKey: FEED_KEY,
     queryFn: ({ signal }) => api<CalendarFeedDto>('/api/calendar/feed', { signal }),
     staleTime: 10_000,
   })
-  return <section aria-labelledby="calendar-feed" className="py-6"><Loaded query={query}>{(feed) => <FeedLink feed={feed} />}</Loaded></section>
+  return <section aria-labelledby="calendar-feed" className="py-6"><Loaded query={query}>{(feed) => <FeedLink feed={feed} change={change} />}</Loaded>{change.isError ? <ErrorState error={change.error} /> : null}</section>
 }
 
 // -------------------------------------------------------------- two-way sync
@@ -183,12 +189,12 @@ function Account({ account }: { account: CalendarAccountDto }) {
         </Text>
         {account.errorCode ? <Text as="p" size="sm" className="text-danger">{errorText(account.errorCode)}</Text> : null}
       </Stack>
-        : <Text as="p" size="sm" color="secondary">{account.state === 'expired' ? 'Google ended Qamra’s access. Connect again to go on. Nothing was lost.' : 'See your events next to your tasks, and your tasks in Google Calendar. Leave both permissions ticked on Google’s page.'}</Text>}
+        : <Text as="p" size="sm" color="secondary">{!account.configured ? 'This deployment no longer has a Google client, so it cannot connect again. You can still disconnect.' : account.state === 'expired' ? 'Google ended Qamra’s access. Connect again to go on. Nothing was lost.' : 'See your events next to your tasks, and your tasks in Google Calendar. Leave both permissions ticked on Google’s page.'}</Text>}
     {connected ? <Choices account={account} /> : null}
     <Stack direction="horizontal" wrap="wrap" gap={2}>
       {connected
         ? <Button variant="quiet" size="sm" pending={sync.isPending} onClick={() => sync.mutate(undefined, { onSuccess: ({ ok, busy }) => announce(busy ? 'A sync is already running' : ok ? 'Google Calendar synced' : 'The sync did not finish') })}>Sync now</Button>
-        : <Button size="sm" pending={connect.isPending} onClick={() => connect.mutate(undefined, { onSuccess: ({ authorizeUrl }) => { if (authorizeUrl) window.location.assign(authorizeUrl) } })}>{account.state === 'expired' ? 'Connect again' : 'Connect'}</Button>}
+        : <Button size="sm" pending={connect.isPending} disabled={!account.configured} onClick={() => connect.mutate(undefined, { onSuccess: ({ authorizeUrl }) => { if (authorizeUrl) window.location.assign(authorizeUrl) } })}>{account.state === 'expired' ? 'Connect again' : 'Connect'}</Button>}
       {account.state !== 'disconnected' ? <Button variant="quiet" size="sm" onClick={() => setConfirming(true)}>Disconnect</Button> : null}
     </Stack>
     {error ? <ErrorState error={error} /> : null}

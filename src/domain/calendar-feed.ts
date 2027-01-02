@@ -44,8 +44,9 @@ export function calendarFeed(tasks: FeedTask[]): string {
   for (const task of tasks) {
     let span = spans.get(task.day)
     if (span === undefined) {
-      // The end is the first day after the event.
-      span = isPlanDate(task.day) ? 'DTSTART;VALUE=DATE:' + date(task.day) + '\r\nDTEND;VALUE=DATE:' + date(addDays(task.day, 1)) + '\r\n' : null
+      span = isPlanDate(task.day) ? 'DTSTART;VALUE=DATE:' + date(task.day) + '\r\n' : null
+      // The end is the first day after the event. Without one it still lasts a day, and a year has only four digits.
+      if (span && task.day < '9999-12-31') span += 'DTEND;VALUE=DATE:' + date(addDays(task.day, 1)) + '\r\n'
       spans.set(task.day, span)
     }
     if (span === null) continue

@@ -75,6 +75,8 @@ test('a day stays the same day when the year, February or the Ramadan clock chan
   const span = (day: string) => { const [e] = events(calendarFeed([{ id: 'a', title: 'A', done: false, day, updatedAt: 0 }])); return [e!['DTSTART;VALUE=DATE'], e!['DTEND;VALUE=DATE']] }
   assert.deepEqual(span('2027-12-31'), ['20271231', '20280101'])
   assert.deepEqual(span('2028-02-28'), ['20280228', '20280229'])
+  assert.deepEqual(span('9999-12-30'), ['99991230', '99991231'])
+  assert.deepEqual(span('9999-12-31'), ['99991231', undefined])
   // Morocco turned its clocks on these Sundays.
   assert.deepEqual(span('2026-02-15'), ['20260215', '20260216'])
   assert.deepEqual(span('2026-03-22'), ['20260322', '20260323'])
