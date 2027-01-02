@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import {
-  ArrowUpToLine, Calendar, CalendarDays, CalendarPlus, Check, CircleAlert, CircleX, Flag, Layers, ListChecks, ListMinus, ListPlus, Minus, Moon, MoreHorizontal,
+  ArrowUpToLine, Calendar, CalendarDays, CalendarPlus, Check, CircleAlert, CircleX, Clock, Flag, Layers, ListChecks, ListMinus, ListPlus, Minus, Moon, MoreHorizontal,
   PanelRight, Pin, Repeat, Star, Sunset, Undo2,
 } from 'lucide-react'
 import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
@@ -12,7 +12,7 @@ import { groupByProject, overdueSince } from '../../../domain/day-plan'
 import { formatShortDate } from '../../lib/format'
 import { useOpenTask } from '../../lib/task-navigation'
 import { Button, IconButton } from '../button'
-import { formatPlanned, recurrenceLabel, type NativeTask } from '../native'
+import { formatHours, formatPlanned, recurrenceLabel, type NativeTask } from '../native'
 import { TaskTimerButton } from '../timer'
 import { useDayPlan, useTaskAction, useToggleDone } from './task-actions'
 
@@ -67,13 +67,23 @@ function CheckCircle({ task }: { task: NativeTask }) {
 
 const META = 'inline-flex shrink-0 items-center gap-1 tabular-nums'
 
-function TaskMeta({ task, today, showProject }: { task: NativeTask; today: string; showProject: boolean }) {
+/** Today's hours stand out. Those of another day stay as quiet as the day they belong to. */
+export function TaskHours({ task, today }: { task: NativeTask; today: string }) {
+  const text = formatHours(task, today)
+  if (!text) return null
+  const Icon = task.plannedForDate === today ? Clock : Calendar
+  return <span className={META + (task.plannedForDate === today && task.status !== 'done' ? ' font-medium text-ink' : '')}><Icon aria-hidden="true" className="size-3" />{text}</span>
+}
+
+function TaskMeta({ task, today, showProject, showHours }: { task: NativeTask; today: string; showProject: boolean; showHours: boolean }) {
   const done = task.status === 'done'
   const steps = task.subtasks ?? []
   const slipped = done ? null : overdueSince(task, today)
   const dueToday = !done && task.dueDate === today
   const overdue = !done && task.dueDate !== null && task.dueDate < today
+  const hours = showHours && formatHours(task, today) !== ''
   return <span className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-ink-soft min-[760px]:shrink-0 min-[760px]:flex-nowrap min-[760px]:justify-end">
+    {hours ? <TaskHours task={task} today={today} /> : null}
     {task.status === 'blocked' ? <span className={META + ' font-medium text-danger'}><CircleAlert aria-hidden="true" className="size-3" />Blocked</span> : null}
     {task.status === 'in_progress' ? <span className="sr-only">In progress</span> : null}
     {task.focusPin && !done ? <span className={META}><Pin aria-hidden="true" className="size-3" /><span className="sr-only">Pinned</span></span> : null}
@@ -83,7 +93,7 @@ function TaskMeta({ task, today, showProject }: { task: NativeTask; today: strin
     {task.recurrence?.rule ? <span className={META} title={recurrenceLabel(task.recurrence.rule)}><Repeat aria-hidden="true" className="size-3" /><span className="sr-only">Repeats: {recurrenceLabel(task.recurrence.rule)}</span></span> : null}
     {task.dueDate && !done
       ? <span className={META + (overdue ? ' font-medium text-danger' : dueToday ? ' font-medium text-warn' : '')}><Flag aria-hidden="true" className="size-3" />{overdue ? 'Was due ' : 'Due '}{dueToday ? 'today' : formatShortDate(task.dueDate, today)}</span>
-      : !done && task.plannedForDate && (slipped || task.plannedForDate > today)
+      : !done && !hours && task.plannedForDate && (slipped || task.plannedForDate > today)
         ? <span className={META}><Calendar aria-hidden="true" className="size-3" />{formatPlanned(task, today)}</span> : null}
     {task.estimateMinutes && !done ? <span className={META}>{task.estimateMinutes} min</span> : null}
     {showProject ? <span className="min-w-0 max-w-44 truncate">{task.projectName ?? 'Inbox'}</span> : null}
@@ -91,7 +101,7 @@ function TaskMeta({ task, today, showProject }: { task: NativeTask; today: strin
 }
 
 /** One quiet line: complete, title, the facts that matter, start, and one menu for the rest. */
-export function TaskRow({ task, today, showProject = true, position }: { task: NativeTask; today: string; showProject?: boolean; position?: number }) {
+export function TaskRow({ task, today, showProject = true, showHours = false, position }: { task: NativeTask; today: string; showProject?: boolean; showHours?: boolean; position?: number }) {
   const open = useOpenTask()
   const done = task.status === 'done'
   const canTime = ['todo', 'in_progress', 'review'].includes(task.status) && !task.someday
@@ -101,7 +111,7 @@ export function TaskRow({ task, today, showProject = true, position }: { task: N
     <button type="button" onClick={() => open(task)}
       className="flex min-h-10 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-chip py-1.5 text-start min-[760px]:flex-row min-[760px]:items-center min-[760px]:gap-4">
       <span className={'line-clamp-2 min-w-0 text-base leading-snug break-words min-[760px]:line-clamp-1 min-[760px]:flex-1 min-[760px]:break-all ' + (done ? 'text-ink-soft' : 'text-ink')}>{task.title}</span>
-      <TaskMeta task={task} today={today} showProject={showProject} />
+      <TaskMeta task={task} today={today} showProject={showProject} showHours={showHours} />
       {task.status === 'blocked' && task.blockedReason ? <span className="line-clamp-2 max-w-full text-xs text-ink-soft min-[760px]:max-w-56 min-[760px]:truncate">{task.blockedReason}</span> : null}
     </button>
     <Stack direction="horizontal" align="center" className="shrink-0 ps-1">
@@ -112,7 +122,7 @@ export function TaskRow({ task, today, showProject = true, position }: { task: N
 }
 
 /** Rows gathered under their project, so a long list reads as a handful of things. */
-export function ProjectTaskGroups({ tasks, today, label, initial = 30 }: { tasks: NativeTask[]; today: string; label: string; initial?: number }) {
+export function ProjectTaskGroups({ tasks, today, label, showHours = false, initial = 30 }: { tasks: NativeTask[]; today: string; label: string; showHours?: boolean; initial?: number }) {
   const [limit, setLimit] = useState(initial)
   const groups = groupByProject(tasks.slice(0, limit))
   const more = tasks.length - limit
@@ -122,7 +132,7 @@ export function ProjectTaskGroups({ tasks, today, label, initial = 30 }: { tasks
         {group.id === 'p_inbox' ? <Link to="/inbox" className={GROUP_LINK}>Inbox</Link>
           : <Link to="/projects/$id" params={{ id: group.id }} className={GROUP_LINK}>{group.name}</Link>}
       </Heading>
-      <ul aria-label={label + ' in ' + group.name}>{group.tasks.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={false} />)}</ul>
+      <ul aria-label={label + ' in ' + group.name}>{group.tasks.map((task) => <TaskRow key={task.id} task={task} today={today} showProject={false} showHours={showHours} />)}</ul>
     </Stack>)}
     {more > 0 ? <Button variant="quiet" size="sm" className="self-start" onClick={() => setLimit((n) => n + 30)}>Show {Math.min(30, more)} more</Button> : null}
   </Stack>

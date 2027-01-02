@@ -12,11 +12,12 @@ import { formatDuration, formatShortDate, useNow } from '../../lib/format'
 import { useOpenTask } from '../../lib/task-navigation'
 import { Button, IconButton } from '../button'
 import { useAnnounce } from '../live-region'
-import type { NativeTask, NativeTodayDto } from '../native'
+import { formatHours, type NativeTask, type NativeTodayDto } from '../native'
 import { qamraTheme } from '../../theme/generated/qamra.js'
 import { SkeletonRows } from '../states'
 import { StopTimerDialog, TaskTimerButton, useFinishRunning, useLastNote, useNativeTimer, formatHoursShort, type TimerSessionDto } from '../timer'
 import { useDayPlan, useToggleDone } from '../work/task-actions'
+import { TaskHours } from '../work/task-row'
 import { useNativeTaskList } from '../work-tasks'
 
 const MAX_PICKS = 5
@@ -63,7 +64,7 @@ function LastNote({ taskId }: { taskId: string }) {
   return <Text as="p" display="block" color="secondary" wordBreak="break-word" maxLines={3}>Where you left off: {note}</Text>
 }
 
-function RunningNow({ session, task, marks, onStop }: { session: TimerSessionDto; task: NativeTask | undefined; marks: ReactNode; onStop: () => void }) {
+function RunningNow({ session, task, today, marks, onStop }: { session: TimerSessionDto; task: NativeTask | undefined; today: string; marks: ReactNode; onStop: () => void }) {
   const now = useNow(1000)
   const open = useOpenTask()
   const finish = useFinishRunning()
@@ -71,12 +72,13 @@ function RunningNow({ session, task, marks, onStop }: { session: TimerSessionDto
   const announce = useAnnounce()
   const elapsed = Math.max(0, Math.floor((now - session.startedAt) / 1000))
   const estimate = task?.estimateMinutes ?? null
+  const hours = task ? formatHours(task, today) : ''
   const over = estimate !== null && elapsed > estimate * 60
   return <Stack gap={4}>
     <Stack direction="horizontal" justify="between" align="center" wrap="wrap" gap={2}><Text color="secondary" weight="medium">Working on</Text>{marks}</Stack>
     <Stack gap={1.5}>
       <TitleButton title={session.taskTitle} onOpen={task ? () => open(task) : undefined} />
-      <Text color="secondary">{session.projectName}</Text>
+      <Stack direction="horizontal" wrap="wrap" gap={3}>{hours ? <Text hasTabularNumbers>{hours}</Text> : null}<Text color="secondary">{session.projectName}</Text></Stack>
       <LastNote taskId={session.taskId} />
     </Stack>
     <Stack direction="horizontal" align="end" justify="between" wrap="wrap" gap={3}>
@@ -99,13 +101,14 @@ function NextUp({ task, marks, today, onEdit }: { task: NativeTask; marks: React
   const open = useOpenTask()
   const plan = useDayPlan()
   const done = useToggleDone(task)
+  const hours = formatHours(task, today)
   const facts = [task.projectName ?? 'Inbox', task.estimateMinutes ? task.estimateMinutes + ' min' : null,
     task.dueDate ? (task.dueDate === today ? 'Due today' : (task.dueDate < today ? 'Was due ' : 'Due ') + formatShortDate(task.dueDate, today)) : null].filter(Boolean)
   return <Stack gap={4}>
     <Stack direction="horizontal" justify="between" align="center" wrap="wrap" gap={2}><Text color="secondary" weight="medium">Next up</Text>{marks}</Stack>
     <Stack gap={1.5}>
       <TitleButton title={task.title} onOpen={() => open(task)} />
-      <Stack direction="horizontal" wrap="wrap" gap={3}>{facts.map((f) => <Text key={f} color="secondary">{f}</Text>)}</Stack>
+      <Stack direction="horizontal" wrap="wrap" gap={3}>{hours ? <Text hasTabularNumbers>{hours}</Text> : null}{facts.map((f) => <Text key={f} color="secondary">{f}</Text>)}</Stack>
       <LastNote taskId={task.id} />
     </Stack>
     <Stack direction="horizontal" align="center" wrap="wrap" gap={2}>
@@ -118,7 +121,7 @@ function NextUp({ task, marks, today, onEdit }: { task: NativeTask; marks: React
   </Stack>
 }
 
-function Candidate({ task, reason, disabled, onPick }: { task: NativeTask; reason: string; disabled: boolean; onPick: () => void }) {
+function Candidate({ task, today, reason, disabled, onPick }: { task: NativeTask; today: string; reason: string; disabled: boolean; onPick: () => void }) {
   return <li className="flex min-w-0 items-center rounded-control transition-colors duration-150 hover:bg-bubble/70 focus-within:bg-bubble/70">
     <button type="button" disabled={disabled} onClick={onPick}
       className="group/pick flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-control py-1.5 ps-2 text-start disabled:opacity-50">
@@ -128,7 +131,7 @@ function Candidate({ task, reason, disabled, onPick }: { task: NativeTask; reaso
       </Stack>
       <span className="flex min-w-0 flex-1 flex-col min-[760px]:flex-row min-[760px]:items-center min-[760px]:gap-4">
         <span className="line-clamp-2 min-w-0 flex-1 text-base leading-snug break-words text-ink min-[760px]:line-clamp-1 min-[760px]:break-all">{task.title}</span>
-        <span className="flex min-w-0 shrink-0 gap-3 text-xs text-ink-soft"><span className="shrink-0">{reason}</span><span className="min-w-0 max-w-40 truncate">{task.projectName ?? 'Inbox'}</span></span>
+        <span className={'flex min-w-0 shrink-0 gap-x-3 text-xs text-ink-soft' + (formatHours(task, today) ? ' flex-wrap' : '')}><TaskHours task={task} today={today} /><span className="shrink-0">{reason}</span><span className="min-w-0 max-w-40 truncate">{task.projectName ?? 'Inbox'}</span></span>
       </span>
     </button>
     <TaskTimerButton appearance="icon" taskId={task.id} taskTitle={task.title} />
@@ -211,7 +214,10 @@ function PlanChooser({ data, onClose }: { data: NativeTodayDto; onClose?: () => 
           <Stack as="span" align="center" justify="center" className="size-6 shrink-0 rounded-full bg-accent-fill text-xs font-semibold tabular-nums text-accent-ink">
             <span aria-hidden="true" className="group-hover/pick:hidden">{i + 1}</span><X aria-hidden="true" className="hidden size-3.5 group-hover/pick:block" />
           </Stack>
-          <span className="line-clamp-2 min-w-0 flex-1 text-base font-medium leading-snug break-words text-ink">{task.title}</span>
+          <span className="flex min-w-0 flex-1 flex-col min-[760px]:flex-row min-[760px]:items-center min-[760px]:gap-4">
+            <span className="line-clamp-2 min-w-0 flex-1 text-base font-medium leading-snug break-words text-ink">{task.title}</span>
+            {formatHours(task, data.date) ? <span className="flex shrink-0 text-xs text-ink-soft"><TaskHours task={task} today={data.date} /></span> : null}
+          </span>
         </button>
         {i > 0 ? <IconButton size="sm" label={'Move ' + task.title + ' up'} hint="Move up" onClick={() => setPicks((old) => { const next = [...old]; [next[i - 1], next[i]] = [next[i]!, next[i - 1]!]; return next })}><ArrowUp aria-hidden="true" className="size-4" /></IconButton> : null}
       </li>)}
@@ -221,7 +227,7 @@ function PlanChooser({ data, onClose }: { data: NativeTodayDto; onClose?: () => 
       {pool.isLoading || (term && found.isLoading) ? <SkeletonRows rows={3} />
         : (term ? found : pool).isError ? <Text role="alert" color="secondary">Tasks could not be loaded. Check the connection and try again.</Text>
         : rows.length ? <ul ref={listRef} aria-label={term ? 'Matching tasks' : 'Suggested for today'}>
-            {rows.map(({ task, reason }, index) => <Candidate key={task.id} task={task} reason={reason} disabled={picks.length >= MAX_PICKS} onPick={() => pick(task, index)} />)}
+            {rows.map(({ task, reason }, index) => <Candidate key={task.id} task={task} today={data.date} reason={reason} disabled={picks.length >= MAX_PICKS} onPick={() => pick(task, index)} />)}
           </ul>
         : <Text color="secondary">{term ? 'No open task matches.' : picks.length ? 'Nothing else needs you today.' : 'No open tasks. Add one below to get started.'}</Text>}
     </Stack>
@@ -252,7 +258,7 @@ export function FocusPanel({ data, onShutdown }: { data: NativeTodayDto; onShutd
     <Window>
       {editing && !closed ? <PlanChooser data={data} onClose={() => setEditing(false)} />
         : session ? <Stack gap={4}>
-            <RunningNow session={session} task={task} marks={marks} onStop={() => setStopOpen(true)} />
+            <RunningNow session={session} task={task} today={data.date} marks={marks} onStop={() => setStopOpen(true)} />
             {!total && !closed ? <Button variant="ghost" size="sm" className="self-start" onClick={() => setEditing(true)}>Plan the rest of the day</Button> : null}
           </Stack>
         : closed ? <Stack gap={1.5}>
