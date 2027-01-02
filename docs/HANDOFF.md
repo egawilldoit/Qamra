@@ -43,10 +43,11 @@ Browser / Android PWA ── Cloudflare Access ── Cloudflare Worker (Hono) �
 - TypeScript, Hono 5, zod 4, jose. React 19, TanStack React Query and React Router, Tailwind CSS 4, Radix, lucide-react. Vite 8 builds only the client into `dist/client`; Wrangler bundles the Worker from `src/worker/index.ts`. Drizzle defines the schema (`src/db/`); runtime queries are mostly raw SQL.
 - Node ≥ 22.19, pnpm 11.
 - **Cloudflare Access** protects https://qamra.egawilldoit.online. The Worker also verifies the signed Access JWT on **every** request, static assets included (`src/worker/access.ts`): checks issuer, audience, origin, and the single owner. If any of the required settings is missing, everyone is denied.
+- **Calendar link:** `/calendar-feed/<token>.ics` (`src/worker/calendar-feed.ts`) is the only route without that check. It is handled before it and ends there. Access needs a public path override for `/calendar-feed/*`; see README, "Calendar link".
 - Non-GET API requests must carry a matching `Origin` and `x-qamra-request: 1`. The client wrapper is `src/ui/lib/api.ts`.
 - `workers_dev` and `preview_urls` are off so there is no alternate URL around Access.
 - **Cron:** `* * * * *`. At minute 17 of each hour the Worker runs retention cleanup (`src/worker/sync/cleanup.ts`); in other minutes it runs a sync pass (`src/worker/sync/run.ts`), at most 5 leased scopes per pass, then sends push notifications.
-- **Calendar cron:** `*/2 * * * *` runs one Google Calendar pass (`src/worker/calendar.ts`) in its own invocation. The text must equal `CALENDAR_CRON` in `src/worker/index.ts`. Setup and rules: README, "Google Calendar".
+- **Calendar cron:** `*/2 * * * *` runs one Google Calendar pass (`src/worker/calendar.ts`) in its own invocation. The text must equal `CALENDAR_CRON` in `src/worker/index.ts`. Setup and rules: README, "Google Calendar two-way sync".
 - **PWA:** `public/manifest.webmanifest` (standalone), icons, and `public/sw.js`. The service worker caches only static app-shell assets and never caches `/api/*`. Client side: `src/ui/lib/pwa.ts`.
 - **Web Push:** VAPID + encrypted payloads in `src/worker/push/webpush.ts` and `src/worker/push/index.ts`. New **Needs me** items trigger notifications, respecting quiet hours. Up to 12 subscriptions. Push stays off unless all three VAPID values are set. Enable it on the phone in Settings → Notifications.
 
@@ -102,7 +103,7 @@ All are under `/api`.
 - **Money:** `GET /native/money/summary`; `POST /native/money/periods`; movements (list, create, patch, delete); `GET /native/money/obligations`, `POST …/obligation-templates`, `POST …/obligations`, `POST …/obligations/:id/pay|waive|undo`; `PUT /native/money/budget`, `PUT /native/money/caps`; `POST /native/money/day-close`, `POST /native/money/rollover`.
 - **Analytics:** `GET /native/analytics/work`, `PUT /native/analytics/target`, `GET /native/analytics/money`.
 
-- **Google Calendar:** `GET /calendar`, `GET /calendar/events?from&to`, `POST /calendar/connect|disconnect|sync`, `PATCH /calendar`. OAuth callback: `GET /api/oauth/google/callback`.
+- **Google Calendar:** `GET /calendar`, `GET /calendar/events?from&to`, `POST /calendar/connect|disconnect|sync`, `PATCH /calendar`. Private link: `GET`, `POST` and `DELETE /calendar/feed`; the file itself is outside `/api`. OAuth callback: `GET /api/oauth/google/callback`.
 
 ### Data model
 
@@ -112,7 +113,7 @@ All are under `/api`.
 | Area | Tables |
 | --- | --- |
 | Sync cache and agents | `connections`, `grants` (encrypted), `oauth_sessions`, `sync_scopes`, `sync_runs`, `items`, `memberships`, `events`, `outcomes`, `pins`, `read_positions`, `project_links` (maps external T3/Hermes/EGA projects to Qamra projects), `lease_guard` (aborts a batch when a condition fails) |
-| Google Calendar | `calendar_account` (single row: encrypted grant, calendar choices, lease), `calendar_events` (cache), `calendar_task_links` (which event belongs to which task) |
+| Google Calendar | `calendar_account` (single row: encrypted grant, calendar choices, lease), `calendar_events` (cache), `calendar_task_links` (which event belongs to which task), `calendar_feed` (the private link: hash and encrypted token, no row when off) |
 | Legacy EGA plan cache | `plan_days` (includes old EGA timer state), `plan_entries` |
 | Settings and push | `settings` (single row, id 1), `push_subscriptions`, `push_dispatches` |
 | Projects and tasks | `areas`, `projects` (shared with the sync cache; `p_inbox` is the Inbox), `ega_project_map`, `tasks`, `task_subtasks`, `task_dependencies` |
@@ -257,6 +258,7 @@ Three spaces, defined in `src/ui/lib/spaces.ts`, switched from a left icon rail 
 | `0009_timer_overlap_guard.sql` | Overlap triggers. **On insert, only ids starting with `ts_` are checked**, because imported EGA sessions keep UUIDs and may overlap. **Any update that changes start or end time is checked**, including imported sessions |
 | `0010_analytics_daily_target.sql` | `settings.daily_target_minutes` |
 | `0013_google_calendar.sql` | Google Calendar account, event cache and task links |
+| `0014_calendar_feed.sql` | The private calendar link |
 
 ## 7. Workflow and deploy
 

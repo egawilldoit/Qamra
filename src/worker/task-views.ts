@@ -5,6 +5,9 @@ import { addDays, startOfLocalDay } from '../domain/time'
 export const TASK_VIEWS = ['inbox','today','upcoming','anytime','someday','blocked','done','all_open'] as const
 export type TaskView = (typeof TASK_VIEWS)[number]
 export const LIVE_TASKS = 't.archived_at IS NULL AND p.archived = 0'
+/** The one day a task has in a calendar, and the tasks that belong in one. */
+export const TASK_DAY = 'COALESCE(t.planned_for_date, t.due_date, t.start_date)'
+export const CALENDAR_TASKS = `${LIVE_TASKS} AND t.someday = 0 AND t.status <> 'canceled'`
 const OPEN = "t.status NOT IN ('done', 'canceled')"
 export const AVAILABLE_TASKS = "t.status IN ('todo','in_progress','review')"
 export function taskClassification(dateMarker='?1'):string{

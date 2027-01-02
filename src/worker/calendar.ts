@@ -11,7 +11,7 @@ import { addDays, localDate } from '../domain/time'
 import { open, seal, sha256 } from './crypto'
 import type { Env } from './env'
 import { projectGuard, projectGuardFailed } from './project-guard'
-import { LIVE_TASKS } from './task-views'
+import { CALENDAR_TASKS, TASK_DAY } from './task-views'
 
 /** The only module that reads or writes the calendar tables. */
 
@@ -370,14 +370,12 @@ async function syncTasks(input: {
   report: { written: number; moved: number; failed: number; more: boolean }
 }) {
   const { db, google, token, today, taskCalendar, report } = input
-  const day = 'COALESCE(t.planned_for_date, t.due_date, t.start_date)'
   const [taskRows, linkRows] = await Promise.all([
     all<{ id: string; title: string; revision: number; status: string; day: string | null; live: number }>(db.prepare(
-      `SELECT t.id, t.title, t.revision, t.status, ${day} AS day,
-         (${LIVE_TASKS} AND t.someday = 0 AND t.status <> 'canceled') AS live
+      `SELECT t.id, t.title, t.revision, t.status, ${TASK_DAY} AS day, (${CALENDAR_TASKS}) AS live
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.id IN (SELECT task_id FROM calendar_task_links)
-         OR (${LIVE_TASKS} AND t.someday = 0 AND t.status NOT IN ('done', 'canceled') AND ${day} BETWEEN ?1 AND ?2)
+         OR (${CALENDAR_TASKS} AND t.status <> 'done' AND ${TASK_DAY} BETWEEN ?1 AND ?2)
        ORDER BY day, t.id`,
     ).bind(today, addDays(today, SYNC_AHEAD_DAYS))),
     all<LinkRow>(db.prepare('SELECT * FROM calendar_task_links')),

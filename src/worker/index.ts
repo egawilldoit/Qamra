@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { ErrorDto } from '../shared/api'
 import { requireOwner, requireSameOrigin } from './access'
 import { completeCalendarCallback, requestCalendarSync, syncCalendar } from './calendar'
+import { serveFeed } from './calendar-feed'
 import { completeCallback, connectError } from './connections'
 import type { Env } from './env'
 import { ApiError, notFound } from './errors'
@@ -77,7 +78,13 @@ app.onError((error, c) => {
   return withSecurityHeaders(c.json(body, known.status), true)
 })
 
-/** Nothing is served before the owner is verified, static files included. */
+/**
+ * The private calendar link is the only address without a sign-in, because Google reads it. Everything below
+ * this path ends here, so nothing else becomes reachable through it.
+ */
+app.all('/calendar-feed/*', async (c) => withSecurityHeaders(await serveFeed(c.req.raw, c.env), true))
+
+/** Nothing else is served before the owner is verified, static files included. */
 app.use(async (c, next) => {
   c.set('requestId', crypto.randomUUID())
   const { subject } = await requireOwner(c.req.raw, c.env)

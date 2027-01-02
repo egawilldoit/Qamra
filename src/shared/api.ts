@@ -487,4 +487,6 @@ export type CalendarEventDto = {
   url: string | null
   taskId: string | null
 }
+/** The private link that Google reads. url is null while the link is off, or when its stored copy cannot be read. */
+export type CalendarFeedDto = { on: boolean; url: string | null }
 export type CalendarEventsDto = { zone: string; state: CalendarAccountDto['state']; data: CalendarEventDto[] }

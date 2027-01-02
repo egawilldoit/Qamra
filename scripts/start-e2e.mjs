@@ -23,7 +23,7 @@ writeFileSync(config,JSON.stringify({
   d1_databases:[{binding:'DB',database_name:'qamra-e2e',database_id:'00000000-0000-4000-8000-000000000001',migrations_dir:resolve('migrations')}],
   vars:{APP_ORIGIN:origin},observability:{enabled:false},
 },null,2))
-writeFileSync(resolve(root,'.dev.vars'),'QAMRA_LOCAL_E2E=1\n',{mode:0o600})
+writeFileSync(resolve(root,'.dev.vars'),'QAMRA_LOCAL_E2E=1\nGRANT_KEYS='+JSON.stringify({1:Buffer.alloc(32,7).toString('base64')})+'\n',{mode:0o600})
 function run(cmd,args) {
   const result = spawnSync(cmd,args,{stdio:'inherit',env})
   if (result.status!==0) process.exit(result.status??1)
