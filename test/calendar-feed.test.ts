@@ -186,3 +186,48 @@ test('a large list stays bounded, and open tasks are kept before finished ones',
   assert.equal(found.length, 500)
   assert.equal(found.filter((e) => e.UID!.startsWith('o')).length, 50)
 })
+
+test('a task with hours is an event at those hours, and one without stays all-day under the same UID', async (t) => {
+  const { owner, outside, pathOf, task, db } = setup(t)
+  task('timed', { planned_for_date: '2027-01-05', start_time: '09:00', end_time: '10:30' })
+  task('plain', { planned_for_date: '2027-01-05' })
+  task('due', { due_date: '2027-01-05' })
+  // Left behind by the release before this one: the day is gone, so the hours mean nothing.
+  task('orphan', { due_date: '2027-01-06', start_time: '09:00', end_time: '10:30' })
+  const path = pathOf((await owner('POST', '/api/calendar/feed', { replace: false })).body.url)
+  const read = async () => { const ics = await (await outside(path)).text(); return { ics, byId: new Map(events(ics).map((e) => [e.UID, e])) } }
+  const { ics, byId } = await read()
+  assert.equal(byId.get('timed@qamra')!['DTSTART;TZID=Africa/Casablanca'], '20270105T090000')
+  assert.equal(byId.get('timed@qamra')!['DTEND;TZID=Africa/Casablanca'], '20270105T103000')
+  for (const id of ['plain', 'due']) assert.equal(byId.get(id + '@qamra')!['DTSTART;VALUE=DATE'], '20270105', id)
+  assert.equal(byId.get('orphan@qamra')!['DTSTART;VALUE=DATE'], '20270106')
+  // The zone comes once and before the events that name it.
+  assert.equal(ics.split('BEGIN:VTIMEZONE').length, 2)
+  assert.ok(ics.indexOf('END:VTIMEZONE') < ics.indexOf('BEGIN:VEVENT'))
+  db.exec("UPDATE tasks SET start_time=NULL,end_time=NULL WHERE id='timed'")
+  const after = await read()
+  assert.equal(after.byId.get('timed@qamra')!['DTSTART;VALUE=DATE'], '20270105')
+  assert.ok(!after.ics.includes('VTIMEZONE'))
+  // Another planning zone is written in UTC, which needs no zone rules.
+  db.exec("UPDATE tasks SET start_time='09:00',end_time='10:30' WHERE id='timed'")
+  db.exec("UPDATE settings SET planning_zone='Europe/Paris'")
+  const paris = await read()
+  assert.deepEqual([paris.byId.get('timed@qamra')!.DTSTART, paris.byId.get('timed@qamra')!.DTEND], ['20270105T080000Z', '20270105T093000Z'])
+})
+
+test('the hours are the same in winter, in summer and during Ramadan, whatever zone data this runtime has', (t) => {
+  // Ramadan 2027 runs from about 8 February to 9 March. Node may still believe the clock changes then.
+  const days = ['2027-01-02', '2027-02-07', '2027-02-08', '2027-02-20', '2027-03-09', '2027-03-14', '2027-07-01', '2028-02-10', '2030-01-10']
+  const ics = () => calendarFeed(days.map((day) => ({ id: day, title: 'A', done: false, day, start: '09:00', end: '23:59', updatedAt: 0 })))
+  const written = ics()
+  assert.deepEqual(events(written).map((e) => e['DTSTART;TZID=Africa/Casablanca']), days.map((day) => day.replaceAll('-', '') + 'T090000'))
+  // The last rule says GMT and has no end, and no rule mentions summer time.
+  const rules = written.slice(written.indexOf('BEGIN:VTIMEZONE'), written.indexOf('END:VTIMEZONE'))
+  assert.match(rules, /DTSTART:20260920T020000\r\nTZOFFSETFROM:\+0100\r\nTZOFFSETTO:\+0000\r\n[^]*$/)
+  assert.ok(!/RRULE|DAYLIGHT/.test(rules))
+  // No zone lookup happens at all.
+  const real = Intl.DateTimeFormat
+  t.after(() => { Intl.DateTimeFormat = real })
+  Intl.DateTimeFormat = (() => { throw new Error('zone data was used') }) as any
+  assert.equal(ics(), written)
+})

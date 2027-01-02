@@ -15,7 +15,9 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { ErrorState, SkeletonRows } from './states'
 import { useCloseTask } from '../lib/task-navigation'
 import { useAppSearch } from '../lib/search'
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { type FormEvent, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
+import { lengthOf, timesProblem, type When } from '../../domain/task-times'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
 import { useIdempotencyKey } from '../lib/idempotency'
@@ -33,6 +35,8 @@ import {
   type NativeTaskStatus,
 } from './native'
 import { TaskTimerButton } from './timer'
+
+const TimeFields = lazy(() => import('./task-when').then((m) => ({ default: m.TimeFields })))
 
 export type TaskCountsDto = {
   date: string
@@ -215,6 +219,8 @@ type TaskForm = {
   priority: NativeTask['priority']
   projectId: string
   plannedForDate: string
+  startTime: string
+  endTime: string
   dueDate: string
   estimate: string
   focusPin: boolean
@@ -236,6 +242,8 @@ function formOf(task: NativeTask): TaskForm {
     priority: task.priority,
     projectId: task.projectId,
     plannedForDate: task.plannedForDate ?? '',
+    startTime: task.startTime ?? '',
+    endTime: task.endTime ?? '',
     dueDate: task.dueDate ?? '',
     estimate: task.estimateMinutes ? String(task.estimateMinutes) : '',
     focusPin: task.focusPin,
@@ -246,6 +254,8 @@ function formOf(task: NativeTask): TaskForm {
   }
 }
 
+const sameHours = (a: TaskForm, b: TaskForm) => a.startTime === b.startTime && a.endTime === b.endTime
+
 function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => void }) {
   const settings = useSettings().data
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
@@ -255,7 +265,7 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
   const announce = useAnnounce()
 
   const [form, setForm] = useState<TaskForm>(() => formOf(task))
-  const { title, description, status, priority, projectId, plannedForDate, dueDate, estimate, focusPin, someday,evening,blockedReason, recurrence } = form
+  const { title, description, status, priority, projectId, plannedForDate, startTime, endTime, dueDate, estimate, focusPin, someday,evening,blockedReason, recurrence } = form
   const setField = <K extends keyof TaskForm>(key: K, value: TaskForm[K]) => setForm((f) => ({ ...f, [key]: value }))
   const setTitle = (v: string) => setField('title', v)
   const setDescription = (v: string) => setField('description', v)
@@ -263,6 +273,14 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
   const setPriority = (v: NativeTask['priority']) => setField('priority', v)
   const setProjectId = (v: string) => setField('projectId', v)
   const setPlannedForDate = (v: string) => setForm(f=>({...f,plannedForDate:v,...(v?{someday:false}:{}),...(v!==today?{evening:false}:{})}))
+  const [length, setLength] = useState(() => lengthOf(task.startTime, task.endTime))
+  const [unreadable, setUnreadable] = useState(false)
+  const setWhen = (when: When) => {
+    setLength(when.length)
+    setForm((f) => ({ ...f, startTime: when.start, endTime: when.end }))
+  }
+  // Hours go with the day. They stay in the form while a day is being retyped, and are saved only with one.
+  const timesError = plannedForDate ? timesProblem(plannedForDate, startTime, endTime) : null
   const setDueDate = (v: string) => setField('dueDate', v)
   const setEstimate = (v: string) => setField('estimate', v)
   const setFocusPin = (v: boolean) => setField('focusPin', v)
@@ -282,8 +300,11 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
       for (const key of Object.keys(next) as (keyof TaskForm)[]) {
         if (current[key] === previous[key]) (merged as Record<string, unknown>)[key] = next[key]
       }
+      // Start and end are one choice: fresh hours replace both or neither.
+      if (!sameHours(current, previous)) Object.assign(merged, { startTime: current.startTime, endTime: current.endTime })
       return merged
     })
+    if (sameHours(form, previous) && !sameHours(next, previous)) setLength(lengthOf(next.startTime, next.endTime))
   }, [task])
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -335,6 +356,10 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
       setErr('Title cannot be empty.')
       return
     }
+    if (plannedForDate && (unreadable || timesError)) {
+      setErr(timesError ?? 'One of the times is not a valid time.')
+      return
+    }
     setErr(null)
     const parsedEst = estimate.trim() === '' ? null : Number(estimate)
     if (parsedEst !== null && (!Number.isInteger(parsedEst) || parsedEst < 0)) {
@@ -349,6 +374,8 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
         priority,
         projectId,
         plannedForDate: plannedForDate || null,
+        startTime: (plannedForDate && startTime) || null,
+        endTime: (plannedForDate && endTime) || null,
         dueDate: dueDate || null,
         estimateMinutes: parsedEst,
         focusPin,someday,evening,
@@ -510,6 +537,11 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
               <TextInput id={ids.due} type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
             </Field>
           </div>
+          {plannedForDate ? (
+            <Suspense fallback={<Skeleton width="100%" height="var(--spacing-16)" />}>
+              <TimeFields when={{ day: plannedForDate, start: startTime, end: endTime, length }} onChange={setWhen} onUnreadable={setUnreadable} problem={timesError} />
+            </Suspense>
+          ) : null}
           <Field label="Repeats" htmlFor={ids.recurrence}>
             <Select id={ids.recurrence} value={recurrence} onChange={(e) => setField('recurrence', e.target.value)}>
               <option value="">Does not repeat</option>
@@ -539,6 +571,9 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
             <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate(tomorrow)}>Tomorrow</Button>
             {plannedForDate ? (
               <Button type="button" size="sm" variant="quiet" onClick={() => setPlannedForDate('')}>Clear date</Button>
+            ) : null}
+            {plannedForDate && (startTime || endTime) ? (
+              <Button type="button" size="sm" variant="quiet" onClick={() => setForm((f) => ({ ...f, startTime: '', endTime: '' }))}>Clear time</Button>
             ) : null}
             <Button
               type="button"

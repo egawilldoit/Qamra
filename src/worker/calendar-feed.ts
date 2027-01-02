@@ -56,13 +56,15 @@ export async function serveFeed(request: Request, env: Env): Promise<Response> {
   try {
     const known = await env.DB.prepare('SELECT 1 FROM calendar_feed WHERE id = 1 AND token_hash = ?1').bind(await sha256(token)).first()
     if (!known) return missing()
-    const rows = await all<{ id: string; title: string; done: number; day: string; updatedAt: number }>(env.DB.prepare(
-      `SELECT t.id, t.title, t.status = 'done' AS done, ${TASK_DAY} AS day, t.updated_at AS updatedAt
+    const zone = (await env.DB.prepare('SELECT planning_zone FROM settings WHERE id = 1').first<{ planning_zone: string }>())?.planning_zone ?? 'UTC'
+    const rows = await all<{ id: string; title: string; done: number; day: string; start: string | null; end: string | null; updatedAt: number }>(env.DB.prepare(
+      `SELECT t.id, t.title, t.status = 'done' AS done, ${TASK_DAY} AS day, t.updated_at AS updatedAt,
+         CASE WHEN t.planned_for_date IS NOT NULL THEN t.start_time END AS start, CASE WHEN t.planned_for_date IS NOT NULL THEN t.end_time END AS end
        FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE ${CALENDAR_TASKS} AND ${TASK_DAY} IS NOT NULL
        ORDER BY done, day DESC, t.id LIMIT ${MAX_TASKS}`,
     ))
-    return new Response(calendarFeed(rows.map((row) => ({ ...row, done: row.done === 1 }))), { headers: { 'content-type': 'text/calendar; charset=utf-8' } })
+    return new Response(calendarFeed(rows.map((row) => ({ ...row, done: row.done === 1 })), zone), { headers: { 'content-type': 'text/calendar; charset=utf-8' } })
   } catch (error) {
     // Google keeps the events it has when an answer fails. The address is never logged.
     console.error(JSON.stringify({ event: 'calendar_feed_failed', class: error instanceof Error ? error.name : 'unknown' }))
