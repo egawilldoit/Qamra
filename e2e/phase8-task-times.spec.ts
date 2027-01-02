@@ -108,15 +108,20 @@ test('a new task has a day, a start and an end, and they reach the details, the 
   await row.click()
   const details=page.getByRole('dialog',{name:'Task details'})
   await expect(details.getByLabel('Start',{exact:true})).toHaveValue('16:00')
+  // Hours changed elsewhere arrive while the details are open, with their length.
+  expect((await request.patch('/api/native/tasks/'+planned.id,{headers,data:{endTime:'18:00'}})).ok()).toBeTruthy()
+  const item=details.getByRole('textbox',{name:'Add a step'})
+  await item.fill('Bring the papers');await item.press('Enter')
+  await expect(details.getByLabel('End',{exact:true})).toHaveValue('18:00')
   await details.getByLabel('Start',{exact:true}).fill('09:00');await details.getByLabel('Start',{exact:true}).blur()
-  await expect(details.getByLabel('End',{exact:true})).toHaveValue('09:45')
+  await expect(details.getByLabel('End',{exact:true})).toHaveValue('11:00')
   await details.getByLabel('Planned for').fill(later)
   await details.getByLabel('Estimate (minutes)').scrollIntoViewIfNeeded()
   await shot('details');await audit('details')
   await details.getByRole('button',{name:'Save',exact:true}).click()
   await expect(details).toHaveCount(0)
   const changed=await find('Phase8 planned '+variant)
-  expect([changed.plannedForDate,changed.startTime,changed.endTime]).toEqual([later,'09:00','09:45'])
+  expect([changed.plannedForDate,changed.startTime,changed.endTime]).toEqual([later,'09:00','11:00'])
 
   // The calendar link gives it those hours, and a task without hours its whole day.
   const plain=await(await request.post('/api/native/tasks',{headers,data:{title:'Phase8 plain '+variant,plannedForDate:later}})).json()
@@ -125,7 +130,7 @@ test('a new task has a day, a start and an end, and they reach the details, the 
   const event=async(id:string)=>(await(await request.get(feed)).text()).split('BEGIN:VEVENT').find(e=>e.replaceAll('\r\n ','').includes('UID:'+id+'@qamra'))??''
   const compact=later.replaceAll('-','')
   expect(await event(changed.id)).toContain('DTSTART;TZID=Africa/Casablanca:'+compact+'T090000')
-  expect(await event(changed.id)).toContain('DTEND;TZID=Africa/Casablanca:'+compact+'T094500')
+  expect(await event(changed.id)).toContain('DTEND;TZID=Africa/Casablanca:'+compact+'T110000')
   expect(await event(plain.id)).toContain('DTSTART;VALUE=DATE:'+compact)
   await request.delete('/api/calendar/feed',{headers})
 

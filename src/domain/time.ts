@@ -176,16 +176,31 @@ export function isQuietHour(
 }
 
 
-/** The instant at which a clock in the zone shows this day and HH:MM. */
-export function localInstant(date: string, clock: string, zone: string): number {
-  const wanted = Date.parse(date + 'T' + clock + ':00Z')
-  let at = wanted
-  // The second pass settles a day on which the clock changes.
-  for (let i = 0; i < 2; i++) {
-    const p = zonedParts(at, zone)
-    at += wanted - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+/**
+ * Turns a day and HH:MM in the zone into an instant. An hour that happens twice means the first time, and one the
+ * clock skips is counted from before the change (RFC 5545, 3.3.5). Zone lookups are slow, so each is made once.
+ */
+export function localClock(zone: string): (date: string, clock: string) => number {
+  const dayMs = 86_400_000
+  const known = new Map<number, number>()
+  const offsetAt = (at: number): number => {
+    let offset = known.get(at)
+    if (offset === undefined) {
+      const p = zonedParts(at, zone)
+      offset = Date.parse(formatYmd(p.year, p.month, p.day) + 'T00:00:00Z') + ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 - at
+      known.set(at, offset)
+    }
+    return offset
   }
-  return at
+  return (date, clock) => {
+    const midnight = Date.parse(date + 'T00:00:00Z')
+    const wanted = Date.parse(date + 'T' + clock + ':00Z')
+    // No zone is a whole day away from UTC, so these two lie on either side of this local day.
+    const before = offsetAt(midnight - dayMs)
+    const after = offsetAt(midnight + 2 * dayMs)
+    if (before === after || offsetAt(wanted - before) === before) return wanted - before
+    return offsetAt(wanted - after) === after ? wanted - after : wanted - before
+  }
 }
 
 /** Local wall-clock hour, correcting any offset transition after midnight. */

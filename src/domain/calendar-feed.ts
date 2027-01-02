@@ -1,5 +1,5 @@
 import { eventTitle } from './calendar'
-import { addDays, isPlanDate, localInstant } from './time'
+import { addDays, isPlanDate, localClock } from './time'
 
 /** Tasks as an iCalendar file (RFC 5545). Pure, so the format can be tested. */
 
@@ -47,14 +47,14 @@ const CASABLANCA_ZONE = ['BEGIN:VTIMEZONE', 'TZID:' + CASABLANCA,
  * The hours as typed, with the name of their zone. 09:00 in Casablanca stays 09:00 whatever offset the reader
  * believes in, because it shows the event in the same zone again. Other zones are written in UTC.
  */
-function hours(day: string, start: string, end: string, zone: string): string {
+function hours(day: string, start: string, end: string, zone: string, instant: ReturnType<typeof localClock>): string {
   if (zone === CASABLANCA) {
     const at = (clock: string) => ';TZID=' + CASABLANCA + ':' + date(day) + 'T' + clock.replace(':', '') + '00\r\n'
     return 'DTSTART' + at(start) + 'DTEND' + at(end)
   }
-  const from = localInstant(day, start, zone)
+  const from = instant(day, start)
   // An hour the clock skips could leave nothing between start and end, which is not a valid event.
-  return 'DTSTART:' + stamp(from) + '\r\nDTEND:' + stamp(Math.max(localInstant(day, end, zone), from + 60_000)) + '\r\n'
+  return 'DTSTART:' + stamp(from) + '\r\nDTEND:' + stamp(Math.max(instant(day, end), from + 60_000)) + '\r\n'
 }
 
 /**
@@ -65,6 +65,7 @@ export function calendarFeed(tasks: FeedTask[], zone = CASABLANCA): string {
   const head = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Qamra//Tasks//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\nX-WR-CALNAME:Qamra\r\n'
   let out = ''
   let timed = false
+  const instant = localClock(zone)
   // Many tasks share a day, so each day is worked out once. Null for a bad imported date, which must not take the calendar down.
   const spans = new Map<string, string | null>()
   for (const task of tasks) {
@@ -77,7 +78,7 @@ export function calendarFeed(tasks: FeedTask[], zone = CASABLANCA): string {
     }
     if (span === null) continue
     if (task.start && task.end) {
-      span = hours(task.day, task.start, task.end, zone)
+      span = hours(task.day, task.start, task.end, zone, instant)
       timed = true
     }
     out += 'BEGIN:VEVENT\r\n' + fold('UID:' + task.id + '@qamra') + '\r\nDTSTAMP:' + stamp(task.updatedAt) + '\r\n' + span +

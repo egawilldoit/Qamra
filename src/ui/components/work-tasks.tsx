@@ -254,6 +254,8 @@ function formOf(task: NativeTask): TaskForm {
   }
 }
 
+const sameHours = (a: TaskForm, b: TaskForm) => a.startTime === b.startTime && a.endTime === b.endTime
+
 function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => void }) {
   const settings = useSettings().data
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
@@ -298,8 +300,11 @@ function TaskDetailBody({ task, onClose }: { task: NativeTask; onClose: () => vo
       for (const key of Object.keys(next) as (keyof TaskForm)[]) {
         if (current[key] === previous[key]) (merged as Record<string, unknown>)[key] = next[key]
       }
+      // Start and end are one choice: fresh hours replace both or neither.
+      if (!sameHours(current, previous)) Object.assign(merged, { startTime: current.startTime, endTime: current.endTime })
       return merged
     })
+    if (sameHours(form, previous) && !sameHours(next, previous)) setLength(lengthOf(next.startTime, next.endTime))
   }, [task])
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)

@@ -676,11 +676,12 @@ nativeRoutes.patch('/native/tasks/:id', async (c) => {
   const start = input.startDate !== undefined ? input.startDate : current.start_date
   const due = input.dueDate !== undefined ? input.dueDate : current.due_date
   if (start && due && due < start) throw invalid('The due date is before the start date.')
-  // Hours belong to the planned day: they move with it and go when it goes.
+  // Hours belong to the planned day: they move with it and go when it goes. Without a day, stored ones mean nothing.
   const day = input.plannedForDate !== undefined ? input.plannedForDate : current.planned_for_date
+  const stored = current.planned_for_date === null ? null : current
   const keepsTimes = day !== null || Boolean(input.startTime || input.endTime)
-  const startTime = keepsTimes ? (input.startTime !== undefined ? input.startTime : current.start_time) : null
-  const endTime = keepsTimes ? (input.endTime !== undefined ? input.endTime : current.end_time) : null
+  const startTime = keepsTimes ? (input.startTime !== undefined ? input.startTime : stored?.start_time ?? null) : null
+  const endTime = keepsTimes ? (input.endTime !== undefined ? input.endTime : stored?.end_time ?? null) : null
   const problem = timesProblem(day, startTime, endTime)
   if (problem) throw invalid(problem)
   const status = input.status ?? current.status
@@ -901,7 +902,7 @@ function changeStatements(db:D1Database,changes:PlanChange[],rows:TaskRow[],date
     // Anytime explicitly removes scheduling dates; reschedule keeps the original
     // deadline visible and sets a concrete new plan date.
     const isAnytime=action==='anytime'
-    const dropsTimes=Number(planned===null&&action!=='done')
+    const dropsTimes=Number(row.planned_for_date===null||planned===null&&action!=='done')
     out.push(db.prepare("UPDATE tasks SET planned_for_date=?,someday=?,evening=?,focus_pin=0,today_pick_date=NULL,today_pick_rank=NULL,status=?,completed_at=?,start_date=CASE WHEN ? THEN NULL ELSE start_date END,due_date=CASE WHEN ? THEN NULL ELSE due_date END,start_time=CASE WHEN ? THEN NULL ELSE start_time END,end_time=CASE WHEN ? THEN NULL ELSE end_time END,revision=revision+1,updated_at=? WHERE id=? AND revision=?")
       .bind(planned,Number(action==='someday'),Number(action==='evening'),nextStatus,nextStatus==='done'?now:null,Number(isAnytime),Number(isAnytime),dropsTimes,dropsTimes,now,row.id,row.revision))
     // The next occurrence copies the hours first, then they go with the day.
@@ -946,7 +947,7 @@ nativeRoutes.post('/native/day-plan',async c=>{
     dayRevisionGuard(db,today,input.revision),taskRefsGuard(db,input.picks,'t.someday=0'),
     // Finished picks keep their place, so the day still shows what the plan achieved.
     db.prepare("UPDATE tasks SET today_pick_date=NULL,today_pick_rank=NULL,revision=revision+1,updated_at=? WHERE today_pick_date=? AND status<>'done' AND id NOT IN (SELECT value FROM json_each(?))").bind(now,today,JSON.stringify(ids)),
-    db.prepare("UPDATE tasks SET today_pick_date=?1,today_pick_rank=(SELECT CAST(key AS INTEGER)+1 FROM json_each(?2) WHERE value=tasks.id),planned_for_date=?1,evening=0,someday=0,revision=revision+1,updated_at=?3 WHERE id IN (SELECT value FROM json_each(?2))").bind(today,JSON.stringify(ids),now),
+    db.prepare("UPDATE tasks SET today_pick_date=?1,today_pick_rank=(SELECT CAST(key AS INTEGER)+1 FROM json_each(?2) WHERE value=tasks.id),start_time=CASE WHEN planned_for_date IS NULL THEN NULL ELSE start_time END,end_time=CASE WHEN planned_for_date IS NULL THEN NULL ELSE end_time END,planned_for_date=?1,evening=0,someday=0,revision=revision+1,updated_at=?3 WHERE id IN (SELECT value FROM json_each(?2))").bind(today,JSON.stringify(ids),now),
     db.prepare("INSERT INTO day_plans(local_date,planned_at,picks_json) VALUES(?,?,?) ON CONFLICT(local_date) DO UPDATE SET planned_at=excluded.planned_at,picks_json=excluded.picks_json,revision=day_plans.revision+1").bind(today,now,JSON.stringify(ids)),
   ])
   return c.json(dayPlanDto(await readDayPlan(db,today),today))

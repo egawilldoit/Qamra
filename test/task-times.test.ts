@@ -4,9 +4,10 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Hono } from 'hono'
 import { suggestWhen, timesProblem, withEnd, withStart } from '../src/domain/task-times.ts'
-import { localInstant } from '../src/domain/time.ts'
+import { localClock } from '../src/domain/time.ts'
 import { ApiError } from '../src/worker/errors.ts'
 import { nativeRoutes } from '../src/worker/routes/native.ts'
+import { timerRoutes } from '../src/worker/routes/timer.ts'
 
 const dir = new URL('../migrations/', import.meta.url)
 const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()
@@ -34,6 +35,7 @@ function setup() {
     throw error
   })
   app.route('/api', nativeRoutes)
+  app.route('/api', timerRoutes)
   const call = async (method: string, path: string, body?: unknown) => {
     const text = body === undefined ? undefined : JSON.stringify(body)
     const response = await app.request('http://qamra.test/api/native' + path, { method, ...(text ? { body: text, headers: { 'content-type': 'application/json', 'content-length': String(text.length) } } : {}) }, { DB })
@@ -70,11 +72,21 @@ test('a new task starts at the next half hour, also late in the evening and for 
 })
 
 test('local hours become the right instant around a clock change', () => {
-  const iso = (day: string, clock: string, zone: string) => new Date(localInstant(day, clock, zone)).toISOString().slice(0, 16)
+  const iso = (day: string, clock: string, zone: string) => new Date(localClock(zone)(day, clock)).toISOString().slice(0, 16)
   assert.equal(iso('2027-03-27', '09:00', 'Europe/Paris'), '2027-03-27T08:00')
   assert.equal(iso('2027-03-28', '09:00', 'Europe/Paris'), '2027-03-28T07:00')
   assert.equal(iso('2027-03-28', '00:30', 'Europe/Paris'), '2027-03-27T23:30')
   assert.equal(iso('2027-07-01', '23:30', 'America/New_York'), '2027-07-02T03:30')
+  // Twice on the clock: the first one. Skipped: counted from before the change, so never earlier than typed.
+  assert.equal(iso('2027-10-31', '02:30', 'Europe/Paris'), '2027-10-31T00:30')
+  assert.equal(iso('2027-10-31', '03:00', 'Europe/Paris'), '2027-10-31T02:00')
+  assert.equal(iso('2027-11-07', '01:30', 'America/New_York'), '2027-11-07T05:30')
+  assert.equal(iso('2027-03-14', '02:30', 'America/New_York'), '2027-03-14T07:30')
+  assert.equal(iso('2027-03-14', '03:00', 'America/New_York'), '2027-03-14T07:00')
+  assert.equal(iso('2027-03-28', '02:30', 'Europe/Paris'), '2027-03-28T01:30')
+  assert.equal(iso('2027-01-05', '00:30', 'Pacific/Kiritimati'), '2027-01-04T10:30')
+  assert.equal(iso('0099-01-01', '09:00', 'UTC'), '0099-01-01T09:00')
+  assert.equal(iso('0001-01-01', '09:00', 'UTC'), '0001-01-01T09:00')
 })
 
 test('times are optional, and both, on a day, in order when given', async () => {
@@ -144,6 +156,37 @@ test('the next occurrence of a repeating task keeps its hours, and without hours
     else await call('POST', '/tasks/bulk', { date: today, operationId: crypto.randomUUID(), changes: [{ id: task.id, revision: set.revision, action: 'done' }] })
     assert.deepEqual(next(title), hours ? { same: 1, unplanned: 0, start_time: '09:00', end_time: '10:00' } : { same: null, unplanned: 1, start_time: null, end_time: null }, title)
   }
+})
+
+test('hours left behind without a day never come back', async () => {
+  const { db, call, times } = setup()
+  const today = (await call('GET', '/today')).body.date as string
+  const orphan = async (title: string) => {
+    const task = (await call('POST', '/tasks', { title, plannedForDate: today })).body
+    const set = (await call('PATCH', '/tasks/' + task.id, { recurrence: { rule: 'daily' } })).body
+    // What the release before this one leaves when it takes the day away.
+    db.prepare("UPDATE tasks SET planned_for_date=NULL,start_time='09:00',end_time='10:00' WHERE id=?").run(task.id)
+    return set
+  }
+  const a = await orphan('patched')
+  assert.deepEqual(times((await call('PATCH', '/tasks/' + a.id, { plannedForDate: today })).body), [today, null, null])
+  for (const [action, extra, day] of [['today', {}, today], ['evening', {}, today], ['reschedule', { date: '2099-01-01' }, '2099-01-01']] as const) {
+    const b = await orphan(action)
+    assert.equal((await call('POST', '/tasks/bulk', { date: today, operationId: crypto.randomUUID(), changes: [{ id: b.id, revision: b.revision, action, ...extra }] })).status, 200)
+    assert.deepEqual(times((await call('GET', '/tasks/' + b.id)).body), [day, null, null], action)
+  }
+  const c = await orphan('picked')
+  const picked = await call('POST', '/day-plan', { date: today, operationId: crypto.randomUUID(), revision: 0, picks: [{ id: c.id, revision: c.revision }] })
+  assert.equal(picked.status, 200, JSON.stringify(picked.body))
+  assert.deepEqual(times((await call('GET', '/tasks/' + c.id)).body), [today, null, null])
+  // Finishing it makes the next one without hours, whichever way it is finished.
+  const d = await orphan('bulk done'), e = await orphan('patch done'), f = await orphan('timer done')
+  await call('POST', '/tasks/bulk', { date: today, operationId: crypto.randomUUID(), changes: [{ id: d.id, revision: d.revision, action: 'done' }] })
+  await call('PATCH', '/tasks/' + e.id, { status: 'done' })
+  assert.equal((await call('POST', '/timer/start', { taskId: f.id })).status, 201)
+  assert.equal((await call('POST', '/timer/stop', { outcome: 'done' })).status, 200)
+  for (const title of ['bulk done', 'patch done', 'timer done'])
+    assert.deepEqual({ ...db.prepare("SELECT planned_for_date,start_time,end_time FROM tasks WHERE title=? AND status='todo'").get(title) }, { planned_for_date: null, start_time: null, end_time: null }, title)
 })
 
 test('the migration keeps existing tasks, and a Worker that does not know the columns still works on it', () => {
