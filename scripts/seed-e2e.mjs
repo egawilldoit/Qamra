@@ -43,12 +43,14 @@ insert('sync_scopes',['id','connection_id','scope','target','last_success_at','l
  ['e2e-t3-failed','t3','failed','',now,now,'complete',now+86400000],
  ['e2e-hermes','hermes','bot','',now,now,'complete',now+86400000],
  ['e2e-hermes-incidents','hermes','incidents','',now,now,'complete',now+86400000]])
+// Running rows are seen "later" than now: they expire after three minutes, in the middle of a test run.
+const later = now+6*3600000
 insert('items',['id','connection_id','kind','native_key','container_key','title','native_state','state','observed_at','digest'],[
  ['e2e-bot','hermes','bot','e2e-bot','e2e-bot','Synthetic Bot','online','online',now,'synthetic'],
- ['e2e-thread','t3','thread','e2e-thread','demo','Synthetic review thread','running','running',now,'synthetic'],
+ ['e2e-thread','t3','thread','e2e-thread','demo','Synthetic review thread','running','running',later,'synthetic'],
  ...Array.from({length:30},(_,i)=>['e2e-run-'+i,'t3','thread','e2e-run-'+i,'demo',i<15?'Independent code review':'Synthetic finished '+i,'completed','completed',now-i*60000,'synthetic'])])
-// Live work beside items that need the owner. Seen "later" than now, so a long run does not turn it into old news.
-const later = now+6*3600000, hourAgo = now-3600000
+// Live work beside items that need the owner.
+const hourAgo = now-3600000
 const live = (id,title,state,more={}) => ({id,title,state,connection:'t3',kind:'thread',parent:null,project:null,container:'demo',reasons:[],evidence:{},observed:later,since:null,...more})
 const helper = (id,title,parent,state,agent,more={}) => live(id,title,state,{parent,...more,evidence:{relationship:'subagent',agent,...more.evidence}})
 const asks = {reasons:['input_requested'],evidence:{waitKind:'input'}}
