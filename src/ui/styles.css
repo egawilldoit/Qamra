@@ -23,6 +23,7 @@
   --phone-fab-size: 3.25rem;
   --phone-content-clearance: 2rem;
   --phone-running-height: 0rem;
+  --phone-bottom-safe-area: env(safe-area-inset-bottom);
   /* The real San Francisco on Apple devices, and Inter, its closest open relative, everywhere else. */
   --font-ui: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
@@ -254,7 +255,7 @@ body[data-scroll-locked] {
   }
 
   .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--phone-bottom-safe-area);
   }
 
   .px-safe {
@@ -264,7 +265,7 @@ body[data-scroll-locked] {
 
   .pb-nav {
     /* Clears the bottom tabs and the floating + so the last row can scroll above it. */
-    padding-bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + var(--phone-fab-size) + var(--phone-content-clearance) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + var(--phone-fab-size) + var(--phone-content-clearance) + var(--phone-bottom-safe-area));
   }
 }
 
@@ -281,8 +282,8 @@ body[data-scroll-locked] {
 }
 
 [data-timer-running="true"] { --phone-running-height: var(--phone-timer-height); }
-.qamra-phone-now-playing { bottom: calc(var(--phone-nav-height) + env(safe-area-inset-bottom)); }
-.qamra-phone-fab { bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + env(safe-area-inset-bottom)); }
+.qamra-phone-now-playing { bottom: calc(var(--phone-nav-height) + var(--phone-bottom-safe-area)); }
+.qamra-phone-fab { bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-fab-gap) + var(--phone-bottom-safe-area)); }
 .qamra-timer-mark { min-height: var(--phone-timer-height); }
 @media (min-width: 760px) { .qamra-timer-mark { min-height: 2.75rem; } }
 
@@ -316,9 +317,32 @@ body[data-scroll-locked] {
   animation: pulse-soft 2s ease-in-out infinite;
 }
 
-/* The message box stays in reach: above the phone tabs, else at the edge of its scroller. */
+/* A phone conversation has no floating quick-create button. At the end of
+ * the conversation the sticky composer returns to normal flow, so reserve
+ * exactly the same space as the sticky bottom offset (not list/FAB clearance).
+ * The route fills the remaining space even when the conversation is short. */
+@media (max-width: 759px) {
+  .qamra-phone-conversation {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-bottom-safe-area));
+  }
+  .qamra-phone-conversation > .qamra-route-layout { flex: 1; }
+  .qamra-phone-conversation .qamra-route-outlet,
+  .qamra-phone-conversation .qamra-narrow-detail,
+  .qamra-phone-conversation .qamra-narrow-detail-content {
+    display: flex;
+    flex-direction: column;
+  }
+  .qamra-phone-conversation .qamra-narrow-detail-content,
+  .qamra-phone-conversation .qamra-item-page { flex: 1; min-height: 0; }
+  /* The narrow detail's lower padding is redundant with the composer. */
+  .qamra-phone-conversation .qamra-narrow-detail-content { padding-bottom: 0; }
+}
+
+/* The message box stays in reach above both the tabs and an active timer. */
 .chat-dock {
-  bottom: calc(3.5rem + env(safe-area-inset-bottom));
+  bottom: calc(var(--phone-nav-height) + var(--phone-running-height) + var(--phone-bottom-safe-area));
 }
 
 @media (min-width: 760px) {
