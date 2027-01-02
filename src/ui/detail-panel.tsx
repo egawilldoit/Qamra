@@ -115,7 +115,7 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
       ref={panelRef}
       tabIndex={-1}
       aria-label={label}
-      className="w-full min-w-0 bg-ground text-ink outline-none"
+      className="qamra-narrow-detail w-full min-w-0 bg-ground text-ink outline-none"
     >
       <div className="flex items-center border-b border-line pb-2">
         <Button variant="quiet" size="sm" onClick={onClose}>
@@ -123,7 +123,7 @@ export function DetailPanel({ onClose, children, label, itemId }: DetailPanelPro
           Back
         </Button>
       </div>
-      <div className="min-w-0 bg-inherit py-4">{children}</div>
+      <div className="qamra-narrow-detail-content min-w-0 bg-inherit py-4">{children}</div>
     </section>
   )
 }
