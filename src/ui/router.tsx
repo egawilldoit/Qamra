@@ -19,8 +19,7 @@ const ItemDetail = lazy(() => import('./views/item').then(module => ({ default: 
 
 /** The list stays mounted under an open item, so its place is never lost. */
 function Root() {
-  const { item, chat } = useAppSearch()
-  const page = chat && !item ? 'min-w-0 flex-1' : 'min-w-0 flex-1'
+  const { item } = useAppSearch()
   const navigate = useNavigate()
   const close = useCallback(() => {
     void navigate({
@@ -32,8 +31,8 @@ function Root() {
   }, [navigate])
   return (
     <Shell>
-      <div className="flex min-w-0 gap-6">
-        <div className={item ? 'min-w-0 flex-1 max-[1099px]:hidden' : page}>
+      <div className="qamra-route-layout flex min-w-0 gap-6">
+        <div className={item ? 'min-w-0 flex-1 max-[1099px]:hidden' : 'qamra-route-outlet min-w-0 flex-1'}>
           <Outlet />
         </div>
         {item ? (

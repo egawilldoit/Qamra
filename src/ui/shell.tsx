@@ -254,6 +254,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const project=useNativeProject(currentProjectId??'',Boolean(currentProjectId&&currentProjectId!=='unmapped')).data?.project
   const itemId=pathname.startsWith('/items/')?pathname.slice('/items/'.length):undefined
   const item=useItem(itemId).data?.item
+  const panelItem=useItem(phone?search.item:undefined).data?.item
+  // On a phone the detail replaces the list. A conversation owns the bottom
+  // action area; the global quick-create button belongs to list/workspace views.
+  const visibleItem=search.item?panelItem:item
+  const phoneConversation=phone&&Boolean(visibleItem&&!visibleItem.retired&&(visibleItem.kind==='bot'||visibleItem.kind==='thread'))
   const entity=currentProjectId==='unmapped'?'Unmapped':project?.name??item?.title
   const crumbs=breadcrumbs(pathname,search,entity)
   const pageTitle=entity??routeTitle(pathname,search)
@@ -371,7 +376,7 @@ export function Shell({ children }: { children: ReactNode }) {
           id="main"
           ref={mainRef}
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 pb-nav min-[760px]:px-7 min-[760px]:py-6"
+          className={cx("mx-auto w-full max-w-[1160px] flex-1 px-4 py-5 min-[760px]:px-7 min-[760px]:py-6",phoneConversation?"qamra-phone-conversation":"pb-nav")}
         >
           {children}
         </main>
@@ -379,14 +384,14 @@ export function Shell({ children }: { children: ReactNode }) {
 
       {nativeTimer?<section aria-label="Running timer" className="qamra-phone-now-playing fixed inset-x-0 z-30 border-t border-line bg-surface shadow-float min-[760px]:hidden"><NativeTimerMark session={nativeTimer} onStop={()=>setTimerStopOpen(true)}/></section>:null}
       {/* Phone Floating Action Button (+ for current space) */}
-      <button
+      {!phoneConversation?<button
         type="button"
         onClick={() => setCreateOpen(true)}
         aria-label={SPACE_CREATE_LABEL[space]}
         className="qamra-phone-fab fixed right-4 z-30 flex size-[var(--phone-fab-size)] items-center justify-center rounded-full bg-accent-fill text-accent-ink shadow-float transition-transform active:scale-95 min-[760px]:hidden"
       >
         <Plus aria-hidden="true" className="size-6" strokeWidth={2.3} />
-      </button>
+      </button>:null}
 
       {/* Phone Bottom 4-Tab Bar */}
       <nav

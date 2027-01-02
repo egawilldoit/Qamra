@@ -30,7 +30,6 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import type { ItemDto } from '../../shared/api'
 import { useBotBusy } from '../lib/bot-chat'
 import { storeFlag, storedFlag, useSharedIds } from '../lib/flags'
-import { formatElapsed, useNow } from '../lib/format'
 import { useItems, useOverview, useProjects, useUnread } from '../lib/queries'
 import { useAppSearch } from '../lib/search'
 import { SPACE_HOME, type MoneySection, type Space } from '../lib/spaces'
@@ -41,6 +40,7 @@ import { NewDot } from './new-dot'
 import { StateGlyph } from './state-mark'
 import { useNativeTaskCounts } from './work-tasks'
 import { SkeletonRows } from './states'
+import { WorkingTree, useWorking } from './working'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { IconButton } from './button'
 import { Stack } from '@astryxdesign/core/Stack'
@@ -330,11 +330,11 @@ function SpaceSwitch({ space, needsMe, onNavigate }: { space: Space | null; need
     {spaces.map(({ id, label, icon: Icon }) => {
       const active = space === id
       const count = id === 'agents' ? needsMe : 0
-      return <li key={id}><Link to={SPACE_HOME[id]} onClick={onNavigate} aria-current={active ? 'location' : undefined} aria-label={count ? label + ' ' + count : label}
+      return <li key={id}><Link to={SPACE_HOME[id]} onClick={onNavigate} aria-current={active ? 'location' : undefined}
         className={'relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-control text-xs no-underline transition-colors duration-150 ' + (active ? 'bg-ground font-semibold text-ink shadow-xs' : 'text-ink-soft hover:text-ink')}>
         <Icon aria-hidden="true" className={'size-4 ' + (active ? 'text-accent' : '')} strokeWidth={active ? 2.1 : 1.75} />
         {label}
-        {count ? <span aria-hidden="true" className="absolute top-0.5 end-1.5 rounded-full bg-warn px-1 text-xs leading-4 font-bold tabular-nums text-ground">{count > 99 ? '99+' : count}</span> : null}
+        {count ? <span className="absolute top-0.5 end-1.5 rounded-full bg-warn px-1 text-xs leading-4 font-bold tabular-nums text-ground">{count > 99 ? '99+' : count}</span> : null}
       </Link></li>
     })}
   </ul>
@@ -499,11 +499,9 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const bots=botsQuery.data?.pages.flatMap(page=>page.data)??[]
   const needsMe = useItems({ view: 'attention', limit: MAX_AGENT_ROWS })
   const pinned = useItems({ view: 'pinned', limit: MAX_AGENT_ROWS })
-  const running = useItems({ view: 'running', limit: MAX_AGENT_ROWS })
+  const working = useWorking()
   const needsRows = needsMe.data?.pages[0]?.data ?? []
   const pinnedRows = pinned.data?.pages[0]?.data ?? []
-  const runningRows = running.data?.pages[0]?.data ?? []
-  const now = useNow(15_000)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -564,26 +562,11 @@ function AgentsSidebar({ onNavigate }: { onNavigate?: () => void }) {
           )}
         </AgentGroup>
 
-        <AgentGroup name="working" title="Working" count={overview?.running.count.value ?? runningRows.length} to="/running">
-          {runningRows.length > 0 ? (
-            <ul className="space-y-0.5">
-              {runningRows.map((item) => (
-                <AgentItemRow
-                  key={item.id}
-                  item={item}
-                  onNavigate={onNavigate}
-                  end={
-                    item.runningSince ? (
-                      <span className="shrink-0 text-xs tabular-nums text-ink-soft">
-                        {formatElapsed(Math.max(0, now - item.runningSince))}
-                      </span>
-                    ) : null
-                  }
-                />
-              ))}
-            </ul>
+        <AgentGroup name="working" title="Working" count={working.running} to="/running">
+          {working.groups.length > 0 ? (
+            <WorkingTree groups={working.groups} compact onNavigate={onNavigate} />
           ) : (
-            <p className="px-2.5 py-1 text-xs text-ink-soft">Nothing running.</p>
+            <p className="px-2.5 py-1 text-xs text-ink-soft">{working.failed ? 'Running work could not be loaded.' : working.isPending ? 'Checking…' : working.exact ? 'Nothing running.' : 'No known running work.'}</p>
           )}
         </AgentGroup>
       </div>

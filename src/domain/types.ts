@@ -45,6 +45,10 @@ export const REASONS = [
 ] as const
 export type Reason = (typeof REASONS)[number]
 
+/** Coding agents a T3 Code thread can run on. */
+export const AGENTS = ['claude', 'codex', 'cursor', 'opencode'] as const
+export type Agent = (typeof AGENTS)[number]
+
 /** Only for state 'waiting'. */
 export type WaitKind = 'input' | 'work' | 'unknown'
 
@@ -63,6 +67,7 @@ export type Evidence = {
   hasBlockedReason?: boolean
   incidentKind?: string
   relationship?: 'fork' | 'subagent' | null
+  agent?: Agent
   heartbeatFresh?: boolean
   served?: boolean | null
 }

@@ -1,4 +1,5 @@
 import type {
+  Agent,
   DeliveryState,
   Evidence,
   ItemKind,
@@ -53,6 +54,13 @@ export const SOURCE_LABEL: Record<Provider, string> = {
   ega: 'EGA House',
   t3: 'T3 Code',
   hermes: 'Hermes',
+}
+
+export const AGENT_LABEL: Record<Agent, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  opencode: 'OpenCode',
 }
 
 export const DELIVERY_LABEL: Record<DeliveryState, string> = {

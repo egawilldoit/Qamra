@@ -18,7 +18,7 @@ import type {
   Provider,
   Reason,
 } from '../domain/types'
-import type { CountDto, CoverageDto, EventDto, ItemDto, OutcomeDto, PlanRowDto, TimerDto } from '../shared/api'
+import type { CountDto, CoverageDto, EventDto, FamilyDto, ItemDto, OutcomeDto, PlanRowDto, TimerDto } from '../shared/api'
 import { invalid } from './errors'
 import { CONTRACT_SCOPE } from './sync/scopes'
 
@@ -344,6 +344,42 @@ export async function itemsByWhere(
       .bind(view.planningToday, ...values, limit),
   )
   return rows.map((row) => toItem(view, row))
+}
+
+/** Above this a thread counts as the top of its family, so a broken loop cannot run on. */
+const MAX_FAMILY_DEPTH = 8
+
+/**
+ * Follows the stored parent links up from the given rows. A starter that ended is kept:
+ * its helpers still belong to it.
+ */
+export async function readFamily(view: View, rows: readonly ItemDto[]): Promise<FamilyDto> {
+  const ids = rows.filter((row) => row.kind === 'thread').map((row) => row.id)
+  if (ids.length === 0) return { parentOf: {}, starters: [] }
+  const parentJoin = (child: string) =>
+    `JOIN items p ON p.connection_id = ${child}.connection_id AND p.kind = ${child}.kind
+       AND p.native_key = ${child}.parent_key AND p.digest <> ''`
+  const links = await all<{ id: string; parent_id: string }>(
+    view.db
+      .prepare(
+        `WITH RECURSIVE up(id, parent_id, depth) AS (
+           SELECT i.id, p.id, 1 FROM items i ${parentJoin('i')}
+             WHERE i.id IN (SELECT value FROM json_each(?1))
+           UNION
+           SELECT i.id, p.id, up.depth + 1 FROM up JOIN items i ON i.id = up.parent_id ${parentJoin('i')}
+             WHERE up.depth < ${MAX_FAMILY_DEPTH})
+         SELECT DISTINCT id, parent_id FROM up`,
+      )
+      .bind(JSON.stringify(ids)),
+  )
+  const listed = new Set(ids)
+  const missing = [...new Set(links.map((link) => link.parent_id))].filter((id) => !listed.has(id))
+  return {
+    parentOf: Object.fromEntries(links.map((link) => [link.id, link.parent_id])),
+    starters: missing.length
+      ? await itemsByWhere(view, 'i.id IN (SELECT value FROM json_each(?))', [JSON.stringify(missing)], missing.length)
+      : [],
+  }
 }
 
 /** Pins whose row was removed by access loss or retention. */
