@@ -125,7 +125,7 @@ function outcomeTaskStatements(
     return [
       db
         .prepare(
-          "UPDATE tasks SET status = 'done', completed_at = COALESCE(completed_at, ?1), revision = revision + 1, updated_at = ?1 WHERE id = ?2",
+          "UPDATE tasks SET status = 'done', completed_at = COALESCE(completed_at, ?1), start_time = CASE WHEN planned_for_date IS NOT NULL THEN start_time END, end_time = CASE WHEN planned_for_date IS NOT NULL THEN end_time END, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
         )
         .bind(now, taskId),
     ]

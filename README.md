@@ -111,14 +111,15 @@ An empty incident list does not prove health. Hermes evaluates alerts elsewhere,
 
 ### Calendar link
 
-The simple way to see your tasks in Google Calendar. It needs no Google client and no keys. Every task with a date becomes an all-day event, because a task in Qamra has a day and no hour.
+The simple way to see your tasks in Google Calendar. It needs no Google client and no keys. Every task with a date becomes an event: at its start and end when it has them, otherwise for the whole day.
 
 1. Let Google past the sign-in for this one path. In Zero Trust open **Access controls → Applications**, edit the Qamra application, and under **Destinations → Public path overrides → Manage public paths** add the pattern `/calendar-feed/*` for its hostname. Press **Apply**, then **Save**. See [Cloudflare's guide](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
 2. In Qamra open Settings, then Connections, and press **Get my link**. It needs `GRANT_KEYS`.
 3. On a computer open Google Calendar. Next to **Other calendars** press **+**, choose **From URL**, paste the link and press **Add calendar**.
 
 - It goes one way. Google decides when it reads the link again, which can take hours or more than a day.
-- The link holds 256 random bits and gives only task titles and dates. Any other address under that path gets a plain 404. **Make a new link** and **Turn off** end the old link at once.
+- The link holds 256 random bits and gives only task titles, dates and hours. Any other address under that path gets a plain 404. **Make a new link** and **Turn off** end the old link at once.
+- Hours appear in Google as you typed them in Qamra. The file names their time zone, the planning time zone from Settings. Morocco has been on GMT all year since 20 September 2026, and the file says so itself, so it does not depend on how recent the zone data of a server is.
 - Canceled, archived and Someday tasks are left out, and finished ones are marked ✓. One answer holds at most 500 tasks: open ones first, then the latest finished ones.
 - Keep `invocation_logs` off, as in the example configuration. Those logs would record the link.
 

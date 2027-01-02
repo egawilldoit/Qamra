@@ -13,7 +13,7 @@
 - **Agents** takes inspiration from Bench: a compact bots grid at the top of the sidebar using each bot's face, followed by collapsible Needs me, Pinned, and Working lists with live elapsed times.
 - **Money** keeps Overview, Spending, Bills, Budget, Close month, and Money analytics one click apart in its own sidebar.
 
-**Space-aware creation.** Pressing `N` (when not typing) or clicking `+` creates whatever belongs to the current space: a task in Work (defaulting to the current project or Inbox, and planned for today when opened from Today), an expense or movement in Money, or an agent thread in Agents.
+**Space-aware creation.** Pressing `N` (when not typing) or clicking `+` creates whatever belongs to the current space: a task in Work (defaulting to the current project or Inbox, with a day, start and end that are already filled in: today or the day on screen, the next half hour, one hour long), an expense or movement in Money, or an agent thread in Agents.
 
 **Signature move: the moon phase shows how old the evidence is.** A full disc is fresh, a waning disc is stale, an empty ring was never observed. It always sits beside the written age and is never the only signal.
 

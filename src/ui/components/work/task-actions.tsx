@@ -82,7 +82,7 @@ function useUndo() {
   const undo = useWorkTaskMutation((task: NativeTask) => api<NativeTask>(taskPath(task.id), {
     method: 'PATCH',
     body: {
-      revision: task.revision + 1, status: task.status, plannedForDate: task.plannedForDate, dueDate: task.dueDate, startDate: task.startDate,
+      revision: task.revision + 1, status: task.status, plannedForDate: task.plannedForDate, startTime: task.startTime, endTime: task.endTime, dueDate: task.dueDate, startDate: task.startDate,
       someday: task.someday, evening: task.evening, focusPin: task.focusPin,
       ...(task.todayPickDate && task.todayPickRank ? { todayPick: { date: task.todayPickDate, rank: task.todayPickRank } } : {}),
     },

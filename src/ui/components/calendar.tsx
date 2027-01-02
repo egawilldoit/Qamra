@@ -95,7 +95,7 @@ function FeedLink({ feed, change }: { feed: CalendarFeedDto; change: ReturnType<
       <Heading level={2} id="calendar-feed" weight="semibold">Google Calendar</Heading>
       <Text size="sm" color="secondary">{feed.on ? 'Link on' : 'Off'}</Text>
     </Stack>
-    <Text as="p" size="sm" color="secondary">Every task with a date appears in Google Calendar. Copy one private link and paste it there once.</Text>
+    <Text as="p" size="sm" color="secondary">Every task with a date appears in Google Calendar, at its hours when it has them and otherwise for the whole day. Copy one private link and paste it there once.</Text>
     {!feed.on ? <Stack direction="horizontal"><Button size="sm" pending={change.isPending} onClick={() => change.mutate('on', { onSuccess: () => announce('Calendar link is on') })}>Get my link</Button></Stack> : <>
       {url ? <Stack gap={2} className="max-w-xl">
         <TextInput type="url" label="Your private link" value={url} isReadOnly width="100%" />
@@ -110,7 +110,7 @@ function FeedLink({ feed, change }: { feed: CalendarFeedDto; change: ReturnType<
       <Stack gap={1} className="max-w-xl">
         <Text as="p" size="sm" color="secondary">This goes one way: changes you make in Google do not come back to Qamra. Google decides when to look for changes, and that can take hours, sometimes more than a day.</Text>
         <Text as="p" size="sm" color="secondary">Canceled, archived and Someday tasks are left out. The link holds up to 500 tasks, open ones first.</Text>
-        <Text as="p" size="sm" color="secondary">Anyone with the link can read your task titles and dates, and nothing else. Keep it to yourself.</Text>
+        <Text as="p" size="sm" color="secondary">Anyone with the link can read your task titles, dates and hours, and nothing else. Keep it to yourself.</Text>
       </Stack>
       <Stack direction="horizontal" wrap="wrap" gap={2}>
         <Button variant="quiet" size="sm" pending={change.isPending && change.variables === 'replace'} disabled={change.isPending} onClick={() => setConfirming('replace')}>Make a new link</Button>

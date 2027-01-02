@@ -4,6 +4,7 @@ import { MoreHorizontal, Pin, PinOff } from 'lucide-react'
 import { type FormEvent, useId, useState } from 'react'
 import { Button, IconButton, Select, TextInput } from './button'
 import { TaskTimerButton } from './timer'
+import { formatTimes } from '../../domain/task-times'
 import { localDate } from '../../domain/time'
 import { useSettings } from '../lib/queries'
 import { Section } from './section'
@@ -42,6 +43,12 @@ export function recurrenceLabel(rule: string | null | undefined): string {
   return RECURRENCE_RULES.find((r) => r.value === rule)?.label ?? rule
 }
 
+/** The planned day as rows show it, with its hours: "Jan 5, 09:00–10:00". */
+export function formatPlanned(task: Pick<NativeTask, 'plannedForDate' | 'startTime' | 'endTime'>, today?: string): string {
+  const day = task.plannedForDate ? formatShortDate(task.plannedForDate, today) : ''
+  return day && task.startTime && task.endTime ? day + ', ' + formatTimes(task.startTime, task.endTime) : day
+}
+
 export type NativeTask = {
   id: string
   projectId: string
@@ -60,6 +67,9 @@ export type NativeTask = {
   startDate:string|null
   dueDate: string | null
   plannedForDate: string | null
+  /** Local HH:MM on the planned day, both or neither. */
+  startTime: string | null
+  endTime: string | null
   recurrence?: NativeRecurrence | null
   completedAt: number | null
   archivedAt: number | null
@@ -329,7 +339,7 @@ export function NativeTaskRow({ task, today, showProject = false, planningToday 
             {showProject && task.projectName ? (
               <Link to="/projects/$id" params={{ id: task.projectId }} className="inline-flex min-h-6 items-center">{task.projectName}</Link>
             ) : null}
-            {task.plannedForDate ? <span className="tabular-nums">Planned {formatShortDate(task.plannedForDate)}</span> : null}
+            {task.plannedForDate ? <span className="tabular-nums">Planned {formatPlanned(task)}</span> : null}
             {task.dueDate ? <span className="tabular-nums">Due {formatShortDate(task.dueDate)}</span> : null}
             {task.priority !== 'medium' ? <span>{task.priority[0]!.toUpperCase() + task.priority.slice(1)} priority</span> : null}
             {total > 0 ? <span className="tabular-nums">Subtasks {done}/{total}</span> : null}
