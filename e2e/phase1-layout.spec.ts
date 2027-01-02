@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
+import { severeViolations } from './axe'
 
 test('layout, consistent native counts and honest data health', async ({page,request},testInfo)=>{
   const result=await request.get('/api/native/tasks/counts')
@@ -15,11 +15,10 @@ test('layout, consistent native counts and honest data health', async ({page,req
   expect((await analytics.json()).tasks.blockedNow).toBe(counts.blocked)
   const screenshot=async(name:string)=>page.screenshot({path:'e2e/__screenshots__/'+testInfo.project.name+'/phase1-'+name+'.png',animations:'disabled'})
   const audit=async(name:string)=>{
-    const result=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()
-    const severe=result.violations.filter(v=>v.impact==='critical'||v.impact==='serious').map(v=>({id:v.id,targets:v.nodes.map(node=>node.target)}))
-    console.log(testInfo.project.name,name,'axe',JSON.stringify(severe.map(v=>({id:v.id,count:v.targets.length,first:v.targets.slice(0,4)}))))
+    const severe=await severeViolations(page)
+    console.log(testInfo.project.name,name,'axe',JSON.stringify(severe))
     await testInfo.attach(name+'-axe',{body:JSON.stringify(severe),contentType:'application/json'})
-    expect(severe.map(v=>({id:v.id,count:v.targets.length,first:v.targets.slice(0,4)}))).toEqual([])
+    expect(severe).toEqual([])
   }
   await page.goto('/')
   await expect(page.getByText('Prepare morning plan',{exact:true}).first()).toBeVisible()
@@ -49,7 +48,7 @@ test('layout, consistent native counts and honest data health', async ({page,req
   if(testInfo.project.name.startsWith('desktop')) await expect(page.getByRole('link',{name:'Blocked '+counts.blocked,exact:true})).toBeVisible()
   await page.goto('/needs-me')
   await expect(page.getByRole('heading',{name:'Needs me',exact:true})).toBeVisible()
-  await expect(page.getByRole('main').getByRole('heading',{name:/Nothing here\.|All clear\./}).first()).toBeVisible()
+  for(const name of ['Waiting for your answer','Went wrong'])await expect(page.getByRole('main').getByRole('heading',{name,exact:true})).toBeVisible()
   await expect(page.getByText('Data is incomplete.',{exact:true})).toHaveCount(0)
   await screenshot('needs-me')
   await audit('needs-me')

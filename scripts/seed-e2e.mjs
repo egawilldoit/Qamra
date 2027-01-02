@@ -47,6 +47,32 @@ insert('items',['id','connection_id','kind','native_key','container_key','title'
  ['e2e-bot','hermes','bot','e2e-bot','e2e-bot','Synthetic Bot','online','online',now,'synthetic'],
  ['e2e-thread','t3','thread','e2e-thread','demo','Synthetic review thread','running','running',now,'synthetic'],
  ...Array.from({length:30},(_,i)=>['e2e-run-'+i,'t3','thread','e2e-run-'+i,'demo',i<15?'Independent code review':'Synthetic finished '+i,'completed','completed',now-i*60000,'synthetic'])])
+// Live work beside items that need the owner. Seen "later" than now, so a long run does not turn it into old news.
+const later = now+6*3600000, hourAgo = now-3600000
+const live = (id,title,state,more={}) => ({id,title,state,connection:'t3',kind:'thread',parent:null,project:null,container:'demo',reasons:[],evidence:{},observed:later,since:null,...more})
+const helper = (id,title,parent,state,agent,more={}) => live(id,title,state,{parent,...more,evidence:{relationship:'subagent',agent,...more.evidence}})
+const asks = {reasons:['input_requested'],evidence:{waitKind:'input'}}
+const work = [
+ ...['Order emails','Price list','Stock count','Photo sizes','Delivery page'].map((title,i)=>live('e2e-failed-'+i,title,'failed',{reasons:['run_failed']})),
+ live('e2e-ask','Pick the new logo','waiting',asks),
+ live('e2e-shop','Make the shop faster','waiting',{project:'e2e-project-1',evidence:{waitKind:'work',agent:'claude'},changed:now-60000}),
+ helper('e2e-shop-product','Product page','e2e-shop','running','claude',{project:'e2e-project-1',since:now-9*60000}),
+ helper('e2e-shop-payment','Payment page','e2e-shop','running','codex',{project:'e2e-project-1',since:now-7*60000}),
+ helper('e2e-shop-tests','Tests on every phone','e2e-shop','waiting','claude',{project:'e2e-project-1',evidence:{waitKind:'work'},changed:now-120000}),
+ helper('e2e-shop-small','Small phones with a very long name that has to wrap or be cut without pushing the time out of the row','e2e-shop-tests','running','codex',{since:now-2*60000}),
+ helper('e2e-shop-ask','Choose the picture size','e2e-shop','waiting','claude',{...asks,changed:now-180000}),
+ live('e2e-pages','Check all pages','running',{evidence:{agent:'codex'},since:now-20*60000}),
+ ...Array.from({length:9},(_,i)=>helper('e2e-page-'+i,'Page '+(i+1),'e2e-pages','running','codex',{since:now-(19-i)*60000})),
+ live('e2e-ended','Write the help texts','completed',{evidence:{agent:'claude'},changed:now-300000}),
+ helper('e2e-ended-helper','Help text for refunds','e2e-ended','running','claude',{since:now-5*60000}),
+ helper('e2e-orphan','Compare two fonts','e2e-never-seen','running','opencode',{since:now-4*60000}),
+ live('e2e-job','Morning summary','running',{connection:'hermes',kind:'job',container:'e2e-bot',since:now-60000}),
+ live('e2e-old','Yesterday’s export','running',{observed:hourAgo}),
+]
+insert('items',['id','connection_id','kind','native_key','parent_key','container_key','project_id','title','native_state','state','reasons','attention_rank','attention_since','evidence','source_updated_at','observed_at','digest'],
+ work.map(w=>[w.id,w.connection,w.kind,w.id,w.parent,w.container,w.project,w.title,w.state,w.state,JSON.stringify(w.reasons),w.reasons.length?(w.reasons[0]==='input_requested'?1:2):null,w.reasons.length?now-600000:null,JSON.stringify(w.evidence),w.changed??w.since??hourAgo,w.observed,'synthetic']))
+insert('events',['transition_key','connection_id','item_id','before','after','observed_at'],
+ work.filter(w=>w.since).map(w=>['e2e-since-'+w.id,w.connection,w.id,JSON.stringify({state:'queued'}),JSON.stringify({state:'running'}),w.since]))
 insert('outcomes',['id','connection_id','item_id','execution_key','state','completed_at','observed_at','sort_at'],
  Array.from({length:30},(_,i)=>['e2e-outcome-'+i,'t3','e2e-run-'+i,'e2e-run-'+i,'completed',now-i*60000,now-i*60000,now-i*60000]))
 writeFileSync(output,lines.join('\n')+'\n',{mode:0o600})

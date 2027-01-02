@@ -11,6 +11,10 @@
   - **The day rail** holds the facts around the work: time tracked, money left, agents, what is coming up, and the way to shut down the day.
   - Longer lists are grouped by project. The sidebar shows only projects with open work; the rest are one search away.
 - **Agents** takes inspiration from Bench: a compact bots grid at the top of the sidebar using each bot's face, followed by collapsible Needs me, Pinned, and Working lists with live elapsed times.
+  - **Needs me and Working now share the page.** Neither hides the other. While something works, the page shows five items that need the owner, with the total and a link to the rest.
+  - **Helpers sit under the job that started them**, on the page and in the sidebar, from the links the source reports and nothing else. A job that ended stays as the head of its helpers and says it ended. A helper whose job is not known stands alone and says so.
+  - **No guessed progress.** T3 Code does not list finished helpers, so the summary counts what works and waits, never "3 of 4 done".
+  - Only a run seen just now spins or counts as running. Older ones say "Last known".
 - **Money** keeps Overview, Spending, Bills, Budget, Close month, and Money analytics one click apart in its own sidebar.
 
 **Space-aware creation.** Pressing `N` (when not typing) or clicking `+` creates whatever belongs to the current space: a task in Work (defaulting to the current project or Inbox, with a day, start and end that are already filled in: today or the day on screen, the next half hour, one hour long), an expense or movement in Money, or an agent thread in Agents.

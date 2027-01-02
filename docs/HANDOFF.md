@@ -182,7 +182,7 @@ Three spaces, defined in `src/ui/lib/spaces.ts`, switched from a left icon rail 
 
 ### Agents
 
-- `/agents`: bots grid, **Needs me**, Working and Pinned. On desktop the sidebar shows the bots grid and lists, and the page focuses on items needing attention; on phone everything is on the page.
+- `/agents`: bots grid, **Needs me**, Working and Pinned. On desktop the sidebar shows the bots grid and lists, and the page shows what needs attention and then **Working now**; on phone everything is on the page. Helpers are grouped under their job in both places (`src/ui/lib/working.ts`, one shared read with `family=1`).
 - `/needs-me`, `/running` (Working), `/pinned`, `/bots`, `/items/$id` (thread or live Hermes chat). `/activity` is the activity feed.
 - **`/completed`:** history of finished tasks, runs and jobs from synced sources over the last 30 days, filterable by project, source, state, delivery and date. Distinct from Work's `/done`.
 - Qamra can chat with Hermes bots, manage jobs, and start or steer T3 threads. It cannot approve T3 Code permission requests.
