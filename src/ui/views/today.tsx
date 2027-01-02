@@ -85,8 +85,8 @@ function DaySection({ title, rows, date, children }: { title: string; rows: Nati
   const grouped = rows.length > 5 && new Set(rows.map((t) => t.projectId)).size > 1
   return <Section title={title} count={rows.length}>
     {children}
-    {grouped ? <ProjectTaskGroups tasks={rows} today={date} label={title} initial={20} />
-      : <ul aria-label={title}>{rows.map((task) => <TaskRow key={task.id} task={task} today={date} />)}</ul>}
+    {grouped ? <ProjectTaskGroups tasks={rows} today={date} label={title} showHours initial={20} />
+      : <ul aria-label={title}>{rows.map((task) => <TaskRow key={task.id} task={task} today={date} showHours />)}</ul>}
   </Section>
 }
 
@@ -95,7 +95,7 @@ function FoldedSection({ title, hint, rows, date }: { title: string; hint?: stri
   return <Collapsible defaultIsOpen={false} chevronPosition="start" trigger={<Stack as="span" direction="horizontal" align="center" gap={2}><Text weight="semibold">{title}</Text><Text color="secondary" hasTabularNumbers>{rows.length}</Text></Stack>}>
     <Stack gap={2} paddingBlockStart={1}>
       {hint ? <Text as="p" display="block" color="secondary">{hint}</Text> : null}
-      <ProjectTaskGroups tasks={rows} today={date} label={title} initial={20} />
+      <ProjectTaskGroups tasks={rows} today={date} label={title} showHours initial={20} />
     </Stack>
   </Collapsible>
 }
@@ -174,7 +174,7 @@ export function TodayView() {
           <FocusPanel data={data} onShutdown={()=>setShutdownOpen(true)}/>
           <DayAgenda day={today}/>
           {rest.length?<Section title={running&&!picks.some(t=>t.id===running.taskId)?'Today’s plan':'After that'}>
-            <ol aria-label="Picks in order">{rest.map(task=><TaskRow key={task.id} task={task} today={today} position={picks.indexOf(task)+1}/>)}</ol>
+            <ol aria-label="Picks in order">{rest.map(task=><TaskRow key={task.id} task={task} today={today} showHours position={picks.indexOf(task)+1}/>)}</ol>
           </Section>:null}
           {quickAdd}
           {choosing?<FoldedSection title="On today’s list" rows={chosen} date={today}/>:<DaySection title="Also today" rows={chosen} date={today}/>}

@@ -6,6 +6,7 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { Stack, StackItem } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { daysAgo, overdueSince } from '../../../domain/day-plan'
+import { formatTimes } from '../../../domain/task-times'
 import { addDays, daysBetween } from '../../../domain/time'
 import { useOpenTask } from '../../lib/task-navigation'
 import { Button } from '../button'
@@ -17,9 +18,11 @@ const DateInput = lazy(() => import('@astryxdesign/core/DateInput').then((m) => 
 
 const BULK_ACTIONS: Action[] = ['today', 'reschedule', 'someday', 'drop']
 
+/** The hours follow the day they were planned for, so they do not read as today's. */
 function slippedText(task: NativeTask, date: string): string {
   const since = overdueSince(task, date) ?? date
-  return (task.plannedForDate ? 'Planned ' : 'Was due ') + daysAgo(daysBetween(since, date))
+  return (task.plannedForDate ? 'Planned ' : 'Was due ') + daysAgo(daysBetween(since, date)) +
+    (task.plannedForDate && task.startTime && task.endTime ? ', ' + formatTimes(task.startTime, task.endTime) : '')
 }
 
 /** One old task at a time. Each answer moves on by itself, and can be undone. */
@@ -82,7 +85,7 @@ function DecideMany({ tasks, date }: { tasks: NativeTask[]; date: string }) {
           onChange={(value) => setSelected(value ? [...chosen.map((t) => t.id), task.id] : chosen.filter((t) => t.id !== task.id).map((t) => t.id))} />
         <button type="button" onClick={() => openTask(task)} className="flex min-h-10 min-w-0 flex-1 flex-col justify-center rounded-chip py-1.5 text-start min-[760px]:flex-row min-[760px]:items-center min-[760px]:gap-4">
           <span className="line-clamp-2 min-w-0 flex-1 text-base leading-snug break-words text-ink min-[760px]:line-clamp-1 min-[760px]:break-all">{task.title}</span>
-          <span className="flex min-w-0 shrink-0 gap-3 text-xs text-ink-soft"><span>{slippedText(task, date)}</span><span className="max-w-40 truncate">{task.projectName ?? 'Inbox'}</span></span>
+          <span className={'flex min-w-0 shrink-0 gap-x-3 text-xs text-ink-soft' + (task.startTime ? ' flex-wrap' : '')}><span className={task.startTime ? 'shrink-0 tabular-nums' : undefined}>{slippedText(task, date)}</span><span className="max-w-40 truncate">{task.projectName ?? 'Inbox'}</span></span>
         </button>
         <TaskMenu task={task} today={date} />
       </li>)}

@@ -49,6 +49,12 @@ export function formatPlanned(task: Pick<NativeTask, 'plannedForDate' | 'startTi
   return day && task.startTime && task.endTime ? day + ', ' + formatTimes(task.startTime, task.endTime) : day
 }
 
+/** The hours of a task as Today shows them. On any other day than today they come with that day. Empty without hours. */
+export function formatHours(task: Pick<NativeTask, 'plannedForDate' | 'startTime' | 'endTime'>, today: string): string {
+  if (!task.plannedForDate || !task.startTime || !task.endTime) return ''
+  return task.plannedForDate === today ? formatTimes(task.startTime, task.endTime) : formatPlanned(task, today)
+}
+
 export type NativeTask = {
   id: string
   projectId: string
