@@ -87,6 +87,20 @@ test('Today shows the hours of a task in every list, and nothing extra without t
   await whole(order.getByRole('listitem').nth(0),'18:00–19:30')
   await whole(order.getByRole('listitem').nth(1),'08:00–09:00')
 
+  // Hours changed in a row below reach the draft that is open above it.
+  await now.getByRole('button',{name:'Change plan',exact:true}).click()
+  const draft=row(now.getByRole('list',{name:'Picked for today'}),early.title)
+  await whole(draft,'08:00–09:00')
+  await order.getByRole('button',{name:new RegExp('^'+early.title)}).click()
+  const details=page.getByRole('dialog',{name:'Task details'})
+  await details.getByLabel('Start',{exact:true}).fill('08:15');await details.getByLabel('Start',{exact:true}).blur()
+  await expect(details.getByLabel('End',{exact:true})).toHaveValue('09:15')
+  await details.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(details).toHaveCount(0)
+  await whole(draft,'08:15–09:15')
+  await now.getByRole('button',{name:'Cancel',exact:true}).click()
+  await expect(now.getByText('Next up')).toBeVisible()
+
   await whole(row(list(/^Also today/),also.title),'15:00–16:00')
   await expect(row(list(/^Also today/),alsoPlain.title)).not.toContainText(HOURS)
   await whole(row(list(/^This evening/),evening.title),'20:00–21:00')

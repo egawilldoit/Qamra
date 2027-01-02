@@ -195,20 +195,19 @@ function PlanChooser({ data, onClose }: { data: NativeTodayDto; onClose?: () => 
       ;(target ?? headingRef.current)?.focus({ preventScroll: true })
     })
   }
-  const load = planLoad(picks)
   const target = data.capacity.freeMinutes ?? data.capacity.targetMinutes
-  const save = () => {
-    // A task may have been edited since it was picked. Send its latest known revision.
-    const fresh = new Map([...poolRows, ...foundRows, ...openToday].map((t) => [t.id, t]))
-    plan?.save(picks.map((p) => fresh.get(p.id) ?? p), onClose)
-  }
+  // A task may have been edited since it was picked. Show and send its latest known version.
+  const fresh = new Map([...poolRows, ...foundRows, ...openToday].map((t) => [t.id, t]))
+  const draft = picks.map((p) => fresh.get(p.id) ?? p)
+  const save = () => plan?.save(draft, onClose)
+  const load = planLoad(draft)
   return <Stack gap={4}>
     <Stack gap={1}>
       <Heading level={2} weight="semibold" ref={headingRef} tabIndex={-1} className="text-xl text-balance text-ink">{onClose ? 'Change today’s plan' : 'What will you work on today?'}</Heading>
       <Text as="p" display="block" color="secondary">Pick up to five, in the order you will do them. One is enough.</Text>
     </Stack>
     {picks.length ? <ol aria-label="Picked for today">
-      {picks.map((task, i) => <li key={task.id} className="flex min-w-0 items-center gap-1">
+      {draft.map((task, i) => <li key={task.id} className="flex min-w-0 items-center gap-1">
         <button type="button" onClick={() => toggle(task)} className="group/pick flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-control px-2 py-1.5 text-start hover:bg-bubble/70">
           <span className="sr-only">Remove </span>
           <Stack as="span" align="center" justify="center" className="size-6 shrink-0 rounded-full bg-accent-fill text-xs font-semibold tabular-nums text-accent-ink">
