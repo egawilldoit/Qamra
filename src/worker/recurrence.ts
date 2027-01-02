@@ -193,8 +193,10 @@ export function recurrenceStatements(
   return [
     db
       .prepare(
-        'INSERT INTO tasks (id, project_id, goal_id, title, description, status, priority, estimate_minutes, due_date, planned_for_date, recurrence, created_at, updated_at)' +
-          " SELECT ?5, src.project_id, src.goal_id, src.title, src.description, 'todo', src.priority, src.estimate_minutes, ?4, NULL, ?6, ?2, ?2" +
+        'INSERT INTO tasks (id, project_id, goal_id, title, description, status, priority, estimate_minutes, due_date, planned_for_date, start_time, end_time, recurrence, created_at, updated_at)' +
+          " SELECT ?5, src.project_id, src.goal_id, src.title, src.description, 'todo', src.priority, src.estimate_minutes, ?4," +
+          // Hours need a planned day. Without them the next occurrence is only due, as before.
+          ' CASE WHEN src.start_time IS NOT NULL THEN ?4 END, src.start_time, src.end_time, ?6, ?2, ?2' +
           ' FROM tasks src WHERE ' + guard + ' AND ' + noTwin,
       )
       .bind(taskId, now, raw, plan.generationDate, newTaskId, plan.nextJson),

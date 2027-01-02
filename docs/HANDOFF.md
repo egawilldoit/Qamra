@@ -107,6 +107,7 @@ All are under `/api`.
 
 ### Data model
 
+- Task hours (`tasks.start_time`, `end_time`) are local `HH:MM` on `planned_for_date`, both or neither. They are stored as typed and never converted. Moving the day keeps them, clearing it clears them.
 - Instants are UTC epoch milliseconds; calendar dates are `YYYY-MM-DD`; money is whole MAD centimes (`*_minor`).
 - Two groups: the **sync cache**, pruned after 30 days, and **permanent native tables** (from 0006), which retention never touches. Edits use `revision` or `version` for optimistic concurrency.
 
@@ -259,6 +260,7 @@ Three spaces, defined in `src/ui/lib/spaces.ts`, switched from a left icon rail 
 | `0010_analytics_daily_target.sql` | `settings.daily_target_minutes` |
 | `0013_google_calendar.sql` | Google Calendar account, event cache and task links |
 | `0014_calendar_feed.sql` | The private calendar link |
+| `0015_task_times.sql` | Optional start and end of a task |
 
 ## 7. Workflow and deploy
 

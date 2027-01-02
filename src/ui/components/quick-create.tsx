@@ -1,12 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Calendar, Check, ChevronDown, Flag, Inbox, Signal, X } from 'lucide-react'
+import { Check, ChevronDown, Flag, Inbox, Signal, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Stack } from '@astryxdesign/core/Stack'
+import { useToast } from '@astryxdesign/core/Toast'
+import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { MONEY_CATEGORIES, moneyCategoryLabel, parseMadToMinor } from '../../domain/money'
+import { formatTimes, suggestWhen, timesProblem, type When } from '../../domain/task-times'
 import { addDays, localDate } from '../../domain/time'
 import { api } from '../lib/api'
-import { formatShortDate } from '../lib/format'
+import { formatShortDate, formatWeekdayDate } from '../lib/format'
 import { useCreate, useProjectLinks, useSettings } from '../lib/queries'
 import { SPACE_CREATE_LABEL, type Space } from '../lib/spaces'
 import { useMoneySummary } from '../lib/money-summary'
@@ -18,6 +22,8 @@ import { useNativeProjects } from './native'
 import { ErrorState } from './states'
 import { useWorkTaskMutation } from './work-tasks'
 
+// The date picker is large, so it is fetched when a task is made and not with every page.
+const TaskWhen = lazy(() => import('./task-when').then((m) => ({ default: m.TaskWhen })))
 
 function PickerChip({
   icon,
@@ -41,7 +47,7 @@ function PickerChip({
       aria-label={ariaLabel}
       aria-expanded={open}
       className={
-        'inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-chip border px-3 text-sm font-medium transition-colors ' +
+        'inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-chip border px-3 text-sm font-medium transition-colors pointer-coarse:min-h-11 max-[479px]:first:col-span-2 ' +
         (open
           ? 'border-accent bg-accent-soft text-ink'
           : active
@@ -50,7 +56,7 @@ function PickerChip({
       }
     >
       <span aria-hidden="true" className="flex shrink-0 items-center [&>svg]:size-3.5">{icon}</span>
-      <span className="truncate">{label}</span>
+      <span className="grow truncate text-start">{label}</span>
       <ChevronDown aria-hidden="true" className="size-3 shrink-0 opacity-60" />
     </button>
   )
@@ -67,11 +73,11 @@ type Priority = (typeof PRIORITIES)[number][0]
 
 function NewTaskForm({
   defaultProjectId,
-  defaultPlannedForToday,
+  viewedDay,
   onDone,
 }: {
   defaultProjectId?: string
-  defaultPlannedForToday: boolean
+  viewedDay?: string
   onDone: () => void
 }) {
   const settingsQuery = useSettings()
@@ -79,31 +85,33 @@ function NewTaskForm({
   const zoneReady = Boolean(settings?.planningZone)
   const zone = settings?.planningZone ?? 'Africa/Casablanca'
   const today = localDate(Date.now(), zone)
-  const tomorrow = addDays(today, 1)
   const projects = useNativeProjects().data?.data ?? []
   const inbox = projects.find((p) => p.isInbox)
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState(defaultProjectId ?? inbox?.id ?? '')
-  const [plannedDate, setPlannedDate] = useState(defaultPlannedForToday ? today : '')
-  // Until the planning zone is known, "today" is a guess. Follow the real zone once settings load,
-  // unless the user already picked a day.
-  const plannedTouched = useRef(false)
+  const [when, setWhen] = useState<When>(() => suggestWhen(Date.now(), zone, viewedDay))
+  // Until the planning zone is known, the day and hour are a guess. Follow the real zone once settings load,
+  // unless the user already chose.
+  const whenTouched = useRef(false)
+  const [unreadable, setUnreadable] = useState(false)
+  const [tried, setTried] = useState(false)
   const [dueDate, setDueDate] = useState('')
   const [priority, setPriority] = useState<Priority>('medium')
-  const [panel, setPanel] = useState<null | 'project' | 'day' | 'due' | 'priority'>(null)
+  const [panel, setPanel] = useState<null | 'project' | 'due' | 'priority'>(null)
   const [projectQuery, setProjectQuery] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const announce = useAnnounce()
-  const ids = { title: useId(), projectSearch: useId(), planned: useId(), due: useId() }
+  const toast = useToast()
+  const ids = { title: useId(), titleError: useId(), projectSearch: useId(), due: useId() }
 
   useEffect(() => {
     titleRef.current?.focus()
   }, [])
 
   useEffect(() => {
-    if (zoneReady && defaultPlannedForToday && !plannedTouched.current) setPlannedDate(today)
-  }, [zoneReady, defaultPlannedForToday, today])
+    if (zoneReady && !whenTouched.current) setWhen(suggestWhen(Date.now(), zone, viewedDay))
+  }, [zoneReady, zone, viewedDay])
 
   const taskKeys=useIdempotencyKey()
   const create = useWorkTaskMutation((body: Record<string, unknown>) =>
@@ -118,18 +126,10 @@ function NewTaskForm({
   const q = projectQuery.trim().toLowerCase()
   const matches = q ? selectable.filter((p) => projectName(p).toLowerCase().includes(q)) : selectable
 
-  const toggle = (next: 'project' | 'day' | 'due' | 'priority') => {
+  const toggle = (next: 'project' | 'due' | 'priority') => {
     setPanel((current) => (current === next ? null : next))
     setProjectQuery('')
   }
-
-  const dayLabel = !plannedDate
-    ? 'No day'
-    : plannedDate === today
-      ? 'Today'
-      : plannedDate === tomorrow
-        ? 'Tomorrow'
-        : formatShortDate(plannedDate, today)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -138,23 +138,30 @@ function NewTaskForm({
       return
     }
     if (requestedProject&&!effectiveProject) {setErr('That project is no longer available. Choose an active project.');setPanel('project');return}
+    setTried(true)
+    setErr(null)
     if (!title.trim()) {
-      setErr('Give the task a title.')
       titleRef.current?.focus()
       return
     }
-    setErr(null)
+    // Each field already says what is wrong with it.
+    if (unreadable || !when.day || !when.start || !when.end || timesProblem(when.day, when.start, when.end)) return
     create.mutate(
       {
         title: title.trim(),
         ...(effectiveProject ? { projectId: effectiveProject } : {}),
-        plannedForDate: plannedDate || null,
+        plannedForDate: when.day,
+        startTime: when.start,
+        endTime: when.end,
         dueDate: dueDate || null,
         priority,
       },
       {
         onSuccess: () => {
-          announce('Task created')
+          // The list behind the popup may be Inbox or Someday, where a task with a day does not show up.
+          const text = 'Task added: ' + (when.day === today ? 'today' : when.day === addDays(today, 1) ? 'tomorrow' : formatWeekdayDate(when.day)) + ', ' + formatTimes(when.start, when.end)
+          announce(text)
+          toast({ body: text, uniqueID: 'task-action' })
           onDone()
         },
         onError: (error) => setErr(error instanceof Error ? error.message : 'Could not create task.'),
@@ -167,7 +174,7 @@ function NewTaskForm({
     (selected ? 'bg-accent-soft text-ink' : 'text-ink hover:bg-bubble/60')
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} noValidate className="space-y-4">
       <label htmlFor={ids.title} className="sr-only">Task title</label>
       <input
         ref={titleRef}
@@ -176,10 +183,18 @@ function NewTaskForm({
         onChange={(e) => setTitle(e.target.value)}
         placeholder="What needs to get done?"
         autoComplete="off"
+        aria-required="true"
+        aria-invalid={tried && !title.trim()}
+        aria-describedby={tried && !title.trim() ? ids.titleError : undefined}
         className="w-full border-0 bg-transparent px-0 py-1 text-lg font-medium text-ink placeholder:font-normal placeholder:text-ink-soft focus:outline-none"
       />
+      {tried && !title.trim() ? <p id={ids.titleError} role="alert" className="text-sm text-danger">Give the task a title.</p> : null}
 
-      <div className="flex flex-wrap gap-1.5">
+      <Suspense fallback={<Stack gap={4} aria-hidden="true"><Skeleton width="100%" height="var(--spacing-16)" /><Skeleton width="100%" height="var(--spacing-16)" /></Stack>}>
+        <TaskWhen when={when} today={today} showErrors={tried} onUnreadable={setUnreadable} onChange={(next) => { whenTouched.current = true; setWhen(next) }} />
+      </Suspense>
+
+      <div className="grid grid-cols-2 gap-1.5 min-[480px]:flex min-[480px]:flex-wrap">
         <PickerChip
           icon={<Inbox />}
           label={selectedProject ? projectName(selectedProject) : requestedProject?'Choose project':'Inbox'}
@@ -187,14 +202,6 @@ function NewTaskForm({
           open={panel === 'project'}
           onClick={() => toggle('project')}
           ariaLabel={'Project: ' + (selectedProject ? projectName(selectedProject) : requestedProject?'Choose project':'Inbox')}
-        />
-        <PickerChip
-          icon={<Calendar />}
-          label={dayLabel}
-          active={Boolean(plannedDate)}
-          open={panel === 'day'}
-          onClick={() => toggle('day')}
-          ariaLabel={'Planned day: ' + dayLabel}
         />
         <PickerChip
           icon={<Flag />}
@@ -266,49 +273,6 @@ function NewTaskForm({
               ))
             )}
           </ul>
-        </div>
-      ) : null}
-
-      {panel === 'day' ? (
-        <div className="space-y-2 rounded-panel border border-line bg-ground/40 p-2">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                [today, 'Today'],
-                [tomorrow, 'Tomorrow'],
-                ['', 'No day'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={plannedDate === value}
-                onClick={() => {
-                  plannedTouched.current = true
-                  setPlannedDate(value)
-                  setPanel(null)
-                }}
-                className={
-                  'inline-flex min-h-9 items-center rounded-chip border px-3 text-sm font-medium ' +
-                  (plannedDate === value ? 'border-accent bg-accent-soft text-ink' : 'border-line text-ink-soft hover:text-ink')
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor={ids.planned} className="text-xs text-ink-soft">Pick a day</label>
-            <TextInput
-              id={ids.planned}
-              type="date"
-              value={plannedDate}
-              onChange={(e) => {
-                plannedTouched.current = true
-                setPlannedDate(e.target.value)
-              }}
-            />
-          </div>
         </div>
       ) : null}
 
@@ -592,19 +556,26 @@ export function QuickCreateDialog({
   onOpenChange,
   space,
   defaultProjectId,
-  defaultPlannedForToday,
+  viewedDay,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   space: Space
   defaultProjectId?: string
-  defaultPlannedForToday: boolean
+  /** The day on screen, when the page shows one. */
+  viewedDay?: string
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]" />
-        <Dialog.Content className="dialog-in fixed inset-x-3 top-[10vh] z-50 mx-auto max-h-[82dvh] max-w-[500px] overflow-y-auto rounded-panel border border-line bg-surface p-5 text-ink shadow-overlay focus:outline-none">
+        <Dialog.Content onEscapeKeyDown={(event) => {
+          // Escape closes an open calendar first. A second one closes the popup.
+          const calendar = document.querySelector<HTMLElement>('[role="dialog"] :popover-open:has([role="grid"])')
+          if (!calendar) return
+          event.preventDefault()
+          calendar.hidePopover()
+        }} className="dialog-in fixed inset-x-3 top-[10vh] z-50 mx-auto max-h-[82dvh] max-w-[500px] overflow-y-auto rounded-panel border border-line bg-surface p-5 text-ink shadow-overlay focus:outline-none">
           <div className="mb-4 flex items-center justify-between gap-2">
             <Dialog.Title className="text-base font-semibold text-ink">
               {SPACE_CREATE_LABEL[space]}
@@ -618,7 +589,7 @@ export function QuickCreateDialog({
           {space === 'work' ? (
             <NewTaskForm
               defaultProjectId={defaultProjectId}
-              defaultPlannedForToday={defaultPlannedForToday}
+              viewedDay={viewedDay}
               onDone={() => onOpenChange(false)}
             />
           ) : space === 'money' ? (

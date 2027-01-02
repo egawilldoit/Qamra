@@ -509,7 +509,7 @@ export function Shell({ children }: { children: ReactNode }) {
         onOpenChange={open=>{setCreateOpen(open);if(!open)setQuickSpace(undefined)}}
         space={quickSpace??space}
         defaultProjectId={(quickSpace??space)==='work'?currentProjectId:undefined}
-        defaultPlannedForToday={onToday}
+        viewedDay={onToday ? search.date : undefined}
       />
 
       <Announcer />

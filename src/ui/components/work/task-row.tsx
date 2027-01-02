@@ -12,7 +12,7 @@ import { groupByProject, overdueSince } from '../../../domain/day-plan'
 import { formatShortDate } from '../../lib/format'
 import { useOpenTask } from '../../lib/task-navigation'
 import { Button, IconButton } from '../button'
-import { recurrenceLabel, type NativeTask } from '../native'
+import { formatPlanned, recurrenceLabel, type NativeTask } from '../native'
 import { TaskTimerButton } from '../timer'
 import { useDayPlan, useTaskAction, useToggleDone } from './task-actions'
 
@@ -84,7 +84,7 @@ function TaskMeta({ task, today, showProject }: { task: NativeTask; today: strin
     {task.dueDate && !done
       ? <span className={META + (overdue ? ' font-medium text-danger' : dueToday ? ' font-medium text-warn' : '')}><Flag aria-hidden="true" className="size-3" />{overdue ? 'Was due ' : 'Due '}{dueToday ? 'today' : formatShortDate(task.dueDate, today)}</span>
       : !done && task.plannedForDate && (slipped || task.plannedForDate > today)
-        ? <span className={META}><Calendar aria-hidden="true" className="size-3" />{formatShortDate(task.plannedForDate, today)}</span> : null}
+        ? <span className={META}><Calendar aria-hidden="true" className="size-3" />{formatPlanned(task, today)}</span> : null}
     {task.estimateMinutes && !done ? <span className={META}>{task.estimateMinutes} min</span> : null}
     {showProject ? <span className="min-w-0 max-w-44 truncate">{task.projectName ?? 'Inbox'}</span> : null}
   </span>

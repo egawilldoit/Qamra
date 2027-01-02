@@ -176,6 +176,18 @@ export function isQuietHour(
 }
 
 
+/** The instant at which a clock in the zone shows this day and HH:MM. */
+export function localInstant(date: string, clock: string, zone: string): number {
+  const wanted = Date.parse(date + 'T' + clock + ':00Z')
+  let at = wanted
+  // The second pass settles a day on which the clock changes.
+  for (let i = 0; i < 2; i++) {
+    const p = zonedParts(at, zone)
+    at += wanted - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+  }
+  return at
+}
+
 /** Local wall-clock hour, correcting any offset transition after midnight. */
 export function localHourStart(date:string,hour:number,zone:string):number{
   const start=startOfLocalDay(date,zone)

@@ -5,6 +5,7 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Stack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { formatMadMinor } from '../../../domain/money'
+import { formatTimes } from '../../../domain/task-times'
 import { addDays } from '../../../domain/time'
 import { formatWeekdayDate } from '../../lib/format'
 import { useMoneySummary } from '../../lib/money-summary'
@@ -37,7 +38,7 @@ function ComingUp({ today }: { today: string }) {
       const day = nextDay(task, today)
       return <li key={task.id}><button type="button" onClick={() => open(task)} className="flex w-full min-w-0 flex-col rounded-control px-2 py-1.5 text-start transition-colors duration-150 hover:bg-bubble/60">
         <span className="line-clamp-2 max-w-full text-sm break-words text-ink">{task.title}</span>
-        <span className="text-xs text-ink-soft">{day === addDays(today, 1) ? 'Tomorrow' : formatWeekdayDate(day)}</span>
+        <span className="text-xs text-ink-soft">{day === addDays(today, 1) ? 'Tomorrow' : formatWeekdayDate(day)}{day === task.plannedForDate && task.startTime && task.endTime ? ', ' + formatTimes(task.startTime, task.endTime) : ''}</span>
       </button></li>
     })}</ul>
     <Link to="/upcoming" className={LINK}>All upcoming</Link>

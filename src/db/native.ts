@@ -42,6 +42,9 @@ export const tasks = sqliteTable(
     start_date: text(),
     due_date: text(),
     planned_for_date: text(),
+    /** Local HH:MM on the planned day, both or neither. */
+    start_time: text(),
+    end_time: text(),
     /** JSON from EGA House task_recurrences. */
     recurrence: text(),
     completed_at: integer(),
